@@ -36,7 +36,7 @@ To look at the art without Electron, serve the folder (for example `npx http-ser
 - Throw him hard into a screen edge, or drop him from high up, and he goes "OW!", sees stars and wears a
   bandage for 20 seconds. Three quick clicks make him cry, and five knock him out. A gentle click ends
   the sulk.
-- The tray menu has Pause following, Pet it, Go to sleep, a state picker and Quit.
+- The tray menu has Follow cursor (off at first; your choice is remembered), Pet it, Go to sleep, a state picker and Quit.
 
 ## How he knows what your agent is doing
 

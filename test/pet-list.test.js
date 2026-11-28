@@ -52,17 +52,33 @@ test('settings: round trip, defaults, and bad files', () => {
   const d = tmp();
   const file = path.join(d, 'settings.json');
   try {
-    assert.deepEqual(readSettings(file), { pet: null });
-    assert.equal(writeSettings(file, { pet: 'boba' }), true);
-    assert.deepEqual(readSettings(file), { pet: 'boba' });
-    assert.equal(writeSettings(file, { pet: null }), true);
-    assert.deepEqual(readSettings(file), { pet: null });
+    assert.deepEqual(readSettings(file), { pet: null, follow: false });
+    assert.equal(writeSettings(file, { pet: 'boba', follow: false }), true);
+    assert.deepEqual(readSettings(file), { pet: 'boba', follow: false });
+    assert.equal(writeSettings(file, { pet: null, follow: false }), true);
+    assert.deepEqual(readSettings(file), { pet: null, follow: false });
     fs.writeFileSync(file, '{not json');
-    assert.deepEqual(readSettings(file), { pet: null });
+    assert.deepEqual(readSettings(file), { pet: null, follow: false });
     fs.writeFileSync(file, JSON.stringify({ pet: '../../etc' }));
-    assert.deepEqual(readSettings(file), { pet: null });
+    assert.deepEqual(readSettings(file), { pet: null, follow: false });
     fs.writeFileSync(file, JSON.stringify({ pet: 42 }));
-    assert.deepEqual(readSettings(file), { pet: null });
+    assert.deepEqual(readSettings(file), { pet: null, follow: false });
     assert.equal(writeSettings(path.join(d, 'missing', 'settings.json'), { pet: 'x' }), false);
+  } finally { rm(d); }
+});
+
+test('settings: follow cursor is off until turned on, and remembered', () => {
+  const d = tmp();
+  const file = path.join(d, 'settings.json');
+  try {
+    assert.equal(readSettings(file).follow, false); // first run: no file
+    assert.equal(writeSettings(file, { pet: 'boba', follow: true }), true);
+    assert.deepEqual(readSettings(file), { pet: 'boba', follow: true }); // on, after a restart
+    assert.equal(writeSettings(file, { pet: 'boba', follow: false }), true);
+    assert.equal(readSettings(file).follow, false); // off, after a restart
+    fs.writeFileSync(file, JSON.stringify({ pet: 'boba' })); // a file from before the setting existed
+    assert.deepEqual(readSettings(file), { pet: 'boba', follow: false });
+    fs.writeFileSync(file, JSON.stringify({ follow: 'yes' }));
+    assert.equal(readSettings(file).follow, false); // only true turns it on
   } finally { rm(d); }
 });
