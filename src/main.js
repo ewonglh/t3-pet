@@ -31,7 +31,7 @@ let displayId = null;
 let workArea = null;
 let lastCursor = { x: NaN, y: NaN };
 let asleep = false;
-let paused = false;
+let following = false; // follow the cursor: off by default, remembered in settings.json
 let live = null; // status from the DB, or null when there is none
 let forced = null; // status forced by a hotkey / tray
 let forcedTimer = null;
@@ -191,7 +191,7 @@ function updateTray() {
     { label: head.length > 60 ? head.slice(0, 59) + '…' : head, enabled: false },
     { label: source, enabled: false },
     { type: 'separator' },
-    { label: 'Pause following', type: 'checkbox', checked: paused, click: (i) => { paused = i.checked; send('paused', paused); } },
+    { label: 'Follow cursor', type: 'checkbox', checked: following, click: (i) => setFollowing(i.checked) },
     { label: 'Pet it', click: () => send('command', 'pet') },
     { label: 'Go to sleep', click: () => send('command', 'sleep') },
     {
@@ -336,13 +336,27 @@ let chosenPet = null;
 let chosenKey = null; // folder name of the pet in use, or null for the built-in mascot
 let installedPets = [];
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
+let settings = { pet: null, follow: false }; // what settings.json holds; read at start-up
+
+function saveSettings(what) {
+  if (!writeSettings(settingsFile(), settings)) console.log(`[t3-pet] could not save the ${what}; it lasts until you quit`);
+}
 
 function choosePet(key) {
   const info = key ? loadPet(key) : null;
   chosenPet = info;
   chosenKey = info ? key : null;
-  if (!writeSettings(settingsFile(), { pet: chosenKey })) console.log('[t3-pet] could not save the pet choice; it lasts until you quit');
+  settings = { ...settings, pet: chosenKey };
+  saveSettings('pet choice');
   send('pet', chosenPet);
+  updateTray();
+}
+
+function setFollowing(on) {
+  following = !!on;
+  settings = { ...settings, follow: following };
+  saveSettings('follow cursor choice');
+  send('paused', !following);
   updateTray();
 }
 
@@ -378,7 +392,7 @@ ipcMain.on('ready', (e) => {
   lastSent = '';
   lastCursor = { x: NaN, y: NaN };
   sendDisplay('init');
-  send('paused', paused);
+  send('paused', !following);
   if (chosenPet) send('pet', chosenPet);
   pushStatus();
   sendCards();
@@ -391,7 +405,9 @@ app.whenReady().then(() => {
   if (process.platform === 'win32') app.setAppUserModelId('dev.t3.pet');
   if (process.platform === 'darwin' && app.dock) app.dock.hide();
 
-  const spec = process.env.T3PET_PET || readSettings(settingsFile()).pet;
+  settings = readSettings(settingsFile());
+  following = settings.follow;
+  const spec = process.env.T3PET_PET || settings.pet;
   chosenPet = loadPet(spec);
   chosenKey = chosenPet && /^[\w.-]+$/.test(spec) ? spec : null; // a folder path is not in the menu
   installedPets = listPets();
