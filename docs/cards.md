@@ -27,6 +27,12 @@ Each T3 thread with a finished turn gets one card in the stack beyond the pill, 
 - An older turn that arrives later (for example while the last 24 hours are replayed at start-up) is ignored.
 - If you dismissed a thread's latest turn, its older turns stay away after a restart too.
 
+## Settled threads
+
+- A thread that is settled in T3 Code gets no card. T3 Code settles a thread when you have moved on from it, mostly by itself after some days of inactivity, and sometimes when you clear it. The pet reads that state from T3's data and skips those threads.
+- This is why the stack is recent work you have not cleared away, not a log of every finished run. Settling is T3 Code's own idea of "done and moved on", so a thread it settled on its own also drops out.
+- Dismissing a card (the x) hides the card and saves that in `cards.json`; it does **not** settle the thread in T3 Code. Settling from the pet needs a connection to T3 Code's server, which comes with the Live data milestone (see `docs/live-data.md`). Until then, to settle a thread properly, do it in T3 Code.
+
 ## What a card shows
 
 - A green tick (completed) or a red cross (failed).

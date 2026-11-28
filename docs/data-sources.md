@@ -17,7 +17,7 @@ Checked against a real database on 25/11/2026.
 
 **`orchestration_v2_projection_runs`**: `run_id`, `thread_id`, `status`, `requested_at`, `completed_at`. Status values seen: `completed`, `failed`, `running`, `cancelled`, `interrupted`, `rolled_back`. Only `completed` and `failed` become cards. Times are ISO strings in UTC.
 
-**`orchestration_v2_projection_threads`**: `thread_id`, `title`, `archived_at`, `deleted_at`. Threads with either of the last two set are skipped.
+**`orchestration_v2_projection_threads`**: `thread_id`, `title`, `archived_at`, `deleted_at`, `payload_json`. Threads with `archived_at` or `deleted_at` set are skipped. Settled threads are skipped too: `payload_json` holds `settledAt`, `unsettledAt` and `settledOverride`, and a thread counts as settled when `settledAt` is set and more recent than `unsettledAt`. T3 Code mostly settles threads by itself (auto-settle, some days after activity), some manually. Settled threads do not become cards, and a stale `running` row on one is not the live card. A build without `payload_json`, or with the keys absent, treats the thread as active. See `docs/live-data.md`.
 
 **`orchestration_v2_projection_runtime_requests`**: `thread_id`, `created_at`, `status`. A `pending` row on a thread with a running run means the agent is waiting on you.
 
@@ -41,6 +41,7 @@ What breaks, and how it shows:
 |---|---|
 | Table or column renamed or removed | Tray says "T3 database unreadable, retrying"; the pet stays idle. The log shows `read failed: ...` with the SQL error. |
 | `payload_json` shape changes | Cards appear with empty snippets (the answer query returns nothing). Status still works. |
+| `settledAt` / `unsettledAt` keys in `payload_json` change | Settled threads show as cards again (the filter treats them as active). No status breaks. |
 | `statev2.sqlite` moved or renamed | Tray says "Demo mode: no T3 database found". |
 | `environment-id` moved or its format changes | Clicking a status logs "nothing to open". |
 | T3 changes the `t3code://threads/...` link format | The click opens T3 Code but not the thread. |
@@ -54,3 +55,5 @@ What breaks, and how it shows:
 5. Run `npm test`. The tests build their own throwaway database, so update the table definitions in `test/` to match.
 
 To override paths without editing code: `T3_STATE_DB` (database file), `T3_ENVIRONMENT_ID_FILE` (environment id), `T3PET_SCHEME=t3code-dev` (dev builds of T3 Code), `T3PET_SQLITE=child` (read through a system `node` process instead of Electron's).
+
+The optional live source (T3 Code's own WebSocket, off by default) and settled threads are covered in `docs/live-data.md`.
