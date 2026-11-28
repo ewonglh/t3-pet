@@ -54,6 +54,7 @@
       this.list = []; // completed cards from the main process
       this.live = null; // the live card, or null
       this.ending = null; // { live, ids, timer }: a live card waiting to turn into its completed card
+      this.held = new Map(); // thread -> { ids, timer }: a finished thread's old cards, hidden until its new one arrives
 
       this.el = document.createElement('div');
       this.el.className = 't3-shell';
@@ -143,6 +144,9 @@
       this.list = list;
       const e = this.ending;
       if (e && list.some((c) => c.thread === e.live.thread && !e.ids.has(c.id))) this.endHandoff(); // it arrived
+      for (const [thread, h] of this.held) {
+        if (list.some((c) => c.thread === thread && !h.ids.has(c.id))) this.release(thread);
+      }
       this.setUnread(list.filter((c) => !c.read).length);
       this.refresh();
     }
@@ -151,6 +155,15 @@
     setLive(live) {
       const prev = this.live;
       this.live = live || null;
+      // A thread that stopped running keeps its old card hidden until its new card arrives, so the
+      // previous turn does not flash back in between (the status usually lands before the card).
+      const now = new Set(this.live ? [this.live.thread, ...(this.live.threads || [])] : []);
+      for (const t of prev ? [prev.thread, ...(prev.threads || [])] : []) {
+        if (!t || now.has(t) || this.held.has(t)) continue;
+        const ids = new Set(this.list.filter((c) => c.thread === t).map((c) => c.id));
+        if (ids.size) this.held.set(t, { ids, timer: setTimeout(() => { this.release(t); this.refresh(); }, HANDOFF_MS) });
+      }
+      for (const t of now) this.release(t); // running again: hidden as an active thread instead
       if (this.live) this.endHandoff();
       else if (prev && prev.thread && !this.ending) {
         // The run finished: keep its card up until the completed card arrives, so one turns into
@@ -168,8 +181,19 @@
       this.ending = null;
     }
 
+    release(thread) {
+      const h = this.held.get(thread);
+      if (!h) return;
+      clearTimeout(h.timer);
+      this.held.delete(thread);
+    }
+
     refresh() {
-      this.cards.set(V.withLive(this.list, this.live || (this.ending && this.ending.live)));
+      // While a finished live card waits for its completed card, only its own thread stays hidden.
+      const live = this.live || (this.ending && { ...this.ending.live, threads: [] });
+      const held = new Set();
+      for (const h of this.held.values()) for (const id of h.ids) held.add(id);
+      this.cards.set(V.withLive(this.list, live, held));
       this.updateView();
     }
 

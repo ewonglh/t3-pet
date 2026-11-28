@@ -76,7 +76,7 @@ test('live: the running thread, kept while a finished run flashes done', () => {
   db.prepare('INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, ?, ?)').run('r2', 'th-2', 'running', iso(5000), null);
   const s = computeStatus(db, NOW);
   assert.equal(s.state, 'done');
-  assert.deepEqual(s.live, { state: 'working', title: 'Write docs', threadId: 'th-2', more: 0 });
+  assert.deepEqual(s.live, { state: 'working', title: 'Write docs', threadId: 'th-2', more: 0, threadIds: ['th-2'] });
 });
 
 test('live: waiting comes first, and other active threads are counted once each', () => {
@@ -86,6 +86,6 @@ test('live: waiting comes first, and other active threads are counted once each'
   db.prepare('INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, ?, ?)').run('r2', 'th-2', 'running', iso(5000), null);
   db.prepare('INSERT INTO orchestration_v2_projection_runtime_requests VALUES (?, ?, ?)').run('th-1', iso(1000), 'pending');
   const s = computeStatus(db, NOW);
-  assert.deepEqual(s.live, { state: 'waiting', title: 'Fix login redirect', threadId: 'th-1', more: 1 });
+  assert.deepEqual(s.live, { state: 'waiting', title: 'Fix login redirect', threadId: 'th-1', more: 1, threadIds: ['th-1', 'th-2'] });
   assert.equal(computeStatus(makeDb(), NOW).live, null);
 });

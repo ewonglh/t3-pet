@@ -59,12 +59,18 @@
   }
 
   // The deck: the live card (if any) at the front, then the completed cards. A thread that is
-  // running again hides its older card, so it never shows twice. live: { state, title, more,
-  // thread } or null; cards carry an opaque `thread` token from the main process.
+  // running or waiting hides its older card: the live one, and every other active thread in
+  // live.threads (the ones counted in "+N more"). held: ids of cards to keep hidden for now, for a
+  // thread that has just finished while its new card is on the way (shell.js).
+  // live: { state, title, more, thread, threads } or null; cards carry an opaque `thread` token
+  // from the main process.
   const LIVE_ID = 'live';
-  function withLive(list, live) {
-    if (!live) return list;
-    const rest = live.thread ? list.filter((c) => c.thread !== live.thread) : list;
+  function withLive(list, live, held) {
+    const busy = new Set(live ? live.threads || [] : []);
+    if (live && live.thread) busy.add(live.thread);
+    const hide = held || new Set();
+    const rest = busy.size || hide.size ? list.filter((c) => !busy.has(c.thread) && !hide.has(c.id)) : list;
+    if (!live) return rest;
     return [{ id: LIVE_ID, live: true, state: live.state, title: live.title || '', more: live.more || 0, thread: live.thread || null }, ...rest];
   }
 
