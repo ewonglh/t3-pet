@@ -50,6 +50,7 @@
 <script src="src/shared/sheet-grid.js"></script>
 <script src="src/shared/pet-rows.js"></script>
 <script src="src/shared/sheet-timing.js"></script>
+<script src="src/shared/gaze.js"></script>
 <script src="src/renderer/spritesheet.js"></script>
 <script src="src/renderer/pet.js"></script>
 <script>
@@ -68,15 +69,19 @@
   };
 
   // Pip's folder is read like the app reads it: pet.json plus the sheet, as a data URL.
-  async function loadPip() {
-    const manifest = await (await fetch(PET_DIR + 'pet.json')).json();
-    const blob = await (await fetch(PET_DIR + manifest.spritesheetPath)).blob();
-    const dataUrl = await new Promise((resolve, reject) => {
+  async function readAsDataUrl(url) {
+    const blob = await (await fetch(url)).blob();
+    return new Promise((resolve, reject) => {
       const r = new FileReader();
       r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(blob);
     });
+  }
+  async function loadPip() {
+    const manifest = await (await fetch(PET_DIR + 'pet.json')).json();
+    const dataUrl = await readAsDataUrl(PET_DIR + manifest.spritesheetPath);
+    const gazeUrl = manifest.gazePath ? await readAsDataUrl(PET_DIR + manifest.gazePath) : null;
     const fps = window.T3SheetTiming.rowFps(manifest.fps, G.ROW_NAMES, G.STANDARD_ROWS).fps;
-    return window.T3Sheet.load({ name: manifest.displayName, rows: G.STANDARD_ROWS, fps, dataUrl });
+    return window.T3Sheet.load({ name: manifest.displayName, rows: G.STANDARD_ROWS, fps, dataUrl, gazeUrl });
   }
 
   const animEls = [];
