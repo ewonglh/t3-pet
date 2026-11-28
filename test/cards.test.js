@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createCardStore, KEEP_MS } = require('../src/main/cards');
-const { relTime, depth, keepFront, stepIndex, wheelStepper, withLive } = require('../src/shared/card-view');
+const { relTime, depth, keepFront, stepIndex, keyEffect, wheelStepper, withLive } = require('../src/shared/card-view');
 
 const H = 3600 * 1000;
 const NOW = 1_800_000_000_000;
@@ -149,6 +149,21 @@ test('view: a step stops at the ends instead of wrapping', () => {
   assert.equal(stepIndex(0, 1, 1), 0);
   assert.equal(stepIndex(0, 1, 0), 0); // no cards
   assert.equal(stepIndex(0, -5, 5), 0); // any negative step is one card, not five
+});
+
+test('view: the open and settle keys act on the front card like a click does', () => {
+  const done = { id: 'r1', live: false, thread: 't1' };
+  assert.equal(keyEffect('open', done), 'open'); // Enter opens the completed card's thread
+  assert.equal(keyEffect('settle', done), 'settle'); // Delete dismisses it, like its x
+  // A live card opens its thread, but has no x to settle: the key does nothing, like the missing button.
+  const live = { id: 'live', live: true, thread: 't9' };
+  assert.equal(keyEffect('open', live), 'live');
+  assert.equal(keyEffect('open', { id: 'live', live: true, thread: null }), null); // forced, no thread
+  assert.equal(keyEffect('settle', live), null);
+  // Nothing in front: neither key does anything. Unknown actions are ignored.
+  assert.equal(keyEffect('open', null), null);
+  assert.equal(keyEffect('settle', null), null);
+  assert.equal(keyEffect('next', done), null);
 });
 
 test('view: wheel steps one card per notch, adds up trackpad deltas, and paces a fling', () => {

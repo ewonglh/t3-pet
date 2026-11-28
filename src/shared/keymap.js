@@ -14,6 +14,8 @@
   const DEFAULT_KEYS = {
     prev: 'Up', // newer card to the front
     next: 'Down', // older card to the front
+    open: 'Enter', // open the front card's thread, like clicking it
+    settle: 'Delete', // dismiss the front card, like its x
   };
 
   // action -> accelerator, with defaults filled in for any action a settings file leaves out.

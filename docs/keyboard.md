@@ -6,7 +6,7 @@ How Up/Down/Enter/Delete reach the card stack while the pointer is over the pet,
 
 The owner's first call was focus on hover: while the pointer is over the stack the overlay would take keyboard focus and hand it back on leave. The spike shows that does not work on Windows, so the model changed to a hover-scoped hotkey model:
 
-- When the pointer is over the open stack (pet, pill or cards — not the bare pill), the main process registers Up and Down as **global shortcuts**. They are unregistered the moment the pointer leaves. So the keys exist only over the overlay, and every other app keeps them the rest of the time.
+- When the pointer is over the open stack (pet, pill or cards — not the bare pill), the main process registers Up, Down, Enter and Delete as **global shortcuts**. They are unregistered the moment the pointer leaves. So the keys exist only over the overlay, and every other app keeps them the rest of the time.
 - The main process forwards the action to the renderer (`send('key', action)`); the renderer acts on the front card. The keys act on what the pointer sees, like the front card's body and its x.
 - A key name that another app already holds globally cannot be registered; that one key is skipped and logged, and the rest still work. Rebinding and conflict handling arrive with the settings window (#17).
 - The keys are one object, `src/shared/keymap.js` (`DEFAULT_KEYS`), with a pure `actionFor` lookup the tests call. No key name appears in an event handler; the renderer only ever sees an action name.
@@ -34,6 +34,8 @@ While the keys are live, the pill's n / total control takes a primary outline an
 |---|---|---|
 | `prev` | Up | newer card to the front (stops at the newest) |
 | `next` | Down | older card to the front (stops at the oldest) |
+| `open` | Enter | open the front card's thread, like clicking it |
+| `settle` | Delete | dismiss the front card, like its x (local only until #54) |
 
 Up and Down **stop at the ends**; they do not wrap. The arrows and n / total already show when you are at an end (the arrow fades), and stopping matches the click and scroll behaviour, so the keys, the buttons and the wheel all end the same way.
 
@@ -42,9 +44,11 @@ Up and Down **stop at the ends**; they do not wrap. The arrows and n / total alr
 - Keys are live only while the stack is open (`expanded`) *and* the pointer is on the pet, pill or cards. Over the bare pill (stack closed) they do nothing; nothing is on screen to move through.
 - Because they are registered only over the stack and released on leave, other windows keep their keys while the pointer is away: the acceptance test for #59.
 - Dragging the pet hides the shell and releases the keys.
+- `open` and `settle` act on the front card and match clicking it. **Open** opens the front card's thread; on a live card it opens that running thread. **Settle** is the card's x, so it dismisses a completed or failed card. It does nothing to a live card (it has no x and goes away by itself) or to a forced (tray) state with no thread.
+- The decision (which action maps to which effect on which kind of card) is one pure function, `keyEffect` in `src/shared/card-view.js`, so it is tested without the deck.
 
 ## Not done here
 
-- The open and settle keys (Enter to open the front card's thread, Delete to dismiss it): #59.
 - Rebinding, conflict detection and the Settings > Keyboard pane: #17. The defaults and the lookup they will edit are already in `src/shared/keymap.js`.
+- Settling the thread in T3 Code (not only hiding the card): #54. The settle key dismisses the card locally for now, like the x.
 - The pill layout (#61) and the gaze code (`src/renderer/pet.js`, `src/shared/gaze.js`) are untouched.
