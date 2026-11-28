@@ -11,7 +11,10 @@
 //     no data (T3 not installed, or its database unreadable); see onModeChange.
 //     live is the thread for the live card, or null: { state: 'working' | 'waiting', title,
 //     threadId, more, threadIds }, where more counts the other running or waiting threads and
-//     threadIds lists every running or waiting thread, the live one included. It ignores the
+//     threadIds lists every running or waiting thread, the live one included. subagents counts the
+//     live thread's running subagents: a thread counts as working while any of its subagents runs,
+//     and subagent threads themselves are left out (of live, runs and the done flash) unless one is
+//     waiting on you. It ignores the
 //     done and error flashes, so it still names a running thread while the pet shows "done".
 //
 //   onRunCompleted(handler)    handler({ runId, threadId, title, status, completedAt, snippet })
