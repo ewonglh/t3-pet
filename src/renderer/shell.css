@@ -21,6 +21,21 @@
    for fewer than two cards). The pill stays centred, so it grows out to both sides. */
 .t3-shell:not([data-view="deck"]) .pill__nav { display: none; }
 
+/* Keys live (shell.js sets data-keys): the pointer is over the open stack, so Up/Down/Enter/Delete
+   act on the front card. A quiet cue, not a tab stop: the arrows and n / total take a two-tone
+   primary outline (the same "background gap, then primary" as the focus ring, so it reads on both
+   themes) and the count turns primary. The arrows already name their direction; the outline says
+   "these answer the keyboard now", without being colour-only. */
+.t3-shell[data-keys="on"] .pill__nav {
+  border-radius: var(--radius-pill);
+  padding: 0 3px;
+  box-shadow: inset 0 0 0 1px var(--pill-surface), inset 0 0 0 2px var(--primary);
+  transition: box-shadow var(--dur-fast) linear;
+}
+.t3-shell[data-keys="on"] .pill__count { color: var(--primary); }
+@media (prefers-reduced-motion: reduce) { .t3-shell[data-keys="on"] .pill__nav { transition: none; } }
+:root[data-motion="reduce"] .t3-shell[data-keys="on"] .pill__nav { transition: none; }
+
 /* The deck grows away from the pill: above the pet, the cards behind peek out upwards. */
 .t3-shell[data-side="above"] .stack { --stack-dir: -1; }
 .t3-shell[data-side="above"] .stack .card { top: auto; bottom: 0; transform-origin: 50% 100%; }

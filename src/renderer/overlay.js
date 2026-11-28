@@ -25,6 +25,8 @@
 
   shell = new window.T3Shell(root, pet, {
     setClickable,
+    setKeysActive(on) { api.setKeysActive(on); },
+    onKey(cb) { api.on('key', cb); },
     openApp() { api.openApp(); },
     openMenu() { api.openMenu(); },
     openCard(id) { api.openCard(id); },

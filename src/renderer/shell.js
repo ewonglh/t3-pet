@@ -48,6 +48,8 @@
       this.state = 'idle';
       this.overPet = false;
       this.overShell = false;
+      this.overStack = false; // the pointer is over the pet, pill or cards while the stack is open
+      this.keysOn = false; // the card keys are bound right now (updateKeys)
       this.leaveTimer = 0;
       this.unread = 0;
       this.view = 'none';
@@ -119,6 +121,10 @@
       this.gearBtn.addEventListener('click', () => this.host.openMenu());
       this.prevBtn.addEventListener('click', () => this.cards.step(-1));
       this.nextBtn.addEventListener('click', () => this.cards.step(1));
+      // Keys arrive from the main process only while the pointer is over the open shell (see
+      // setKeys), so they cannot reach another app. They act on the front card, like its x and
+      // its body. The key-to-action map lives in src/shared/keymap.js; nothing here names a key.
+      this.host.onKey((action) => this.key(action));
       // Scrolling anywhere over the open shell steps through the cards; down goes to older ones.
       const wheel = V.wheelStepper();
       this.el.addEventListener('wheel', (e) => {
@@ -132,9 +138,30 @@
     petHover(on) { this.overPet = !!on; this.update(); }
 
     pointer(x, y) {
-      if (this.view === 'none') return;
+      if (this.view === 'none') { this.overStack = false; this.updateKeys(); return; }
       const over = L.contains(this.el.getBoundingClientRect(), x, y, 4);
       if (over !== this.overShell) { this.overShell = over; this.update(); }
+      // The keys are live only over the open stack (pet, pill or cards), never over the bare pill.
+      const overStack = this.state === 'expanded' && (this.overShell || this.overPet);
+      if (overStack !== this.overStack) { this.overStack = overStack; this.updateKeys(); }
+    }
+
+    // Tell the main process whether the card keys should exist right now. It binds them as global
+    // shortcuts while they are on and releases them off, which is what keeps other apps' keys.
+    updateKeys() {
+      const on = this.overStack && !this.pet.drag;
+      if (on === this.keysOn) return;
+      this.keysOn = on;
+      this.el.dataset.keys = on ? 'on' : 'off';
+      this.host.setKeysActive(on);
+    }
+
+    // One of the shared actions (src/shared/keymap.js), from a key while it is live. #12 is the
+    // proof of concept: Up and Down move through the cards (the open and settle keys come in #59).
+    key(action) {
+      if (!this.keysOn) return;
+      if (action === 'prev') return this.cards.step(-1);
+      if (action === 'next') return this.cards.step(1);
     }
 
     hide() { this.set('hide'); }
@@ -212,6 +239,7 @@
       const over = this.overPet || this.overShell;
       if (this.pet.drag) {
         this.set('hide'); // being carried: no pill until the pointer comes back
+        this.overStack = false; this.updateKeys(); // and no keys, even if the shell did not change
       } else if (over) {
         clearTimeout(this.leaveTimer); this.leaveTimer = 0;
         this.set('enter');
@@ -237,6 +265,10 @@
       this.pet.setHold(next !== 'idle');
       this.updateView();
       this.place();
+      // Opening or closing the stack, or hiding the shell, changes whether keys are live: the
+      // pointer has to be over the open stack, not the bare pill.
+      this.overStack = next === 'expanded' && (this.overPet || this.overShell);
+      this.updateKeys();
     }
 
     // What shows follows from the state, whether anything is running or unread, and dragging.
@@ -245,7 +277,7 @@
       if (view === this.view) return;
       this.view = view;
       this.el.dataset.view = view;
-      if (view === 'none') this.overShell = false;
+      if (view === 'none') { this.overShell = false; this.overStack = false; this.updateKeys(); }
       this.host.setClickable(this.overPet || (view !== 'none' && this.overShell));
       this.place();
     }
