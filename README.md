@@ -33,12 +33,14 @@ To look at the art without Electron, serve the folder (for example `npx http-ser
 
 - Pip lives in a transparent, click-through window on top of everything, on whichever monitor your cursor
   is on. Clicks only stop at the pet itself.
-- Pip walks after your cursor, or runs if it's far away, and stands on the bottom edge of the screen.
+- With Follow cursor on, Pip walks after your cursor, or runs if it's far away. It stands on the bottom
+  edge of the screen.
   After 30 seconds without cursor movement it falls asleep. Moving the mouse wakes it.
 - Click Pip for a wave. Drag it and let go to drop it.
 - Throw Pip hard into a screen edge, or drop it from high up, and it plays its "failed" row. Three quick
   clicks do the same.
-- The tray menu has Pause following, Pet it, Go to sleep, a pet picker, a state picker and Quit.
+- The tray menu has Follow cursor (off at first; your choice is remembered), Pet it, Go to sleep, a pet
+  picker, a state picker and Quit.
 
 ## Pets
 
