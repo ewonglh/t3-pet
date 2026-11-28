@@ -18,7 +18,7 @@ A desktop pet for T3 Code on Windows, forked from [kausthubh-coder/t3-pet](https
 - `src/main.js`: Electron main process (overlay window, tray, hotkeys, cursor polling).
 - `src/renderer/`: overlay UI and pet behaviour (`pet.js`); the pill and card stack (`shell.js`, `shell.css`, `cards.js`; states and placement in `src/shared/overlay-shell.js`). The overlay loads `design/tokens.css` and `design/pet.css` directly.
 - `src/status/`: reads T3 state (polling). All knowledge of T3 internals stays here. Import only `src/status/index.js` (`createStatusSource`); the interface (`onActivityChange`, `onRunCompleted`, `onModeChange`) is documented in `status-source.js`.
-- `src/shared/`: animation timelines (`anims.js`); Petdex sheet layout (`sheet-grid.js`) and which row an animation plays (`pet-rows.js`).
+- `src/shared/`: animation timelines (`anims.js`); Petdex sheet layout (`sheet-grid.js`), which row an animation plays (`pet-rows.js`), and the optional gaze frames (`gaze.js`).
 - `assets/pets/pip/`: Pip, the built-in pet (a Petdex-format folder, loaded like any other pet).
 - `src/main/pets.js`: lists, loads and validates pet folders, and loads Pip. `src/main/settings.js`: the remembered settings (pet choice, follow cursor). `src/main/cards.js`: completed-thread cards and their read and dismissed marks. `src/renderer/spritesheet.js`: draws its frames.
 - `design/`: design tokens and mockups. `design/tokens.css` is the source of truth for colours, radii, blur and spacing.

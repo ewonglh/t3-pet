@@ -7,6 +7,17 @@ const STALE_RUN_MS = 6 * 60 * 60 * 1000; // ignore "running" rows left behind by
 
 const LIVE = `t.thread_id IS NULL OR (t.archived_at IS NULL AND t.deleted_at IS NULL)`;
 
+// Settled threads: T3 Code moves a thread to its "settled" side when it is done and you have moved
+// on (mostly by auto-settle, some manually). They should not show as cards or as the live card.
+// Settled state lives in threads.payload_json as settledAt / unsettledAt (`settledOverride` also
+// records a manual settle or un-settle). A thread counts as settled when it was settled more
+// recently than it was un-settled. Needs the payload_json column; a build without it (or without
+// the keys) counts every thread as active, so this keeps working across versions.
+const settledNow = (alias) => `(json_extract(${alias}.payload_json, '$.settledAt') IS NOT NULL
+  AND (json_extract(${alias}.payload_json, '$.unsettledAt') IS NULL
+    OR json_extract(${alias}.payload_json, '$.settledAt') > json_extract(${alias}.payload_json, '$.unsettledAt')))`;
+const notSettled = (has) => (has ? `AND NOT ${settledNow('t')}` : '');
+
 // Subagents: T3 links each subagent's thread to the thread that started it. A subagent is part of
 // its parent's work, so its own runs never become a card, a "done" flash or the live thread, and a
 // parent counts as working while any of its subagents runs. A subagent waiting on you is the
@@ -14,36 +25,36 @@ const LIVE = `t.thread_id IS NULL OR (t.archived_at IS NULL AND t.deleted_at IS 
 // Older T3 builds have no subagents table; then every thread counts as a top-level one.
 const SUBAGENTS = 'orchestration_v2_projection_subagents';
 const SUB_DONE = `('completed', 'failed', 'cancelled', 'interrupted', 'rolled_back')`;
-const notSubagent = (col, has) => (has ? `AND NOT EXISTS (SELECT 1 FROM ${SUBAGENTS} c WHERE c.child_thread_id = ${col})` : '');
+const notSubagent = (has, col) => (has ? `AND NOT EXISTS (SELECT 1 FROM ${SUBAGENTS} c WHERE c.child_thread_id = ${col})` : '');
 
-const sqlFor = (has) => ({
+const sqlFor = (hasSubagents, hasPayload) => ({
   running: `SELECT r.thread_id, r.requested_at, t.title FROM orchestration_v2_projection_runs r
     LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
-    WHERE r.status = 'running' AND (${LIVE}) ${notSubagent('r.thread_id', has)} ORDER BY r.requested_at DESC`,
+    WHERE r.status = 'running' AND (${LIVE}) ${notSubagent(hasSubagents, 'r.thread_id')} ${notSettled(hasPayload)} ORDER BY r.requested_at DESC`,
   // Parent threads with subagents still running, whether or not the parent's own run has ended.
-  ...(has ? {
+  ...(hasSubagents ? {
     busy: `SELECT s.thread_id, MAX(s.started_at) AS started_at, COUNT(*) AS n, t.title FROM ${SUBAGENTS} s
       LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id
-      WHERE s.completed_at IS NULL AND s.status NOT IN ${SUB_DONE} AND (${LIVE}) ${notSubagent('s.thread_id', has)}
+      WHERE s.completed_at IS NULL AND s.status NOT IN ${SUB_DONE} AND (${LIVE}) ${notSubagent(hasSubagents, 's.thread_id')} ${notSettled(hasPayload)}
       GROUP BY s.thread_id ORDER BY MAX(s.started_at) DESC`,
   } : {}),
   pending: `SELECT q.thread_id, q.created_at, t.title FROM orchestration_v2_projection_runtime_requests q
     LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = q.thread_id
-    WHERE q.status = 'pending' AND (${LIVE})
+    WHERE q.status = 'pending' AND (${LIVE}) ${notSettled(hasPayload)}
       -- T3 leaves orphaned 'pending' rows on threads whose run already ended; only a live run can wait on you.
       AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r
         WHERE r.thread_id = q.thread_id AND r.status = 'running')
     ORDER BY q.created_at DESC`,
   finished: `SELECT r.run_id, r.thread_id, r.status, r.completed_at, t.title FROM orchestration_v2_projection_runs r
     LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
-    WHERE r.status IN ('completed', 'failed') AND r.completed_at IS NOT NULL ${notSubagent('r.thread_id', has)}
+    WHERE r.status IN ('completed', 'failed') AND r.completed_at IS NOT NULL ${notSubagent(hasSubagents, 'r.thread_id')} ${notSettled(hasPayload)}
     ORDER BY r.completed_at DESC LIMIT 5`,
-  // Cards: finished runs on threads that still exist and are not archived or deleted.
-  // completed_at is an ISO string in UTC, so comparing it as text sorts correctly.
+  // Cards: finished runs on threads that still exist, are not archived or deleted, and are not
+  // settled. completed_at is an ISO string in UTC, so comparing it as text sorts correctly.
   cards: `SELECT r.run_id, r.thread_id, r.status, r.completed_at, t.title FROM orchestration_v2_projection_runs r
     JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
     WHERE r.status IN ('completed', 'failed') AND r.completed_at >= ?
-      AND t.archived_at IS NULL AND t.deleted_at IS NULL ${notSubagent('r.thread_id', has)}
+      AND t.archived_at IS NULL AND t.deleted_at IS NULL ${notSubagent(hasSubagents, 'r.thread_id')} ${notSettled(hasPayload)}
     ORDER BY r.completed_at DESC LIMIT ?`,
   // A run has many assistant messages (narration between tool calls); the last finished one is the answer.
   answer: `SELECT json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages
@@ -60,13 +71,17 @@ const cache = new WeakMap();
 function stmts(db) {
   let s = cache.get(db);
   if (!s) {
-    // Prepared on first use, so a query only needs the tables it reads.
-    const has = !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(SUBAGENTS);
+    // Prepared on first use, so a query only needs the tables it reads. A build without the
+    // payload_json column (or the subagents table) falls back to the older, unfiltered queries.
+    const hasTable = !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(SUBAGENTS);
+    const hasPayload = db.prepare('PRAGMA table_info(orchestration_v2_projection_threads)').all()
+      .some((c) => c.name === 'payload_json');
     s = {};
-    for (const [k, sql] of Object.entries(sqlFor(has))) {
+    for (const [k, sql] of Object.entries(sqlFor(hasTable, hasPayload))) {
       let stmt = null;
       Object.defineProperty(s, k, { get: () => stmt || (stmt = db.prepare(sql)) });
     }
+    s.hasPayload = hasPayload;
     cache.set(db, s);
   }
   return s;
@@ -174,12 +189,19 @@ function finishedRuns(db, now = Date.now()) {
   }));
 }
 
-// Most recent thread title, used as the bubble caption for demo hotkeys.
+// Most recent thread title, used as the bubble caption for demo hotkeys. Settled threads are
+// skipped, same as the cards. The prepared statement is cached with the others.
 function latestTitle(db) {
   try {
-    const row = db.prepare(`SELECT title FROM orchestration_v2_projection_threads
-      WHERE archived_at IS NULL AND deleted_at IS NULL AND title IS NOT NULL AND title != ''
-      ORDER BY rowid DESC LIMIT 1`).get();
+    let s = cache.get(db);
+    if (!s) { stmts(db); s = cache.get(db); }
+    if (!s.latestTitleStmt) {
+      s.latestTitleStmt = db.prepare(`SELECT t.title FROM orchestration_v2_projection_threads t
+        WHERE t.archived_at IS NULL AND t.deleted_at IS NULL AND t.title IS NOT NULL AND t.title != ''
+          ${notSettled(s.hasPayload)}
+        ORDER BY t.rowid DESC LIMIT 1`);
+    }
+    const row = s.latestTitleStmt.get();
     return row ? row.title : '';
   } catch {
     return '';

@@ -355,7 +355,9 @@ function rescanPets() { installedPets = listPets(); updateTray(); }
 function petInfo(pet) {
   console.log(`[t3-pet] pet: ${pet.name} (${pet.rows} rows)`);
   for (const w of pet.warnings) console.log(`[t3-pet] pet.json: ${w}`);
-  return { name: pet.name, rows: pet.rows, fps: pet.fps, dataUrl: `data:${pet.mime};base64,${pet.bytes.toString('base64')}` };
+  const info = { name: pet.name, rows: pet.rows, fps: pet.fps, dataUrl: `data:${pet.mime};base64,${pet.bytes.toString('base64')}` };
+  if (pet.gaze) info.gazeUrl = `data:${pet.gaze.mime};base64,${pet.gaze.bytes.toString('base64')}`;
+  return info;
 }
 function loadPet(spec) {
   if (!spec) return null;
