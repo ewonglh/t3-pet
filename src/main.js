@@ -126,12 +126,15 @@ function tokenFor(threadId) {
   return threadTokens.get(threadId);
 }
 
-// The live card: the thread working or waiting on you. A forced working or waiting state has no
-// thread, so its card has no title and opens nothing.
+// The live card: the thread working or waiting on you. `threads` holds a token for every thread
+// running or waiting, so the renderer can hide their older completed cards. A forced working or
+// waiting state has no thread, so its card has no title, opens nothing and hides nothing.
 function liveCard() {
-  if (forced) return forced.state === 'working' || forced.state === 'waiting' ? { state: forced.state, title: '', thread: null, more: 0 } : null;
+  if (forced) return forced.state === 'working' || forced.state === 'waiting' ? { state: forced.state, title: '', thread: null, more: 0, threads: [] } : null;
   const l = live && live.live;
-  return l ? { state: l.state, title: l.title || '', thread: tokenFor(l.threadId), more: l.more || 0 } : null;
+  if (!l) return null;
+  const threads = (l.threadIds || []).map(tokenFor).filter(Boolean);
+  return { state: l.state, title: l.title || '', thread: tokenFor(l.threadId), more: l.more || 0, threads };
 }
 
 // What the renderer sees of the status: no thread ids.

@@ -15,7 +15,8 @@ Each T3 thread with a finished turn gets one card in the stack beyond the pill, 
 - Working: a spinning icon (still, with reduced motion), the title, "Working…". Waiting: an amber icon, the title, "Needs your input".
 - With more than one thread running or waiting, the card shows the latest (waiting first) and "+N more".
 - Clicking it opens that thread. It has no dismiss button; it goes away by itself.
-- While a thread is live, its older completed card is hidden, so it never shows twice.
+- While a thread is running or waiting, its older completed card is hidden, so it never shows its previous turn as completed. This covers every active thread, including the ones counted in "+N more".
+- When one of those threads finishes, its old card stays hidden for up to 2.5 seconds while its new card arrives, so the previous turn does not flash back in between.
 - When the run finishes, the live card turns into the thread's completed or failed card in place. It waits up to 2.5 seconds for that card to arrive.
 - A state forced from the tray State menu has no thread: the card shows the state with no title, and clicking it does nothing.
 
@@ -56,6 +57,6 @@ The bell's badge counts cards that have not been opened. Dismissing a card also 
 
 - `src/main/cards.js`: the list, the cap, read and dismissed marks, and saving them. Thread ids stay in the main process.
 - `src/renderer/cards.js`: draws the stack. It sends back only the run id of a card that was clicked or dismissed.
-- `src/shared/card-view.js`: relative times, each card's depth in the deck, and putting the live card in front.
+- `src/shared/card-view.js`: relative times, each card's depth in the deck, putting the live card in front, and hiding active threads' older cards.
 - `src/shared/overlay-shell.js`: what shows (nothing, the pill, or the pill and stack) and where.
 - `src/status/queries.js`: which thread is live (`live` in the status). The main process (`src/main.js`) gives the renderer a token per thread instead of its id, used only to match a live card to its completed card.

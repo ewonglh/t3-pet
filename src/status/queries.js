@@ -93,17 +93,19 @@ function computeStatus(db, now = Date.now()) {
 }
 
 // The thread to show on the live card, whatever the pet is showing: the latest one waiting on you,
-// else the latest one running. `more` counts the other threads that are running or waiting.
+// else the latest one running. `more` counts the other threads that are running or waiting, and
+// `threadIds` lists every one of them (the live one included), so their older cards can be hidden.
 // A "done" or "error" flash outranks working for the pet, but not for the card.
 function liveOf(pending, running) {
   const top = pending[0] || running[0];
   if (!top) return null;
-  const threads = new Set([...pending, ...running].map((r) => r.thread_id));
+  const threads = new Set([...pending, ...running].map((r) => r.thread_id).filter(Boolean));
   return {
     state: pending[0] ? 'waiting' : 'working',
     title: top.title || '',
     threadId: top.thread_id || null,
     more: Math.max(0, threads.size - 1),
+    threadIds: [...threads],
   };
 }
 
