@@ -26,3 +26,30 @@ You can also point `T3PET_PET` at a folder name or a full folder path. See `AGEN
 ## The `fps` extension
 
 `pet.json` may carry an optional `fps` field. It is a t3-pet extension, not part of the Petdex format. See `docs/animations.md`.
+
+## The `gazePath` extension (gaze frames)
+
+A Petdex sheet has nine rows and none of them turn the head. To let the pet look at the cursor, `pet.json` may name a second image with `gazePath`. It is a t3-pet extension, not part of the Petdex format; other apps ignore it, and a pet without it is a plain Petdex pet, drawn exactly as before.
+
+```json
+{ "spritesheetPath": "spritesheet.png", "gazePath": "gaze.png" }
+```
+
+**The gaze sheet** is one PNG or WebP, 576 by 624 px: nine still frames, each 192 by 208 px (the same frame size as the main sheet), in a 3 by 3 grid. Read row by row:
+
+```
+up-left    up        up-right
+left       centre    right
+down-left  down      down-right
+```
+
+Each frame is the pet with the head and eyes turned that way and the body still. `centre` must be the pet's idle pose. The pet shows one frame while it is idle and the cursor is inside the hover radius (a t3-pet behaviour, not part of the image), and picks it from the angle between the sprite and the cursor, with eight directions; `centre` is used when the cursor is almost on top of the sprite.
+
+**Rules and fallbacks**
+
+- The gaze image must be in the pet folder, with the same `.png` or `.webp` rule as the spritesheet.
+- A missing, unreadable or wrongly sized gaze image does not stop the pet loading: it is ignored, the pet gets no gaze frames, and the reason goes in the log as a `pet.json` warning.
+- `gazePath` is only read when a pet is loaded, not while the Pet menu builds its list.
+- The angle-to-frame choice and the layout live in `src/shared/gaze.js`; `src/main/pets.js` validates the image; `test/gaze.test.js` covers both.
+
+Pip ships gaze frames (`assets/pets/pip/gaze.png`) so the behaviour can be seen without another pet.
