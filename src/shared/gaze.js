@@ -58,5 +58,14 @@
     return Math.abs(d);
   }
 
-  return { COLS, ROWS, FRAME_W, FRAME_H, SHEET_W, SHEET_H, FRAMES, NAMES, CENTRE, isGazeSheet, frameForAngle, angleGap };
+  // Which gaze frame to show for a cursor at (cx, cy) relative to the sprite centre (sx, sy), in
+  // the same units. Returns the centre frame when the cursor is within `near` of the centre (too
+  // close to give a direction) or is exactly on it, else the nearest of the eight directions.
+  function frameForCursor(sx, sy, cx, cy, near = 0) {
+    const dx = cx - sx, dy = cy - sy;
+    if (dx * dx + dy * dy <= near * near) return CENTRE;
+    return frameForAngle(Math.atan2(dy, dx));
+  }
+
+  return { COLS, ROWS, FRAME_W, FRAME_H, SHEET_W, SHEET_H, FRAMES, NAMES, CENTRE, isGazeSheet, frameForAngle, angleGap, frameForCursor };
 });

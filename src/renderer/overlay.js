@@ -31,6 +31,7 @@
     dismissCard(id) { api.dismissCard(id); },
     openLive() { api.openLive(); },
   });
+  window.__pet = pet; // handle for scripted demos and the offscreen harness (see preview.html)
   api.on('cards', (list) => shell.setCards(Array.isArray(list) ? list : []));
 
   api.on('display', (d) => pet.setBounds(d.width, d.height, d.reason));

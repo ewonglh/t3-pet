@@ -65,6 +65,23 @@ test('angleGap wraps around at +-180 degrees', () => {
   assert.ok(Math.abs(near(-30, 30) - Math.PI / 3) < 1e-9);
 });
 
+test('frameForCursor turns towards a cursor around the sprite, with a centre dead zone', () => {
+  const name = (cx, cy, near = 0) => Gaze.NAMES[Gaze.frameForCursor(100, 100, cx, cy, near)];
+  assert.equal(name(200, 100), 'right');
+  assert.equal(name(0, 100), 'left');
+  assert.equal(name(100, 0), 'up');
+  assert.equal(name(100, 200), 'down');
+  assert.equal(name(200, 200), 'down-right');
+  assert.equal(name(0, 200), 'down-left');
+  assert.equal(name(0, 0), 'up-left');
+  assert.equal(name(200, 0), 'up-right');
+  // Exactly on the sprite centre has no direction.
+  assert.equal(name(100, 100), 'centre');
+  // Inside the near radius, even a diagonal gives the centre frame; outside it, a direction.
+  assert.equal(name(110, 110, 20), 'centre');
+  assert.equal(name(110, 110, 5), 'down-right');
+});
+
 test('a pet with a gaze image exposes it', () => {
   const dir = makePetDir({ spritesheetPath: 'spritesheet.png', gazePath: 'gaze.png' });
   try {
