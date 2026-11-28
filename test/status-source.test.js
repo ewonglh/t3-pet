@@ -44,6 +44,26 @@ test('the polling source implements StatusSource', () => {
   try { assert.ok(src instanceof StatusSource); } finally { cleanup(); }
 });
 
+test('setInterval changes the cadence while running, and seeds from the constructor', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't3pet-int-'));
+  const file = path.join(dir, 'state.sqlite');
+  const db = new DatabaseSync(file);
+  db.exec('CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, title TEXT, archived_at TEXT, deleted_at TEXT)');
+  const src = createStatusSource({ dbPath: file, intervalMs: 5000, log: () => {} });
+  try {
+    assert.equal(src.intervalMs, 5000, 'the saved choice is used at start-up');
+    src.start();
+    src.setInterval(30000);
+    assert.equal(src.intervalMs, 30000);
+    src.setInterval(1000);
+    assert.equal(src.intervalMs, 1000);
+    src.setInterval(0);
+    assert.equal(src.intervalMs, 1000, 'zero is not a cadence');
+    src.setInterval('soon');
+    assert.equal(src.intervalMs, 1000, 'nor is a non-number');
+  } finally { src.stop(); db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('onActivityChange fires on change only, and the returned function unsubscribes', () => {
   const { src, addRun, cleanup } = setup();
   try {

@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { listPets } = require('../src/main/pets');
-const { readSettings, writeSettings, SECTIONS, DEFAULTS } = require('../src/main/settings');
+const { readSettings, writeSettings, SECTIONS, DEFAULTS, POLL_CHOICES } = require('../src/main/settings');
 
 function fakePng(w, h) {
   const b = Buffer.alloc(33);
@@ -159,5 +159,56 @@ test('settings: the test commands keep their own toggle and bindings, off by def
     const odd = readSettings(file);
     assert.equal(odd.testKeys, false, 'only true turns them on');
     assert.deepEqual(odd.test, DEFAULTS.test);
+  } finally { rm(d); }
+});
+
+test('settings: launch at login is off until turned on, and a non-boolean never turns it on', () => {
+  const d = tmp();
+  const file = path.join(d, 'settings.json');
+  try {
+    assert.equal(readSettings(file).launchAtLogin, false);
+    assert.equal(writeSettings(file, { launchAtLogin: true }), true);
+    assert.equal(readSettings(file).launchAtLogin, true);
+    fs.writeFileSync(file, JSON.stringify({ launchAtLogin: 'yes' }));
+    assert.equal(readSettings(file).launchAtLogin, false);
+    fs.writeFileSync(file, JSON.stringify({ launchAtLogin: 1 }));
+    assert.equal(readSettings(file).launchAtLogin, false);
+  } finally { rm(d); }
+});
+
+test('settings: the polling interval is 1 s, 5 s or 30 s only, and 1 s by default', () => {
+  const d = tmp();
+  const file = path.join(d, 'settings.json');
+  try {
+    assert.deepEqual(POLL_CHOICES, [1000, 5000, 30000], 'the owner decision: three choices, no live');
+    assert.equal(readSettings(file).pollMs, 1000);
+    for (const ms of POLL_CHOICES) {
+      assert.equal(writeSettings(file, { pollMs: ms }), true);
+      assert.equal(readSettings(file).pollMs, ms);
+    }
+    for (const bad of [0, 500, 2000, 60000, '1000', null]) {
+      fs.writeFileSync(file, JSON.stringify({ pollMs: bad }));
+      assert.equal(readSettings(file).pollMs, 1000, `${JSON.stringify(bad)} is not offered`);
+    }
+    assert.equal(writeSettings(file, { pollMs: 1234 }), true);
+    assert.equal(readSettings(file).pollMs, 1000, 'an unoffered write falls back to the default');
+  } finally { rm(d); }
+});
+
+test('settings: the hover radius is kept inside 80 to 400 px, defaulting to 220', () => {
+  const d = tmp();
+  const file = path.join(d, 'settings.json');
+  try {
+    assert.equal(readSettings(file).gazeRadius, 220);
+    assert.equal(writeSettings(file, { gazeRadius: 300 }), true);
+    assert.equal(readSettings(file).gazeRadius, 300);
+    fs.writeFileSync(file, JSON.stringify({ gazeRadius: 10 }));
+    assert.equal(readSettings(file).gazeRadius, 80, 'clamped up to the minimum');
+    fs.writeFileSync(file, JSON.stringify({ gazeRadius: 9000 }));
+    assert.equal(readSettings(file).gazeRadius, 400, 'clamped down to the maximum');
+    fs.writeFileSync(file, JSON.stringify({ gazeRadius: 250.5 }));
+    assert.equal(readSettings(file).gazeRadius, 220, 'not a whole number: default');
+    fs.writeFileSync(file, JSON.stringify({ gazeRadius: '220' }));
+    assert.equal(readSettings(file).gazeRadius, 220);
   } finally { rm(d); }
 });

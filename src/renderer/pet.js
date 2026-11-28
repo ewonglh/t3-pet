@@ -119,6 +119,14 @@
       this.kick();
     }
 
+    // The hover radius setting (#20): how close the cursor must be for the idle pet to look at it,
+    // in CSS px at 3x, the unit CFG.gazeRadius already uses. Takes effect on the next frame.
+    setGazeRadius(px) {
+      if (!Number.isFinite(px)) return;
+      CFG.gazeRadius = clamp(px, 80, 400);
+      this.kick();
+    }
+
     pointerDown() {
       if (!this.hover || this.mode === 'drag') return false;
       const feetY = this.groundY() - this.alt;
