@@ -4,7 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { DatabaseSync } = require('node:sqlite');
-const { computeStatus } = require('../src/status/queries');
+const { computeStatus, finishedRuns } = require('../src/status/queries');
 
 const NOW = Date.parse('2026-11-25T10:00:00Z');
 const iso = (msAgo) => new Date(NOW - msAgo).toISOString();
@@ -76,7 +76,7 @@ test('live: the running thread, kept while a finished run flashes done', () => {
   db.prepare('INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, ?, ?)').run('r2', 'th-2', 'running', iso(5000), null);
   const s = computeStatus(db, NOW);
   assert.equal(s.state, 'done');
-  assert.deepEqual(s.live, { state: 'working', title: 'Write docs', threadId: 'th-2', more: 0, threadIds: ['th-2'] });
+  assert.deepEqual(s.live, { state: 'working', title: 'Write docs', threadId: 'th-2', more: 0, threadIds: ['th-2'], subagents: 0 });
 });
 
 test('live: waiting comes first, and other active threads are counted once each', () => {
@@ -86,6 +86,58 @@ test('live: waiting comes first, and other active threads are counted once each'
   db.prepare('INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, ?, ?)').run('r2', 'th-2', 'running', iso(5000), null);
   db.prepare('INSERT INTO orchestration_v2_projection_runtime_requests VALUES (?, ?, ?)').run('th-1', iso(1000), 'pending');
   const s = computeStatus(db, NOW);
-  assert.deepEqual(s.live, { state: 'waiting', title: 'Fix login redirect', threadId: 'th-1', more: 1, threadIds: ['th-1', 'th-2'] });
+  assert.deepEqual(s.live, { state: 'waiting', title: 'Fix login redirect', threadId: 'th-1', more: 1, threadIds: ['th-1', 'th-2'], subagents: 0 });
   assert.equal(computeStatus(makeDb(), NOW).live, null);
+});
+
+// th-1 (the parent) started a subagent whose thread is sub-1.
+function withSubagent(db, { status = 'running', startedAgo = 4000, completedAgo = null } = {}) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS orchestration_v2_projection_subagents (subagent_id TEXT, thread_id TEXT, child_thread_id TEXT, status TEXT, started_at TEXT, completed_at TEXT);
+    CREATE TABLE IF NOT EXISTS orchestration_v2_projection_messages (run_id TEXT, role TEXT, streaming INTEGER, created_at TEXT, payload_json TEXT);
+  `);
+  db.prepare('INSERT INTO orchestration_v2_projection_threads (thread_id, title) VALUES (?, ?)').run('sub-1', 'Subagent task');
+  db.prepare('INSERT INTO orchestration_v2_projection_subagents VALUES (?, ?, ?, ?, ?, ?)')
+    .run('s1', 'th-1', 'sub-1', status, iso(startedAgo), completedAgo == null ? null : iso(completedAgo));
+  return db;
+}
+const subRun = (db, id, status, requestedAgo, completedAgo) =>
+  db.prepare('INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, ?, ?)')
+    .run(id, 'sub-1', status, iso(requestedAgo), completedAgo == null ? null : iso(completedAgo));
+
+test('subagents: the parent stays working while its subagent runs, and the subagent is not live', () => {
+  const db = withSubagent(makeDb());
+  run(db, 'r1', 'completed', 60000, 50000); // the parent's turn ended long enough ago: no done flash
+  subRun(db, 'r2', 'running', 4000, null);
+  const s = computeStatus(db, NOW);
+  assert.equal(s.state, 'working');
+  assert.equal(s.threadId, 'th-1');
+  assert.deepEqual(s.live, { state: 'working', title: 'Fix login redirect', threadId: 'th-1', more: 0, threadIds: ['th-1'], subagents: 1 });
+});
+
+test('subagents: a finished subagent run is no card and no done flash', () => {
+  const db = withSubagent(makeDb(), { status: 'completed', completedAgo: 2000 });
+  run(db, 'r1', 'completed', 60000, 50000);
+  subRun(db, 'r2', 'completed', 9000, 2000);
+  const s = computeStatus(db, NOW);
+  assert.equal(s.state, 'idle'); // not "done": the subagent finishing is not the parent finishing
+  assert.deepEqual(finishedRuns(db, NOW).map((r) => r.runId), ['r1']);
+});
+
+test('subagents: finished, failed or stale subagents do not keep the parent working', () => {
+  for (const opts of [{ status: 'completed', completedAgo: 1000 }, { status: 'interrupted', completedAgo: 1000 }, { startedAgo: 7 * 60 * 60 * 1000 }]) {
+    const db = withSubagent(makeDb(), opts);
+    run(db, 'r1', 'completed', 60000, 50000);
+    assert.equal(computeStatus(db, NOW).state, 'idle', JSON.stringify(opts));
+  }
+});
+
+test('subagents: one waiting on you still shows, since it is answered in its own thread', () => {
+  const db = withSubagent(makeDb());
+  subRun(db, 'r2', 'running', 4000, null);
+  db.prepare('INSERT INTO orchestration_v2_projection_runtime_requests VALUES (?, ?, ?)').run('sub-1', iso(1000), 'pending');
+  const s = computeStatus(db, NOW);
+  assert.equal(s.state, 'waiting');
+  assert.equal(s.live.threadId, 'sub-1');
+  assert.deepEqual(s.live.threadIds, ['sub-1', 'th-1']);
 });

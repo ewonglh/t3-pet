@@ -120,6 +120,7 @@
         const word = mk('span', 'is-live', waiting ? 'Needs your input' : 'Working…');
         word.setAttribute('aria-hidden', 'true'); // the status icon already says it
         line.append(word);
+        if (t.subagents) line.append(mk('span', 'is-more', `${t.subagents} subagent${t.subagents === 1 ? '' : 's'}`));
         if (t.more) line.append(mk('span', 'is-more', `+${t.more} more`));
       } else if (failed) {
         const tag = mk('span', 'is-failed', 'Failed');

@@ -134,7 +134,7 @@ function liveCard() {
   const l = live && live.live;
   if (!l) return null;
   const threads = (l.threadIds || []).map(tokenFor).filter(Boolean);
-  return { state: l.state, title: l.title || '', thread: tokenFor(l.threadId), more: l.more || 0, threads };
+  return { state: l.state, title: l.title || '', thread: tokenFor(l.threadId), more: l.more || 0, subagents: l.subagents || 0, threads };
 }
 
 // What the renderer sees of the status: no thread ids.

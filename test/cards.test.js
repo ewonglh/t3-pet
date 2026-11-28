@@ -162,7 +162,7 @@ test('view: the live card goes in front and hides the older card of its thread',
   assert.equal(withLive(list, null), list);
   const deck = withLive(list, { state: 'working', title: 'Fix it', more: 2, thread: 't2' });
   assert.deepEqual(deck.map((c) => c.id), ['live', 'r1']);
-  assert.deepEqual(deck[0], { id: 'live', live: true, state: 'working', title: 'Fix it', more: 2, thread: 't2' });
+  assert.deepEqual(deck[0], { id: 'live', live: true, state: 'working', title: 'Fix it', more: 2, subagents: 0, thread: 't2' });
   // a forced state has no thread: nothing is hidden
   assert.deepEqual(withLive(list, { state: 'waiting' }).map((c) => c.id), ['live', 'r1', 'r2']);
 });

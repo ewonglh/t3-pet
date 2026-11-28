@@ -14,6 +14,7 @@ Each T3 thread with a finished turn gets one card in the stack beyond the pill, 
 
 - Working: a spinning icon (still, with reduced motion), the title, "Working…". Waiting: an amber icon, the title, "Needs your input".
 - With more than one thread running or waiting, the card shows the latest (waiting first) and "+N more".
+- Subagents are part of the thread that started them. That thread counts as working while any of its subagents runs, and its live card says how many ("2 subagents"). A subagent never gets a card of its own, and its finishing is not a "done" for the pet. The exception is a subagent waiting on you: it shows as the live card, because the question has to be answered in its thread.
 - Clicking it opens that thread. It has no dismiss button; it goes away by itself.
 - While a thread is running or waiting, its older completed card is hidden, so it never shows its previous turn as completed. This covers every active thread, including the ones counted in "+N more".
 - When one of those threads finishes, its old card stays hidden for up to 2.5 seconds while its new card arrives, so the previous turn does not flash back in between.

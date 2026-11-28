@@ -71,7 +71,7 @@
     const hide = held || new Set();
     const rest = busy.size || hide.size ? list.filter((c) => !busy.has(c.thread) && !hide.has(c.id)) : list;
     if (!live) return rest;
-    return [{ id: LIVE_ID, live: true, state: live.state, title: live.title || '', more: live.more || 0, thread: live.thread || null }, ...rest];
+    return [{ id: LIVE_ID, live: true, state: live.state, title: live.title || '', more: live.more || 0, subagents: live.subagents || 0, thread: live.thread || null }, ...rest];
   }
 
   return { BEHIND, LIVE_ID, relTime, depth, keepFront, wheelStepper, withLive };
