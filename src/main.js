@@ -14,6 +14,7 @@ const { resolvePet, listPets, loadDefaultPet } = require('./main/pets');
 const { readSettings, writeSettings, SECTIONS, POLL_CHOICES, GAZE_MIN, GAZE_MAX } = require('./main/settings');
 const { createSettingsWindow } = require('./main/settings-window');
 const { createCardStore } = require('./main/cards');
+const { createMenuActions } = require('./main/menu');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -40,6 +41,7 @@ let forced = null; // status forced by a hotkey / tray
 let forcedTimer = null;
 let lastSent = '';
 let cursorTimer = null;
+let menuOpen = false; // the overlay's right-click menu owns the pointer and the keyboard while up
 
 function send(channel, data) {
   if (win && !win.isDestroyed() && ready) win.webContents.send(channel, data);
@@ -202,6 +204,7 @@ function updateTray() {
     { label: 'Settings', click: () => openSettingsWindow({ focus: false }) },
     { label: 'Follow cursor', type: 'checkbox', checked: following, click: (i) => setFollowing(i.checked) },
     { label: 'Pet it', click: () => send('command', 'pet') },
+    { label: 'Mark all read', enabled: !!cards && cards.unread() > 0, click: () => markAllRead() },
     { label: 'Go to sleep', click: () => send('command', 'sleep') },
     {
       label: 'Pet',
@@ -343,6 +346,10 @@ function openCard(runId) {
 }
 function dismissCard(runId) {
   if (cards && cards.dismiss(runId)) sendCards();
+}
+// The menu's Mark all read (#28): clear every unread mark at once, then redraw the badges.
+function markAllRead() {
+  if (cards && cards.markAllRead()) sendCards();
 }
 
 // Brings up the T3 Code desktop app (the pill's "Open T3 Code" button) through its own scheme.
@@ -520,6 +527,50 @@ function openSettingsWindow({ focus = true } = {}) {
   else if (tray) tray.popUpContextMenu();
 }
 
+// ---- right-click menu -----------------------------------------------------------------------
+// The overlay draws its own menu (src/renderer/menu.js); this process runs what an item does, so the
+// tray and the in-overlay menu share one implementation (src/main/menu.js maps the item ids onto
+// these). It also gives the menu the pointer and the keyboard while it is up: the overlay is
+// click-through and focusable: false, so the window is made clickable and focusable on open and put
+// back on close. A click on the overlay is the input event Windows needs to give it the keyboard,
+// the same reason lendForeground works. The menu has its own window-level Escape and outside-click
+// handling; this only restores the window state and tells the renderer to take the menu down.
+const menuActions = createMenuActions({
+  openApp,
+  setFollowing,
+  pet: () => send('command', 'pet'),
+  markAllRead,
+  choosePet,
+  openSettings: (focus) => openSettingsWindow({ focus }),
+  quit: () => app.quit(),
+});
+
+// The renderer reads these when it opens the menu: the two items whose text follows the state, and
+// the pets for the Switch pet submenu. Nothing secret: names and keys only, as the tray shows them.
+function menuReading() {
+  return { following, unread: cards ? cards.unread() : 0, pets: installedPets.map((p) => ({ key: p.key, name: p.name })), petKey: chosenKey };
+}
+function openOverlayMenu(at) {
+  if (!win || win.isDestroyed()) return;
+  rescanPets();
+  menuOpen = true;
+  win.setIgnoreMouseEvents(false); // the menu needs the pointer
+  win.setFocusable(true);
+  win.focus();
+  setKeysActive(false); // the menu's own keys take over; the card keys step aside
+  send('menu', { open: true, x: at.x, y: at.y, ...menuReading() });
+}
+function closeOverlayMenu(reason) {
+  if (!menuOpen) return;
+  menuOpen = false;
+  if (win && !win.isDestroyed()) {
+    win.setIgnoreMouseEvents(true, { forward: true });
+    if (win.isFocused()) win.blur(); // hand the keyboard back to whatever had it
+    win.setFocusable(false);
+  }
+  send('menu', { open: false, reason });
+}
+
 // ---- ipc ----------------------------------------------------------------------------------
 ipcMain.on('live-open', (e) => {
   if (win && e.sender === win.webContents) openLive();
@@ -539,8 +590,28 @@ ipcMain.on('open-menu', (e) => {
   if (!win || e.sender !== win.webContents) return;
   openSettingsWindow({ focus: true });
 });
+// The overlay's right-click menu (#28): it asks for one at the pointer (over the pet or the shell),
+// chooses an item, or closes. Over an item the pointer is ours; anywhere else the click lands on the
+// overlay and the renderer closes the menu as "outside". The main process makes the window clickable
+// and focusable while it is up and puts both back afterwards.
+ipcMain.on('menu-open', (e, at) => {
+  if (!win || e.sender !== win.webContents || menuOpen) return;
+  if (!at || !Number.isFinite(at.x) || !Number.isFinite(at.y)) return;
+  openOverlayMenu(at);
+});
+ipcMain.on('menu-pick', (e, msg) => {
+  if (!win || e.sender !== win.webContents || !msg) return;
+  const pick = { id: msg.id, petKey: msg.petKey, following };
+  closeOverlayMenu('pick'); // take the menu down before the action opens a window or quits
+  menuActions(msg.id, msg.petKey, pick);
+});
+ipcMain.on('menu-close', (e, reason) => {
+  if (win && e.sender === win.webContents) closeOverlayMenu(String(reason || 'close'));
+});
 ipcMain.on('clickable', (e, on) => {
-  if (win && e.sender === win.webContents) win.setIgnoreMouseEvents(!on, { forward: true });
+  // While the menu is open it owns the pointer; the overlay's own hover code cannot make the window
+  // click-through underneath it.
+  if (win && e.sender === win.webContents && !menuOpen) win.setIgnoreMouseEvents(!on, { forward: true });
 });
 // The renderer says whether the pointer is on the pet, pill or cards: the card keys live only then.
 ipcMain.on('keys-active', (e, on) => {

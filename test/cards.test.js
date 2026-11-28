@@ -58,6 +58,26 @@ test('cards: read and unread count, mark all read, dismiss', () => {
   assert.equal(s.markRead('nope'), false);
 });
 
+test('cards: mark all read clears the badge, survives a restart, and a new turn is unread again', () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 't3pet-cards-'));
+  const file = path.join(d, 'cards.json');
+  try {
+    let s = createCardStore({ file, now: () => NOW });
+    for (const n of [1, 2]) s.add(run(n));
+    assert.equal(s.markAllRead(), true);
+    assert.equal(s.unread(), 0);
+    assert.equal(s.markAllRead(), false); // nothing left to mark: no write either
+    // a restart: the status source replays the same runs, still read
+    s = createCardStore({ file, now: () => NOW });
+    for (const n of [1, 2]) s.add(run(n));
+    assert.equal(s.unread(), 0);
+    // a newer turn on a thread is unread again, as with one-by-one reading
+    s.add(run(0, { completedAt: NOW + 60_000 }));
+    assert.deepEqual(s.view().map((c) => [c.id, c.read]), [['run-0', false], ['run-1', true], ['run-2', true]]);
+    assert.equal(s.unread(), 1);
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
 test('cards: marks survive a restart, so dismissed cards stay gone; old marks are dropped', () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 't3pet-cards-'));
   const file = path.join(d, 'cards.json');
