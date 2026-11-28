@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const { PET_KEY } = require('./pets');
 
-const DEFAULTS = { pet: null }; // pet: folder name of the chosen pet, or null for the built-in mascot
+const DEFAULTS = { pet: null }; // pet: folder name of the chosen pet, or null for Pip, the built-in pet
 const MAX_BYTES = 16 * 1024;
 
 function readSettings(file) {

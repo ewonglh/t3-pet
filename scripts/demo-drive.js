@@ -1,7 +1,9 @@
-// Scripted demo for recording preview.html's playground (used for the README GIF): evaluate it in the
-// page after load. Draws a fake cursor and sends synthetic mouse events so a headless recording shows the
+// Scripted demo for recording preview.html's playground (used for the README GIF): serve the folder over
+// http, open preview.html at a viewport of about 1280x720, and evaluate this in the page. It waits for
+// Pip to load first (the page sets window.__ready). Draws a fake cursor and sends synthetic mouse events so a headless recording shows the
 // pet chasing, the agent states, a throw into the wall, a few pokes and a pet. Resolves when done.
 (async () => {
+  while (!window.__ready) await new Promise((r) => setTimeout(r, 50));
   const play = document.getElementById('play');
   const pet = window.__pet;
   const btn = (label) => [...document.querySelectorAll('#stateBtns button')].find((b) => b.textContent === label);

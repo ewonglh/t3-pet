@@ -37,18 +37,20 @@
   api.on('cursor', (c) => { pet.pointer(c.x, c.y); shell.pointer(c.x, c.y); });
   api.on('status', (s) => { pet.setStatus(s); shell.setLive(s && s.live); });
   api.on('paused', (p) => pet.setPaused(p));
-  // A Petdex pet from the main process, or null for the built-in mascot. Anything wrong with a
-  // pet leaves the built-in mascot. Only the latest choice counts if loads finish out of order.
+  // The pet to show, from the main process: the chosen pet (with Pip attached as `fallback`), or
+  // Pip when none is chosen or the main process could not use the chosen one. If the image of a
+  // chosen pet cannot be decoded here, show its fallback. Only the latest choice counts if loads
+  // finish out of order.
   let petLoad = 0;
-  api.on('pet', (info) => {
-    const mine = ++petLoad;
-    if (!info) { pet.setSheet(null); return; }
+  function showPet(info, mine) {
     window.T3Sheet.load(info).then((sheet) => {
       if (mine !== petLoad) return;
       if (sheet) pet.setSheet(sheet);
-      else { console.log('[t3-pet] pet sheet could not be used; using the built-in mascot'); pet.setSheet(null); }
+      else if (info.fallback) { console.log('[t3-pet] pet sheet could not be used; using Pip'); showPet(info.fallback, mine); }
+      else console.log('[t3-pet] pet sheet could not be used');
     });
-  });
+  }
+  api.on('pet', (info) => { if (info) showPet(info, ++petLoad); });
   api.on('command', (cmd) => {
     if (cmd === 'sleep') pet.sleepNow();
     else if (cmd === 'pet') pet.pet();

@@ -119,4 +119,11 @@ function resolvePet(spec, roots = petRoots()) {
   return fail(`no pet "${spec}" in ${roots.join(' or ')}`);
 }
 
-module.exports = { PET_KEY, petRoots, readImageSize, loadPetFolder, listPets, resolvePet };
+// Pip, the built-in pet: original work for this repo (MIT), shipped as an ordinary pet folder so it
+// goes through the same loading and checks as any other pet. Used when no pet is chosen or the
+// chosen one fails.
+const DEFAULT_PET_DIR = path.join(__dirname, '..', '..', 'assets', 'pets', 'pip');
+
+function loadDefaultPet() { return loadPetFolder(DEFAULT_PET_DIR); }
+
+module.exports = { PET_KEY, DEFAULT_PET_DIR, petRoots, readImageSize, loadPetFolder, loadDefaultPet, listPets, resolvePet };

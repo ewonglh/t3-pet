@@ -1,12 +1,12 @@
-// PetController: behaviour + rendering for the pet inside a container element.
+// PetController: behaviour + rendering for the pet inside a container element. The pet is drawn
+// from a Petdex sheet (spritesheet.js): Pip, or the pet the user chose.
 // Used by the Electron overlay (full-screen transparent window) and by preview.html's playground.
 // Coordinates are CSS px relative to the container; the host feeds it cursor positions.
 (function () {
   'use strict';
-  const S = window.T3Sprite, A = window.T3Anims, G = window.T3SheetGrid, P = window.T3PetRows;
+  const A = window.T3Anims, G = window.T3SheetGrid, P = window.T3PetRows;
 
-  // Art canvas: the pet's feet sit on row AY, body centred on column AX.
-  const W = 64, H = 80, AX = 31, AY = 76;
+  // Ground shadow canvas, in art pixels (drawn at 3x, like the 192 px sheet frame at 1:1).
   const SH_W = 44, SH_H = 8;
 
   const CFG = {
@@ -21,8 +21,6 @@
     hurtFloorSpeed: 1250, // landing faster than this (px/s at 3x) hurts: a drop from ~1/3 of a 1080p screen
     hurtWallSpeed: 650, // hitting a screen edge faster than this hurts
     pokeWindow: 1200, // ms; 3 clicks inside it make him cry, 5 knock him out
-    bandageMs: 20000,
-    grumpyMs: 7000,
   };
 
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -34,6 +32,26 @@
     return e;
   }
 
+  // A soft three-tone pixel ellipse. alt = how high the pet is in art px; it shrinks and fades as it rises.
+  function drawShadow(ctx, width, alt) {
+    const cx = SH_W / 2, cy = SH_H / 2;
+    const k = 1 / (1 + Math.max(0, alt) / 30);
+    const rx = (width / 2) * (0.5 + 0.5 * k);
+    const ry = 2.6 * (0.6 + 0.4 * k);
+    const a = k * k;
+    const tones = [70 * a + 10, 46 * a + 8, 24 * a + 6].map((v) => `rgba(0,0,0,${(Math.round(v) / 255).toFixed(3)})`);
+    ctx.clearRect(0, 0, SH_W, SH_H);
+    for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++) {
+      for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
+        const dx = (x + 0.5 - cx) / rx, dy = (y + 0.5 - cy) / ry;
+        const d = dx * dx + dy * dy;
+        if (d > 1) continue;
+        ctx.fillStyle = d < 0.35 ? tones[0] : d < 0.7 ? tones[1] : tones[2];
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
   class PetController {
     constructor(root, host = {}) {
       this.root = root;
@@ -41,12 +59,12 @@
       this.shadow = el('canvas', 't3-shadow');
       this.stage = el('canvas', 't3-stage');
       this.shadow.width = SH_W; this.shadow.height = SH_H;
-      this.stage.width = W; this.stage.height = H;
+      this.stage.width = G.FRAME_W; this.stage.height = G.FRAME_H;
+      this.stage.style.imageRendering = 'auto'; // HD art scales smoothly
+      this.stage.style.visibility = 'hidden'; // until a sheet is loaded
       root.append(this.shadow, this.stage);
       this.sctx = this.stage.getContext('2d');
       this.shctx = this.shadow.getContext('2d');
-      this.buf = new S.Pix(W, H);
-      this.shbuf = new S.Pix(SH_W, SH_H);
 
       this.w = 800; this.h = 600;
       this.x = 400; this.alt = 0; this.vx = 0; this.vy = 0;
@@ -56,7 +74,7 @@
       this.paused = false;
       this.asleep = false; this.sleepSince = 0;
       this.timers = { land: Infinity, wake: Infinity, petted: Infinity, hurt: Infinity, ouch: Infinity, drag: 0, fall: 0 };
-      this.hurtSide = 0; this.hurtAt = -Infinity; this.grumpyUntil = 0; this.pokes = [];
+      this.hurtSide = 0; this.pokes = [];
       this.facing = 0; this.faceHold = 0; this.phase = 0;
       this.chasing = false; this.running = false;
       this.hover = false; this.drag = null;
@@ -145,7 +163,6 @@
 
     pet() {
       this.timers.petted = 0;
-      this.grumpyUntil = 0; // a pet ends the sulk; the bandage stays
       if (this.asleep) this.wakeUp(false);
       this.kick();
     }
@@ -164,8 +181,7 @@
     bonk(side) {
       const T = this.timers;
       T.hurt = 0; T.ouch = Infinity; T.petted = Infinity; T.land = Infinity;
-      this.hurtSide = side; this.hurtAt = performance.now();
-      this.grumpyUntil = this.hurtAt + CFG.grumpyMs;
+      this.hurtSide = side;
       if (this.asleep) this.wakeUp(false);
       this.kick();
     }
@@ -206,13 +222,10 @@
       this.kick();
     }
 
-    // Use a Petdex Sheet (see spritesheet.js) in place of the built-in mascot, or null to go back.
+    // Show this Petdex Sheet (see spritesheet.js). With null nothing is drawn.
     setSheet(sheet) {
       this.sheet = sheet || null;
-      const w = this.sheet ? G.FRAME_W : W, h = this.sheet ? G.FRAME_H : H;
-      this.stage.width = w; this.stage.height = h; // resizing also clears the canvas
-      // HD art scales smoothly; the built-in pixel art stays crisp
-      this.stage.style.imageRendering = this.sheet ? 'auto' : 'pixelated';
+      this.stage.style.visibility = this.sheet ? '' : 'hidden';
       this.kick();
     }
 
@@ -221,14 +234,12 @@
     petBox(steady = false) {
       const u = this.u();
       const feetY = this.groundY() - this.alt - (!steady && this.frame ? this.frame.offsetY * u : 0);
-      if (this.sheet) {
-        const s = u / 3, b = this.sheet.box;
-        return {
-          l: this.x + (b.left - G.FRAME_W / 2) * s, r: this.x + (b.right + 1 - G.FRAME_W / 2) * s,
-          t: feetY - (b.bottom - b.top + 1) * s, b: feetY + u,
-        };
-      }
-      return { l: this.x - 17 * u, r: this.x + 17 * u, t: feetY - 37 * u, b: feetY + u };
+      if (!this.sheet) return { l: this.x, r: this.x, t: feetY, b: feetY }; // nothing drawn, nothing to hover
+      const s = u / 3, b = this.sheet.box;
+      return {
+        l: this.x + (b.left - G.FRAME_W / 2) * s, r: this.x + (b.right + 1 - G.FRAME_W / 2) * s,
+        t: feetY - (b.bottom - b.top + 1) * s, b: feetY + u,
+      };
     }
 
     updateHover() {
@@ -242,11 +253,11 @@
       }
     }
 
-    // Seconds a one-shot animation lasts. The built-in mascot has fixed times. A sheet pet plays
-    // the row it maps to once, so the time is that row's own length (frames / fps), which differs
-    // per pet. hurt, dizzy and ouch all map to one row, so dizzy adds nothing.
+    // Seconds a one-shot animation lasts. A pet plays the row it maps to once, so the time is that
+    // row's own length (frames / fps), which differs per pet. hurt, dizzy and ouch all map to one
+    // row, so dizzy adds nothing.
     dur(name) {
-      if (!this.sheet) return name === 'done' ? 1.2 : A.DURATION[name];
+      if (!this.sheet) return 0;
       if (name === 'dizzy') return 0;
       return this.sheet.seconds(P.rowFor(name));
     }
@@ -373,47 +384,28 @@
       const u = this.u();
       const [name, t, ctx] = this.pickAnim(now);
       const f = A.frame(name, t, ctx);
-      // after a hurt: bandage for a while, and a sulky face when he's just standing around
-      const since = now - this.hurtAt;
-      if (since < CFG.bandageMs) f.pose.bandage = true;
-      if (now < this.grumpyUntil && name === 'idle') { f.pose.brows = 'focus'; f.pose.mouth = 'frown'; }
       this.frame = f;
       const sit = !!f.pose.sit;
 
-      // pet: a Petdex spritesheet frame if one is loaded, else the built-in mascot
+      // pet: the current frame of the sheet, feet on the ground
       const ground = this.groundY();
       const lift = f.offsetY * u;
-      let info, left, top;
       if (this.sheet) {
         const sh = this.sheet, s = u / 3, box = sh.box;
         const row = sh.usableRow(P.rowFor(name, ctx));
         const col = Math.floor(t * sh.fps(row)) % sh.frames(row);
         sh.draw(this.sctx, row, col);
         // feet (lowest painted pixel of the idle row) on the ground, body centred on x
-        left = this.snap(this.x - (G.FRAME_W / 2) * s);
-        top = this.snap(ground - this.alt - lift - (box.bottom + 1) * s);
+        const left = this.snap(this.x - (G.FRAME_W / 2) * s);
+        const top = this.snap(ground - this.alt - lift - (box.bottom + 1) * s);
         this.stage.style.width = G.FRAME_W * s + 'px';
         this.stage.style.height = G.FRAME_H * s + 'px';
+        this.stage.style.transform = `translate3d(${left}px,${top}px,0)`;
         f.fps = Math.max(f.fps || 0, sh.fps(row));
-      } else {
-        const buf = this.buf;
-        buf.clear();
-        info = S.drawPet(buf, f.pose, AX, AY);
-        info.ground = AY;
-        S.drawFx(buf, f.fx, info);
-        buf.toCanvas(this.sctx);
-        left = this.snap(this.x - (AX + 0.5) * u);
-        top = this.snap(ground - this.alt - lift - AY * u);
-        this.stage.style.width = W * u + 'px';
-        this.stage.style.height = H * u + 'px';
       }
-      this.stage.style.transform = `translate3d(${left}px,${top}px,0)`;
 
       // shadow stays on the ground
-      const sb = this.shbuf;
-      sb.clear();
-      S.drawShadow(sb, SH_W / 2, SH_H / 2, sit ? 36 : 30 + Math.max(0, f.pose.squash || 0) * 30, (this.alt + lift) / u);
-      sb.toCanvas(this.shctx);
+      drawShadow(this.shctx, sit ? 36 : 30 + Math.max(0, f.pose.squash || 0) * 30, (this.alt + lift) / u);
       this.shadow.style.width = SH_W * u + 'px';
       this.shadow.style.height = SH_H * u + 'px';
       this.shadow.style.transform = `translate3d(${this.snap(this.x - (SH_W / 2) * u)}px,${this.snap(ground - (SH_H / 2 + 1.5) * u)}px,0)`;

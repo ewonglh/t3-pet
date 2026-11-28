@@ -230,7 +230,7 @@
         <h2>Pets</h2>
         <div class="group">
           <div class="pets" role="radiogroup" aria-label="Choose your pet" id="pet-picker">
-            <button class="pet-tile" role="radio" aria-checked="true" tabindex="0" type="button"><span class="pet-wrap"><span class="pet"></span></span><span class="pet-tile__name">Boba</span></button>
+            <button class="pet-tile" role="radio" aria-checked="true" tabindex="0" type="button"><span class="pet-wrap"><span class="pet"></span></span><span class="pet-tile__name">Pip</span></button>
             <button class="pet-tile hue1" role="radio" aria-checked="false" tabindex="-1" type="button"><span class="pet-wrap"><span class="pet"></span></span><span class="pet-tile__name">Sprout</span></button>
             <button class="pet-tile hue2" role="radio" aria-checked="false" tabindex="-1" type="button"><span class="pet-wrap"><span class="pet"></span></span><span class="pet-tile__name">Ember</span></button>
             <button class="pet-tile hue3" role="radio" aria-checked="false" tabindex="-1" type="button"><span class="pet-wrap"><span class="pet"></span></span><span class="pet-tile__name">Pebble</span></button>
@@ -387,7 +387,7 @@
       index.push({ el: row, pane: p, tab: tab, title: l.textContent.trim(), hint: hint ? hint.textContent : '', section: sec });
     });
   });
-  index.push({ el: document.getElementById('pet-picker').parentNode, pane: document.getElementById('p-pets'), tab: document.getElementById('t-pets'), title: 'Choose your pet', hint: 'boba sprout ember pebble folder', section: 'Pets' });
+  index.push({ el: document.getElementById('pet-picker').parentNode, pane: document.getElementById('p-pets'), tab: document.getElementById('t-pets'), title: 'Choose your pet', hint: 'pip sprout ember pebble folder', section: 'Pets' });
   function esc(x) { var d = document.createElement('div'); d.textContent = x; return d.innerHTML; }
   function mark(text, words) {
     var parts = words.slice().sort(function (x, y) { return y.length - x.length; })
@@ -471,7 +471,7 @@
 
   var probe = new Image();
   probe.onerror = function () { document.querySelectorAll('.pet').forEach(function (p) { p.classList.add('is-blob'); }); };
-  probe.src = 'assets/boba-spritesheet.webp';
+  probe.src = '../assets/pets/pip/spritesheet.png';
 
   document.querySelectorAll('.switch').forEach(function (s) {
     s.addEventListener('click', function () { s.setAttribute('aria-checked', String(s.getAttribute('aria-checked') !== 'true')); });

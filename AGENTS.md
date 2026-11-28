@@ -11,15 +11,16 @@ A desktop pet for T3 Code on Windows, forked from [kausthubh-coder/t3-pet](https
 - Node 24 or later (uses the built-in `node:sqlite`).
 - `npm install`, then `npm start`. There is no build step. Keep it that way unless an issue says otherwise.
 - Force states without a live T3: tray menu State submenu. The global hotkeys `Control+Alt+0` to `5` (live, idle, working, waiting, done, error) are off by default because they clash with other tools; set `T3PET_TEST_KEYS=1` to turn them on. `preview.html` previews animations.
-- Choose a pet: install one with the Petdex CLI, then pick it in the tray menu under Pet (the choice is remembered in `settings.json` in the app data folder). `T3PET_PET` (a folder name from `~/.petdex/pets` or `~/.codex/pets`, or a full folder path) overrides the saved choice at start-up, for example `$env:T3PET_PET='boba'; npm start`. With no pet, or an invalid one, the built-in mascot is used.
+- Choose a pet: install one with the Petdex CLI, then pick it in the tray menu under Pet (the choice is remembered in `settings.json` in the app data folder). `T3PET_PET` (a folder name from `~/.petdex/pets` or `~/.codex/pets`, or a full folder path) overrides the saved choice at start-up, for example `$env:T3PET_PET='boba'; npm start`. With no pet, or an invalid one, Pip (`assets/pets/pip/`, our own pet) is used.
 
 ## Layout
 
 - `src/main.js`: Electron main process (overlay window, tray, hotkeys, cursor polling).
 - `src/renderer/`: overlay UI and pet behaviour (`pet.js`); the pill and card stack (`shell.js`, `shell.css`, `cards.js`; states and placement in `src/shared/overlay-shell.js`). The overlay loads `design/tokens.css` and `design/pet.css` directly.
 - `src/status/`: reads T3 state (polling). All knowledge of T3 internals stays here. Import only `src/status/index.js` (`createStatusSource`); the interface (`onActivityChange`, `onRunCompleted`, `onModeChange`) is documented in `status-source.js`.
-- `src/shared/`: built-in sprite drawing and animations; Petdex sheet layout (`sheet-grid.js`) and which row an animation plays (`pet-rows.js`).
-- `src/main/pets.js`: lists, loads and validates pet folders. `src/main/settings.js`: the remembered pet choice. `src/main/cards.js`: completed-thread cards and their read and dismissed marks. `src/renderer/spritesheet.js`: draws its frames.
+- `src/shared/`: animation timelines (`anims.js`); Petdex sheet layout (`sheet-grid.js`) and which row an animation plays (`pet-rows.js`).
+- `assets/pets/pip/`: Pip, the built-in pet (a Petdex-format folder, loaded like any other pet).
+- `src/main/pets.js`: lists, loads and validates pet folders, and loads Pip. `src/main/settings.js`: the remembered pet choice. `src/main/cards.js`: completed-thread cards and their read and dismissed marks. `src/renderer/spritesheet.js`: draws its frames.
 - `design/`: design tokens and mockups. `design/tokens.css` is the source of truth for colours, radii, blur and spacing.
 - `docs/`: spec, decisions, data-source notes, animations, pets (where to get them, licensing), cards (what shows, caps, read marks).
 
@@ -72,7 +73,7 @@ When a milestone closes, tag the release commit `vX.Y.Z` and create a GitHub rel
 - Read only the specific T3 files an issue names: `~/.t3/userdata/statev2.sqlite` and `~/.t3/userdata/environment-id`. Never read, list or log anything else in `~/.t3/userdata`, especially the `secrets` folder.
 - T3 storage is private and can change in any update. Keep every table, column and file name in `src/status/`, behind the `StatusSource` interface, so a break is a one-file fix. Do not scatter them through the renderer.
 - Thread links use `t3code://threads/<environmentId>/<threadId>` (`t3code-dev://` for dev builds), URL-encoded, opened with `shell.openExternal`. Never use `https://` links; they open a browser page.
-- Never commit third-party pet art. Petdex pets belong to their creators. `design/assets/`, `pets/`, pet spritesheet images and screenshots that show a pet are git-ignored. See `docs/pets.md`.
+- Never commit third-party pet art. Petdex pets belong to their creators. `design/assets/`, `pets/`, pet spritesheet images and screenshots that show a pet are git-ignored. The one exception is Pip (`assets/pets/pip/`), the built-in pet, which is original work for this repo under MIT and has a `.gitignore` exception. See `docs/pets.md`.
 - Do not hard-code personal paths, IDs or account names. Resolve paths from the home directory.
 
 ## Design
@@ -80,7 +81,7 @@ When a milestone closes, tag the release commit `vX.Y.Z` and create a GitHub rel
 - Use `design/tokens.css` for every colour, radius, blur and spacing value. Do not hard-code them in components.
 - Light and dark must both work. Respect `prefers-reduced-motion`.
 - Icons are Lucide (ISC licence), inline SVG. See `design/icons.md`.
-- The mockups reference a local placeholder pet sprite that is not committed. Add your own pet at `design/assets/boba-spritesheet.webp` to see them with art.
+- The mockups show Pip, read from `assets/pets/pip/spritesheet.png`.
 
 ## Checking your work
 

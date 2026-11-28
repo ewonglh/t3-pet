@@ -52,4 +52,4 @@ For a sheet pet, nothing about timing is hard-coded per animation.
 
 A number applies to every row. An object names rows (`idle`, `running-right`, `running-left`, `waving`, `jumping`, `failed`, `waiting`, `running`, `review`); the others use 8. Values must be from 1 to 60. Anything else is ignored with a line in the log.
 
-The built-in mascot keeps its own fixed timings. The rules live in `src/shared/sheet-timing.js`.
+Pip, the built-in pet, sets its own speeds in its `pet.json`. The rules live in `src/shared/sheet-timing.js`.

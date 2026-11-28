@@ -13,3 +13,10 @@ spritesheet.webp
 spritesheet.png
 *-spritesheet.webp
 *-spritesheet.png
+
+# Pip, the built-in pet, is original work for this repo (MIT), so it is tracked.
+# Any other pet under assets/pets stays ignored.
+!assets/pets/
+assets/pets/*
+!assets/pets/pip/
+!assets/pets/pip/spritesheet.png
