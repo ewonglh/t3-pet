@@ -1,0 +1,17 @@
+{
+  "id": "pip",
+  "displayName": "Pip",
+  "description": "A small, cheerful screen-faced robot.",
+  "spritesheetPath": "spritesheet.png",
+  "fps": {
+    "idle": 5,
+    "running-right": 10,
+    "running-left": 10,
+    "waving": 10,
+    "jumping": 8,
+    "failed": 8,
+    "waiting": 6,
+    "running": 10,
+    "review": 6
+  }
+}

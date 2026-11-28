@@ -28,7 +28,7 @@ Two deliberate departures, both for legibility on glass: `--muted-foreground` is
 ## Approximated or my own
 
 - `--radius-card` 12px (T3 xl), `--glass-opacity-card` 88%, shadows and highlights, stack depth steps and durations were tuned by eye.
-- Wallpapers are CSS gradients, stand-ins for a desktop. Placeholder pet is the first idle frame of `~/.petdex/pets/boba/spritesheet.webp`, copied to `assets/boba-spritesheet.webp`. Sprout, Ember and Pebble in settings are Boba with CSS filters, for layout only.
+- Wallpapers are CSS gradients, stand-ins for a desktop. The pet is Pip, the built-in pet: the first idle frame of `assets/pets/pip/spritesheet.png`, original work for this repo (MIT). Sprout, Ember and Pebble in settings are Pip with CSS filters, for layout only.
 - The pill follows the theme. Bell becomes a chevron when expanded, so the badge is replaced by the "2 / 4" indicator.
 
 ## Behaviour

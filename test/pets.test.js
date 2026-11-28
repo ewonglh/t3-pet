@@ -1,11 +1,12 @@
 'use strict';
-// Uses generated stand-in files in a temp folder; no real pet art is read or committed.
+// Uses generated stand-in files in a temp folder; no community pet art is read or committed.
+// The one real pet read is Pip, the built-in pet, which is original work for this repo.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { readImageSize, loadPetFolder, resolvePet } = require('../src/main/pets');
+const { readImageSize, loadPetFolder, loadDefaultPet, resolvePet } = require('../src/main/pets');
 const G = require('../src/shared/sheet-grid');
 const { rowFor, ROW } = require('../src/shared/pet-rows');
 
@@ -139,4 +140,16 @@ test('rowFor picks a row from the animation and the direction of travel', () => 
   assert.equal(rowFor('done'), ROW.waving);
   assert.equal(rowFor('idle'), ROW.idle);
   assert.equal(rowFor('something-new'), ROW.idle);
+});
+
+test('Pip, the built-in pet, loads as a nine-row sheet with no warnings', () => {
+  const p = loadDefaultPet();
+  assert.equal(p.ok, true, p.reason);
+  assert.equal(p.id, 'pip');
+  assert.equal(p.name, 'Pip');
+  assert.equal(p.rows, 9);
+  assert.equal(p.mime, 'image/png');
+  assert.deepEqual(p.warnings, []);
+  assert.equal(p.fps.length, 9);
+  assert.ok(p.bytes.length > 1000);
 });

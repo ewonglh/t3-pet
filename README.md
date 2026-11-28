@@ -1,13 +1,16 @@
 # t3-pet
 
-A pixel-art T3 mascot that lives on your desktop, follows your cursor and shows what your
-[T3 Code](https://github.com/pingdotgg/t3code) agents are doing. He types on a laptop while an agent works,
-waves when it needs you, and jumps when it's done. You can also pick him up, pet him, and (please don't)
-throw him into the wall.
+A desktop pet that lives on your screen, follows your cursor and shows what your
+[T3 Code](https://github.com/pingdotgg/t3code) agents are doing. The default pet is Pip, a small robot with a
+screen for a face. Pip gets to work while an agent runs, shows a question mark when it needs you, and waves when it's done.
+You can also pick Pip up, pet it, and (please don't) throw it into the wall.
 
 ![t3-pet demo](assets/demo.gif)
 
-This is a fan project, not an official T3 Code feature.
+> **Unofficial.** t3-pet is an independent fan project. It is not affiliated with, endorsed by or sponsored
+> by T3 Tools, Inc. "T3" and "T3 Code" belong to their owners.
+
+Forked from [kausthubh-coder/t3-pet](https://github.com/kausthubh-coder/t3-pet) (MIT). Thanks to the original author.
 
 ## Run it
 
@@ -22,21 +25,32 @@ It's an Electron app in plain JavaScript with no build step. Tested on Windows 1
 work but haven't been tried. Quit from the tray icon.
 
 To look at the art without Electron, serve the folder (for example `npx http-server .`) and open
-`preview.html`. It shows every animation and a playground that runs the same pet code as the app.
+`preview.html`. It shows each of Pip's rows and a playground that runs the same pet code as the app.
 
-## What he does
+## What Pip does
 
-![every animation](assets/animations.png)
+![Pip's nine rows](assets/animations.png)
 
-- He lives in a transparent, click-through window on top of everything, on whichever monitor your cursor
+- Pip lives in a transparent, click-through window on top of everything, on whichever monitor your cursor
   is on. Clicks only stop at the pet itself.
-- He walks after your cursor, or runs if it's far away, and stands on the bottom edge of the screen.
-  After 30 seconds without cursor movement he sits down and falls asleep. Moving the mouse wakes him.
-- Click him for hearts. Drag him and let go to drop him.
-- Throw him hard into a screen edge, or drop him from high up, and he goes "OW!", sees stars and wears a
-  bandage for 20 seconds. Three quick clicks make him cry, and five knock him out. A gentle click ends
-  the sulk.
-- The tray menu has Follow cursor (off at first; your choice is remembered), Pet it, Go to sleep, a state picker and Quit.
+- With Follow cursor on, Pip walks after your cursor, or runs if it's far away. It stands on the bottom
+  edge of the screen.
+  After 30 seconds without cursor movement it falls asleep. Moving the mouse wakes it.
+- Click Pip for a wave. Drag it and let go to drop it.
+- Throw Pip hard into a screen edge, or drop it from high up, and it plays its "failed" row. Three quick
+  clicks do the same.
+- The tray menu has Follow cursor (off at first; your choice is remembered), Pet it, Go to sleep, a pet
+  picker, a state picker and Quit.
+
+## Pets
+
+Pip is the built-in pet. It is a Petdex/Codex-format pet (nine rows of 192 by 208 px frames) in
+`assets/pets/pip/`, original work for this repo and MIT-licensed like the code. t3-pet shows Pip when you
+haven't chosen a pet, or when the pet you chose can't be loaded.
+
+To use another pet, install it with the Petdex CLI (or copy a Codex pet folder into `~/.petdex/pets` or
+`~/.codex/pets`) and choose it in the tray menu under Pet. Community pets belong to their creators and are not
+included here. See `docs/pets.md`.
 
 ## How he knows what your agent is doing
 
@@ -78,11 +92,13 @@ These force a mood, which is handy for recording a demo.
 ## Scripts
 
 - `scripts/peek-status.mjs` prints the status the pet would show right now, from your real T3 database.
-- `scripts/make-sheet.mjs` regenerates `assets/animations.png`.
+- `scripts/make-sheet.mjs` regenerates `assets/animations.png` from Pip's sheet.
 - `scripts/demo-drive.js` drives the `preview.html` playground for screen recordings (it made the GIF above).
+  Serve the folder over http, open `preview.html` and evaluate the script in the page.
 - `scripts/start.js` is what `npm start` runs. It clears `ELECTRON_RUN_AS_NODE` first, because terminals
   opened from T3 Code set it and Electron would otherwise start as plain Node.
 
 ## License
 
-MIT
+MIT. That includes Pip, the built-in pet, which is original work for this repo. Community pets you install
+keep their creators' own terms.

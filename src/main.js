@@ -9,7 +9,7 @@ const { createStatusSource } = require('./status');
 const { readEnvironmentId } = require('./status/environment');
 const { trayImage } = require('./main/icon');
 const { buildThreadLink } = require('./main/thread-link');
-const { resolvePet, listPets } = require('./main/pets');
+const { resolvePet, listPets, loadDefaultPet } = require('./main/pets');
 const { readSettings, writeSettings } = require('./main/settings');
 const { createCardStore } = require('./main/cards');
 
@@ -200,7 +200,7 @@ function updateTray() {
     {
       label: 'Pet',
       submenu: [
-        { label: 'Built-in mascot', type: 'radio', checked: !chosenPet, click: () => choosePet(null) },
+        { label: 'Pip (built-in)', type: 'radio', checked: !!chosenPet && !!chosenPet.builtin, click: () => choosePet(null) },
         { type: 'separator' },
         ...(installedPets.length
           ? installedPets.map((p) => ({ label: p.name, type: 'radio', checked: chosenKey === p.key, click: () => choosePet(p.key) }))
@@ -323,20 +323,31 @@ function rescanPets() { installedPets = listPets(); updateTray(); }
 // ---- pet ----------------------------------------------------------------------------------
 // A Petdex/Codex pet: picked in the tray Pet menu (remembered in settings.json), or given with
 // T3PET_PET (a folder name from ~/.petdex/pets or ~/.codex/pets, or a folder path), which wins at
-// start-up. No pet, or an invalid one: the renderer shows the built-in mascot.
-function loadPet(spec) {
-  if (!spec) return null;
-  const pet = resolvePet(spec);
-  if (!pet.ok) {
-    console.log(`[t3-pet] pet "${spec}" not used: ${pet.reason}`);
-    return null;
-  }
+// start-up. No pet, or an invalid one: Pip, the built-in pet (assets/pets/pip).
+function petInfo(pet) {
   console.log(`[t3-pet] pet: ${pet.name} (${pet.rows} rows)`);
   for (const w of pet.warnings) console.log(`[t3-pet] pet.json: ${w}`);
   return { name: pet.name, rows: pet.rows, fps: pet.fps, dataUrl: `data:${pet.mime};base64,${pet.bytes.toString('base64')}` };
 }
+function loadPet(spec) {
+  if (!spec) return null;
+  const pet = resolvePet(spec);
+  if (!pet.ok) {
+    console.log(`[t3-pet] pet "${spec}" not used: ${pet.reason}; using Pip`);
+    return null;
+  }
+  return petInfo(pet);
+}
+function loadPip() {
+  const pet = loadDefaultPet();
+  if (!pet.ok) {
+    console.log(`[t3-pet] built-in pet Pip could not be loaded: ${pet.reason}`);
+    return null;
+  }
+  return { ...petInfo(pet), builtin: true };
+}
 let chosenPet = null;
-let chosenKey = null; // folder name of the pet in use, or null for the built-in mascot
+let chosenKey = null; // folder name of the pet in use, or null for Pip
 let installedPets = [];
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 let settings = { pet: null, follow: false }; // what settings.json holds; read at start-up
@@ -347,7 +358,7 @@ function saveSettings(what) {
 
 function choosePet(key) {
   const info = key ? loadPet(key) : null;
-  chosenPet = info;
+  chosenPet = info ? { ...info, fallback: loadPip() } : loadPip();
   chosenKey = info ? key : null;
   settings = { ...settings, pet: chosenKey };
   saveSettings('pet choice');
@@ -413,6 +424,7 @@ app.whenReady().then(() => {
   const spec = process.env.T3PET_PET || settings.pet;
   chosenPet = loadPet(spec);
   chosenKey = chosenPet && /^[\w.-]+$/.test(spec) ? spec : null; // a folder path is not in the menu
+  chosenPet = chosenPet ? { ...chosenPet, fallback: loadPip() } : loadPip();
   installedPets = listPets();
   cards = createCardStore({ file: path.join(app.getPath('userData'), 'cards.json') });
   createWindow();

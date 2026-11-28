@@ -1,6 +1,8 @@
-// Animation poses for the T3 pet. Each animation is a pure function of time (seconds since it
-// started) plus a small context, returning a pose for T3Sprite.drawPet together with effects,
-// a vertical hop offset and how fast it needs to be redrawn. Shared by the overlay and preview.
+// Animation timelines for the pet. Each animation is a pure function of time (seconds since it
+// started) plus a small context, returning a vertical hop offset (offsetY), how fast it needs to
+// be redrawn (fps, smooth), and a pose. The pet is drawn from a Petdex sheet, so only a few pose
+// fields are still read (sit and squash, for the shadow); the rest date from the code-drawn
+// mascot that #50 removed. Shared by the overlay and preview.
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;

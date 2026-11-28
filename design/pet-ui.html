@@ -269,7 +269,7 @@
   /* Fallback blob if the placeholder sheet is missing */
   var probe = new Image();
   probe.onerror = function () { document.querySelectorAll('.pet').forEach(function (p) { p.classList.add('is-blob'); }); };
-  probe.src = 'assets/boba-spritesheet.webp';
+  probe.src = '../assets/pets/pip/spritesheet.png';
 
   /* Keybinds come from settings; these are the defaults */
   var KEYS = { prev: 'ArrowUp', next: 'ArrowDown', dismiss: 'Delete' };

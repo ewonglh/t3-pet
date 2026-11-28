@@ -44,7 +44,7 @@
 .pet {
   position: relative; z-index: 1; width: 100%; height: 100%;
   /* first idle frame of an 8-column sheet: row 0, column 0 */
-  background: url("assets/boba-spritesheet.webp") 0 0 / calc(var(--pet-frame-w) * 8 * var(--pet-scale) * 1px) auto no-repeat;
+  background: url("../assets/pets/pip/spritesheet.png") 0 0 / calc(var(--pet-frame-w) * 8 * var(--pet-scale) * 1px) auto no-repeat;
   image-rendering: pixelated;
 }
 .pet.is-blob { /* neutral fallback when no sheet is found */

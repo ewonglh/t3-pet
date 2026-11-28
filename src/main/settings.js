@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const { PET_KEY } = require('./pets');
 
-// pet: folder name of the chosen pet, or null for the built-in mascot.
+// pet: folder name of the chosen pet, or null for Pip, the built-in pet.
 // follow: whether the pet follows the cursor. Off until the user turns it on.
 const DEFAULTS = { pet: null, follow: false };
 const MAX_BYTES = 16 * 1024;
