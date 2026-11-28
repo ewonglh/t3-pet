@@ -3,6 +3,7 @@
   "displayName": "Pip",
   "description": "A small, cheerful screen-faced robot.",
   "spritesheetPath": "spritesheet.png",
+  "gazePath": "gaze.png",
   "fps": {
     "idle": 5,
     "running-right": 10,

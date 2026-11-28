@@ -1,6 +1,7 @@
 // Loads a Petdex / Codex pet folder: pet.json plus a spritesheet (.webp or .png). Reads only those
 // two files, checks the sheet size against the 8-column, 192x208 px layout, and returns the image
-// bytes. Never throws; a bad pet gives { ok: false, reason } so the caller can fall back.
+// bytes. A pet may also name an optional gaze image (see src/shared/gaze.js). Never throws; a bad
+// pet gives { ok: false, reason } so the caller can fall back.
 'use strict';
 const fs = require('node:fs');
 const os = require('node:os');
@@ -8,6 +9,7 @@ const path = require('node:path');
 const { rowsForSize } = require('../shared/sheet-grid');
 const { ROW } = require('../shared/pet-rows');
 const { rowFps } = require('../shared/sheet-timing');
+const { isGazeSheet } = require('../shared/gaze');
 
 const MAX_JSON_BYTES = 64 * 1024;
 const MAX_SHEET_BYTES = 16 * 1024 * 1024;
@@ -38,6 +40,32 @@ function readImageSize(buf) {
 
 function fail(reason) { return { ok: false, reason }; }
 
+// Read an image file named by a pet.json field, keeping it inside the pet folder and of a kind we
+// can draw. Returns { bytes, mime } or { error }. headerOnly reads just the first bytes (listing).
+const FIELD_LABEL = { spritesheetPath: 'spritesheet', gazePath: 'gaze image' };
+function readPetImage(dir, rel, field, { headerOnly = false } = {}) {
+  const label = FIELD_LABEL[field] || field;
+  if (typeof rel !== 'string' || !rel) return { error: `pet.json has no ${field}` };
+  const file = path.resolve(dir, rel);
+  const inside = path.relative(path.resolve(dir), file);
+  if (inside.startsWith('..') || path.isAbsolute(inside)) return { error: `${field} points outside the pet folder` };
+  const mime = MIME[path.extname(file).toLowerCase()];
+  if (!mime) return { error: `${field} must be .webp or .png` };
+  try {
+    if (fs.statSync(file).size > MAX_SHEET_BYTES) return { error: `${label} is too large` };
+    if (headerOnly) { // listing pets: the size is in the first bytes, so skip the rest of the file
+      const fd = fs.openSync(file, 'r');
+      try {
+        const buf = Buffer.alloc(64);
+        return { bytes: buf.subarray(0, fs.readSync(fd, buf, 0, 64, 0)), mime };
+      } finally { fs.closeSync(fd); }
+    }
+    return { bytes: fs.readFileSync(file), mime };
+  } catch (e) {
+    return { error: `cannot read ${label} (${e.code || e.message})` };
+  }
+}
+
 // A pet's key: its folder name, as chosen in the menu or in T3PET_PET.
 const PET_KEY = /^[\w.-]+$/;
 
@@ -52,36 +80,28 @@ function loadPetFolder(dir, { headerOnly = false } = {}) {
   }
   if (!manifest || typeof manifest !== 'object') return fail('pet.json is not an object');
 
-  const rel = manifest.spritesheetPath;
-  if (typeof rel !== 'string' || !rel) return fail('pet.json has no spritesheetPath');
-  const sheetPath = path.resolve(dir, rel);
-  const inside = path.relative(path.resolve(dir), sheetPath);
-  if (inside.startsWith('..') || path.isAbsolute(inside)) return fail('spritesheetPath points outside the pet folder');
-  const mime = MIME[path.extname(sheetPath).toLowerCase()];
-  if (!mime) return fail('spritesheet must be .webp or .png');
-
-  let bytes;
-  try {
-    if (fs.statSync(sheetPath).size > MAX_SHEET_BYTES) return fail('spritesheet is too large');
-    if (headerOnly) { // listing pets: the size is in the first bytes, so skip the rest of the file
-      const fd = fs.openSync(sheetPath, 'r');
-      try {
-        bytes = Buffer.alloc(64);
-        bytes = bytes.subarray(0, fs.readSync(fd, bytes, 0, 64, 0));
-      } finally { fs.closeSync(fd); }
-    } else bytes = fs.readFileSync(sheetPath);
-  } catch (e) {
-    return fail(`cannot read spritesheet (${e.code || e.message})`);
-  }
-  const size = readImageSize(bytes);
+  const sheet = readPetImage(dir, manifest.spritesheetPath, 'spritesheetPath', { headerOnly });
+  if (sheet.error) return fail(sheet.error);
+  const size = readImageSize(sheet.bytes);
   if (!size) return fail('spritesheet is not a readable PNG or WebP');
   const rows = rowsForSize(size.width, size.height);
   if (!rows) return fail(`spritesheet is ${size.width}x${size.height}; expected 1536 wide and 1872 or 2288 tall`);
 
+  // The gaze image is optional. A broken or wrongly sized one is not fatal: the pet still loads
+  // and simply has no gaze frames, with the reason in `warnings`.
   const text = (v, fallback) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 80) : fallback);
   const id = text(manifest.id, path.basename(dir));
   const { fps, warnings } = rowFps(manifest.fps, Object.keys(ROW), rows);
-  return { ok: true, id, name: text(manifest.displayName, id), rows, mime, bytes: headerOnly ? null : bytes, fps, warnings };
+  let gaze = null;
+  if (manifest.gazePath !== undefined) {
+    const g = readPetImage(dir, manifest.gazePath, 'gazePath', { headerOnly });
+    const gsize = g.error ? null : readImageSize(g.bytes);
+    if (g.error) warnings.push(`gaze image ignored: ${g.error}`);
+    else if (!gsize) warnings.push('gaze image ignored: not a readable PNG or WebP');
+    else if (!isGazeSheet(gsize.width, gsize.height)) warnings.push(`gaze image ignored: it is ${gsize.width}x${gsize.height}; expected 576x624`);
+    else gaze = { mime: g.mime, bytes: headerOnly ? null : g.bytes };
+  }
+  return { ok: true, id, name: text(manifest.displayName, id), rows, mime: sheet.mime, bytes: headerOnly ? null : sheet.bytes, gaze, fps, warnings };
 }
 
 const MAX_LISTED = 100;
