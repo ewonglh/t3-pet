@@ -4,7 +4,7 @@
 // Coordinates are CSS px relative to the container; the host feeds it cursor positions.
 (function () {
   'use strict';
-  const A = window.T3Anims, G = window.T3SheetGrid, P = window.T3PetRows;
+  const A = window.T3Anims, G = window.T3SheetGrid, P = window.T3PetRows, Z = window.T3Gaze;
 
   // Ground shadow canvas, in art pixels (drawn at 3x, like the 192 px sheet frame at 1:1).
   const SH_W = 44, SH_H = 8;
@@ -21,6 +21,8 @@
     hurtFloorSpeed: 1250, // landing faster than this (px/s at 3x) hurts: a drop from ~1/3 of a 1080p screen
     hurtWallSpeed: 650, // hitting a screen edge faster than this hurts
     pokeWindow: 1200, // ms; 3 clicks inside it make him cry, 5 knock him out
+    gazeRadius: 220, // CSS px at 3x: inside this the idle pet looks at the cursor (pets with gaze frames only)
+    gazeNear: 24, // CSS px at 3x: closer than this to the sprite centre, show the centre gaze frame
   };
 
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -380,6 +382,24 @@
       return ['idle', now / 1000, ctx];
     }
 
+    // Which gaze frame to show, or -1 to draw the normal frame. Only the idle pet looks: not in the
+    // air, asleep, dragged, mid-animation, or walking. Hovering it (the pill opening) does not stop
+    // it: looking at the cursor is the point. (Follow cursor being off does not stop it either; that
+    // setting only stops it walking.) Pets without gaze frames, and a cursor outside CFG.gazeRadius,
+    // never get one, so they behave exactly as before.
+    gazeFrame(animName) {
+      if (animName !== 'idle' || !this.sheet || !this.sheet.hasGaze) return -1;
+      const c = this.cursor;
+      if (!c.has || this.asleep || this.mode !== 'ground') return -1;
+      if (this.moving() || this.busyAnim()) return -1;
+      const k = this.u() / 3, b = this.petBox(true);
+      const sx = (b.l + b.r) / 2, sy = (b.t + b.b) / 2;
+      const r = CFG.gazeRadius * k;
+      const dx = c.x - sx, dy = c.y - sy;
+      if (dx * dx + dy * dy > r * r) return -1;
+      return Z.frameForCursor(sx, sy, c.x, c.y, CFG.gazeNear * k);
+    }
+
     render(now) {
       const u = this.u();
       const [name, t, ctx] = this.pickAnim(now);
@@ -394,14 +414,16 @@
         const sh = this.sheet, s = u / 3, box = sh.box;
         const row = sh.usableRow(P.rowFor(name, ctx));
         const col = Math.floor(t * sh.fps(row)) % sh.frames(row);
-        sh.draw(this.sctx, row, col);
+        const gaze = this.gazeFrame(name);
+        if (gaze < 0) { sh.draw(this.sctx, row, col); f.fps = Math.max(f.fps || 0, sh.fps(row)); }
+        else sh.drawGaze(this.sctx, gaze);
+        f.gaze = gaze;
         // feet (lowest painted pixel of the idle row) on the ground, body centred on x
         const left = this.snap(this.x - (G.FRAME_W / 2) * s);
         const top = this.snap(ground - this.alt - lift - (box.bottom + 1) * s);
         this.stage.style.width = G.FRAME_W * s + 'px';
         this.stage.style.height = G.FRAME_H * s + 'px';
         this.stage.style.transform = `translate3d(${left}px,${top}px,0)`;
-        f.fps = Math.max(f.fps || 0, sh.fps(row));
       }
 
       // shadow stays on the ground

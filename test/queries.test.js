@@ -4,7 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { DatabaseSync } = require('node:sqlite');
-const { computeStatus, finishedRuns } = require('../src/status/queries');
+const { computeStatus, finishedRuns, latestTitle } = require('../src/status/queries');
 
 const NOW = Date.parse('2026-11-25T10:00:00Z');
 const iso = (msAgo) => new Date(NOW - msAgo).toISOString();
@@ -140,4 +140,60 @@ test('subagents: one waiting on you still shows, since it is answered in its own
   assert.equal(s.state, 'waiting');
   assert.equal(s.live.threadId, 'sub-1');
   assert.deepEqual(s.live.threadIds, ['sub-1', 'th-1']);
+});
+
+// Settled threads: T3 stores settledAt / unsettledAt inside threads.payload_json. A thread settled
+// more recently than it was un-settled is settled, and must not become a card, a done flash or the
+// live card. This schema has payload_json, so the filter is active.
+function makeSettledDb() {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`
+    CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, title TEXT, archived_at TEXT, deleted_at TEXT, payload_json TEXT);
+    CREATE TABLE orchestration_v2_projection_runs (run_id TEXT, thread_id TEXT, status TEXT, requested_at TEXT, completed_at TEXT);
+    CREATE TABLE orchestration_v2_projection_runtime_requests (thread_id TEXT, created_at TEXT, status TEXT);
+    CREATE TABLE orchestration_v2_projection_messages (run_id TEXT, role TEXT, streaming INTEGER, created_at TEXT, payload_json TEXT);
+  `);
+  return db;
+}
+const addSettledThread = (db, id, title, { settledAgo = null, unsettledAgo = null } = {}) =>
+  db.prepare('INSERT INTO orchestration_v2_projection_threads (thread_id, title, payload_json) VALUES (?, ?, ?)').run(
+    id, title, JSON.stringify({
+      settledAt: settledAgo == null ? null : iso(settledAgo),
+      unsettledAt: unsettledAgo == null ? null : iso(unsettledAgo),
+    }));
+const runOn = (db, id, thread, status, requestedAgo, completedAgo) =>
+  db.prepare('INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, ?, ?)')
+    .run(id, thread, status, iso(requestedAgo), completedAgo == null ? null : iso(completedAgo));
+
+test('settled: a settled thread\'s finished run is no card', () => {
+  const db = makeSettledDb();
+  addSettledThread(db, 'th-settled', 'Old work', { settledAgo: 1000 });
+  addSettledThread(db, 'th-active', 'Live work');
+  runOn(db, 'r1', 'th-settled', 'completed', 60000, 2000);
+  runOn(db, 'r2', 'th-active', 'completed', 60000, 3000);
+  const ids = finishedRuns(db, NOW).map((r) => r.runId);
+  assert.deepEqual(ids, ['r2']);
+});
+
+test('settled: a thread un-settled after settling is active again', () => {
+  const db = makeSettledDb();
+  addSettledThread(db, 'th-1', 'Fix login redirect', { settledAgo: 90000, unsettledAgo: 1000 });
+  runOn(db, 'r1', 'th-1', 'completed', 60000, 2000);
+  assert.deepEqual(finishedRuns(db, NOW).map((r) => r.runId), ['r1']);
+});
+
+test('settled: a settled thread with a stale running row is not the live card', () => {
+  const db = makeSettledDb();
+  addSettledThread(db, 'th-1', 'Fix login redirect', { settledAgo: 1000 });
+  runOn(db, 'r1', 'th-1', 'running', 5000, null);
+  const s = computeStatus(db, NOW);
+  assert.equal(s.state, 'idle');
+  assert.equal(s.live, null);
+});
+
+test('settled: latestTitle skips settled threads', () => {
+  const db = makeSettledDb();
+  addSettledThread(db, 'th-1', 'Older active', {});
+  addSettledThread(db, 'th-2', 'Newer but settled', { settledAgo: 1000 });
+  assert.equal(latestTitle(db), 'Older active');
 });

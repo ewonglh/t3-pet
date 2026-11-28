@@ -20,3 +20,4 @@ spritesheet.png
 assets/pets/*
 !assets/pets/pip/
 !assets/pets/pip/spritesheet.png
+!assets/pets/pip/gaze.png
