@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createCardStore, KEEP_MS } = require('../src/main/cards');
-const { relTime, depth, keepFront, wheelStepper, withLive } = require('../src/shared/card-view');
+const { relTime, depth, keepFront, stepIndex, wheelStepper, withLive } = require('../src/shared/card-view');
 
 const H = 3600 * 1000;
 const NOW = 1_800_000_000_000;
@@ -136,6 +136,19 @@ test('view: deck depth and keeping the front card', () => {
   assert.equal(keepFront(['a', 'b', 'c'], ['a', 'c'], 1), 1); // b dismissed: c moves up
   assert.equal(keepFront(['a', 'b'], ['a'], 1), 0);
   assert.equal(keepFront([], [], 0), 0);
+});
+
+test('view: a step stops at the ends instead of wrapping', () => {
+  // Down (+1) goes to older cards; at the oldest it stays. Up (-1) goes back; at the newest it stays.
+  assert.equal(stepIndex(0, 1, 5), 1);
+  assert.equal(stepIndex(3, 1, 5), 4);
+  assert.equal(stepIndex(4, 1, 5), 4); // last card: no wrap to the first
+  assert.equal(stepIndex(4, -1, 5), 3);
+  assert.equal(stepIndex(0, -1, 5), 0); // first card: no wrap to the last
+  assert.equal(stepIndex(0, -1, 1), 0); // one card
+  assert.equal(stepIndex(0, 1, 1), 0);
+  assert.equal(stepIndex(0, 1, 0), 0); // no cards
+  assert.equal(stepIndex(0, -5, 5), 0); // any negative step is one card, not five
 });
 
 test('view: wheel steps one card per notch, adds up trackpad deltas, and paces a fling', () => {

@@ -34,6 +34,14 @@
     return Math.max(0, Math.min(cur, newIds.length - 1));
   }
 
+  // Where one step (d = -1 back to newer, +1 on to older) from `cur` lands in a list of `n`
+  // cards. The ends do not wrap: with #13 the Up and Down keys (like the arrows and the wheel)
+  // stop at the newest and the oldest card, so a held key never jumps from one end to the other.
+  function stepIndex(cur, d, n) {
+    if (!n) return 0;
+    return Math.max(0, Math.min(n - 1, cur + (d < 0 ? -1 : 1)));
+  }
+
   // Turns wheel events into one-card steps. A mouse notch (about 100px) is one step; a trackpad's
   // stream of small deltas adds up until it passes the threshold. After a step, further steps wait
   // `gap` ms so one fling does not race through the deck. A pause of `idle` ms clears a partial
@@ -74,5 +82,5 @@
     return [{ id: LIVE_ID, live: true, state: live.state, title: live.title || '', more: live.more || 0, subagents: live.subagents || 0, thread: live.thread || null }, ...rest];
   }
 
-  return { BEHIND, LIVE_ID, relTime, depth, keepFront, wheelStepper, withLive };
+  return { BEHIND, LIVE_ID, relTime, depth, keepFront, stepIndex, wheelStepper, withLive };
 });
