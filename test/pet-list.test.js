@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { listPets } = require('../src/main/pets');
-const { readSettings, writeSettings, SECTIONS } = require('../src/main/settings');
+const { readSettings, writeSettings, SECTIONS, DEFAULTS } = require('../src/main/settings');
 
 function fakePng(w, h) {
   const b = Buffer.alloc(33);
@@ -48,7 +48,7 @@ test('an earlier folder hides the same pet in a later one; missing roots are fin
   } finally { rm(a); rm(b); }
 });
 
-const empty = { pet: null, follow: false, section: 'general', window: null };
+const empty = structuredClone(DEFAULTS);
 
 test('settings: round trip, defaults, and bad files', () => {
   const d = tmp();
@@ -124,5 +124,40 @@ test('settings: the window size is kept only when it is a sane pair of integers'
     assert.equal(readSettings(file).window, null);
     assert.equal(writeSettings(file, { window: { width: 1, height: 1 } }), true);
     assert.equal(readSettings(file).window, null, 'an out-of-range write falls back to the default');
+  } finally { rm(d); }
+});
+
+test('settings: card keybinds are kept, and a missing or odd one falls back to its default', () => {
+  const d = tmp();
+  const file = path.join(d, 'settings.json');
+  try {
+    assert.deepEqual(readSettings(file).keys, DEFAULTS.keys, 'first run: the defaults');
+    assert.equal(writeSettings(file, { keys: { prev: 'k', open: 'Control+o' } }), true);
+    assert.deepEqual(readSettings(file).keys, { prev: 'k', next: 'Down', open: 'Control+o', settle: 'Delete' });
+    fs.writeFileSync(file, JSON.stringify({ keys: { prev: 'bad chord', next: 'Control+Up', open: '', settle: 42 } }));
+    assert.deepEqual(readSettings(file).keys, { prev: 'Up', next: 'Control+Up', open: 'Enter', settle: 'Delete' });
+    fs.writeFileSync(file, JSON.stringify({ keys: 'nope' }));
+    assert.deepEqual(readSettings(file).keys, DEFAULTS.keys);
+    fs.writeFileSync(file, JSON.stringify({ keys: { escape: 'me' } }));
+    assert.deepEqual(readSettings(file).keys, DEFAULTS.keys, 'unknown actions are dropped');
+  } finally { rm(d); }
+});
+
+test('settings: the test commands keep their own toggle and bindings, off by default', () => {
+  const d = tmp();
+  const file = path.join(d, 'settings.json');
+  try {
+    const first = readSettings(file);
+    assert.equal(first.testKeys, false, 'off until turned on');
+    assert.deepEqual(first.test, DEFAULTS.test);
+    assert.equal(writeSettings(file, { testKeys: true, test: { done: 'Control+Alt+9' } }), true);
+    const after = readSettings(file);
+    assert.equal(after.testKeys, true);
+    assert.equal(after.test.done, 'Control+Alt+9');
+    assert.equal(after.test.idle, 'Control+Alt+1', 'the others keep their defaults');
+    fs.writeFileSync(file, JSON.stringify({ testKeys: 'yes', test: { done: 'oops oops' } }));
+    const odd = readSettings(file);
+    assert.equal(odd.testKeys, false, 'only true turns them on');
+    assert.deepEqual(odd.test, DEFAULTS.test);
   } finally { rm(d); }
 });

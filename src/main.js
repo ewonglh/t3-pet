@@ -5,7 +5,7 @@
 const path = require('node:path');
 const { app, BrowserWindow, screen, ipcMain, Tray, Menu, globalShortcut, shell } = require('electron');
 const { spawn } = require('node:child_process');
-const { DEFAULT_KEYS, build: buildKeymap } = require('./shared/keymap');
+const { DEFAULT_KEYS, DEFAULT_TEST_KEYS, build: buildKeymap, withDefaults, label: keyLabel } = require('./shared/keymap');
 const { createStatusSource } = require('./status');
 const { readEnvironmentId } = require('./status/environment');
 const { trayImage } = require('./main/icon');
@@ -20,7 +20,7 @@ if (!app.requestSingleInstanceLock()) {
   process.exit(0);
 }
 
-const TEST_KEYS = process.env.T3PET_TEST_KEYS === '1';
+const TEST_KEYS_ENV = process.env.T3PET_TEST_KEYS === '1';
 const FORCED_FLASH_MS = 6000; // forced done/error behave like the real thing, then go idle
 const STATES = ['idle', 'working', 'waiting', 'done', 'error'];
 const LABELS = { idle: 'Idle', working: 'Working', waiting: 'Waiting on you', done: 'Done', error: 'Error' };
@@ -182,14 +182,16 @@ function updateTray() {
   if (!tray) return;
   const s = effectiveStatus();
   const mode = t3 ? t3.mode : 'demo';
-  const source = forced ? (TEST_KEYS ? 'Forced state (Ctrl+Alt+0 for live)' : 'Forced state (choose Live T3 status to undo)')
+  const source = forced ? (testKeysOn ? 'Forced state (Ctrl+Alt+0 for live)' : 'Forced state (choose Live T3 status to undo)')
     : mode === 'live' ? 'Live: reading T3 Code state'
     : mode === 'error' ? 'T3 database unreadable, retrying'
     : 'Demo mode: no T3 database found';
   const head = `T3: ${LABELS[s.state] || s.state}${s.title ? ` — ${s.title}` : ''}`;
   tray.setToolTip(head.length > 120 ? head.slice(0, 117) + '…' : head);
-  const radio = (label, state, key) => ({
-    label: TEST_KEYS ? `${label}\tCtrl+Alt+${key}` : label, type: 'radio',
+  const radio = (label, state, command) => ({
+    // The shortcut shows only when the test keys are on, as #38 asked. It is the saved binding.
+    label: testKeysOn && command ? `${label}\t${keyLabel(settings.test[command]) || ''}`.trimEnd() : label,
+    type: 'radio',
     checked: state === null ? !forced : !!forced && forced.state === state,
     click: () => force(state),
   });
@@ -214,9 +216,9 @@ function updateTray() {
     {
       label: 'State',
       submenu: [
-        radio('Live T3 status', null, 0),
+        radio('Live T3 status', null, 'live'),
         { type: 'separator' },
-        ...STATES.map((st, i) => radio(LABELS[st], st, i + 1)),
+        ...STATES.map((st) => radio(LABELS[st], st, st)),
       ],
     },
     { type: 'separator' },
@@ -224,15 +226,26 @@ function updateTray() {
   ]));
 }
 
-// Testing aid, off by default: global shortcuts clash with other tools. Opt in with
-// T3PET_TEST_KEYS=1. The tray State submenu forces states without them. Rebinding and a toggle
-// arrive with the settings window (#17, "Test commands" section of Keyboard).
-function registerHotkeys() {
-  if (!TEST_KEYS) return;
-  const keys = { 0: null, 1: 'idle', 2: 'working', 3: 'waiting', 4: 'done', 5: 'error' };
-  for (const [k, state] of Object.entries(keys)) {
-    const ok = globalShortcut.register(`Control+Alt+${k}`, () => force(state));
-    if (!ok) console.log(`[t3-pet] could not register Ctrl+Alt+${k} (in use by another app?)`);
+// Testing aid, off by default: global shortcuts clash with other tools. Turn them on with
+// T3PET_TEST_KEYS=1 for a run, or with the switch in Settings > Keyboard (remembered in
+// settings.json). The tray State submenu forces states without them. The bindings are editable in
+// the same section; defaults are Control+Alt+0 (live) and 1–5 (idle to error).
+const STATE_BY_COMMAND = { idle: 'idle', working: 'working', waiting: 'waiting', done: 'done', error: 'error' };
+let testKeysOn = false;
+const testKeysBound = []; // the accelerators registered for the test commands
+function registerTestKeys() {
+  for (const key of testKeysBound.splice(0)) globalShortcut.unregister(key);
+  if (!testKeysOn) return;
+  // One map for every command, so a rebind in settings is what registers, and a clash binds once.
+  for (const [key, command] of buildKeymap(settings.test, DEFAULT_TEST_KEYS)) {
+    let ok = false;
+    try {
+      ok = globalShortcut.register(key, () => force(STATE_BY_COMMAND[command] ?? null));
+    } catch (err) {
+      console.log(`[t3-pet] could not use ${key} for ${command}: ${err.message}`);
+    }
+    if (ok) testKeysBound.push(key);
+    else console.log(`[t3-pet] could not register ${key} for ${command} (in use by another app?)`);
   }
 }
 
@@ -241,8 +254,9 @@ function registerHotkeys() {
 // receive key events. Instead the card keys are global shortcuts that exist only while the
 // renderer says the pointer is over the pet, pill or cards ("keys active"); releasing them on
 // leave is what keeps other apps' keys working. See docs/keyboard.md for why this and not focus on
-// hover. The opt-in demo hotkeys (Control+Alt+0..5) are separate and can be on at the same time;
-// globalShortcut.unregisterAll would drop them, so this unregisters only its own keys.
+// hover. The opt-in test commands are separate and can be on at the same time; globalShortcut.
+// unregisterAll would drop them, so this unregisters only its own keys. Bindings come from
+// settings (src/shared/keymap.js): a change in the settings window rebinds at once.
 let keysActive = false;
 const cardKeys = []; // the accelerators bound while the keys are active
 function setKeysActive(on) {
@@ -251,7 +265,7 @@ function setKeysActive(on) {
   keysActive = on;
   for (const key of cardKeys.splice(0)) globalShortcut.unregister(key);
   if (!on) return;
-  for (const [key, action] of buildKeymap(DEFAULT_KEYS)) {
+  for (const [key, action] of buildKeymap(settings.keys)) {
     let ok = false;
     try {
       ok = globalShortcut.register(key, () => send('key', action));
@@ -261,6 +275,13 @@ function setKeysActive(on) {
     if (ok) cardKeys.push(key);
     else console.log(`[t3-pet] could not register the ${key} key for ${action} (in use by another app?)`);
   }
+}
+
+// A keybind changed in the settings window: rebind now (the next hover binds the new card keys).
+function rebindKeys() {
+  if (keysActive) { keysActive = false; setKeysActive(true); }
+  registerTestKeys();
+  updateTray();
 }
 
 // ---- open thread --------------------------------------------------------------------------
@@ -383,7 +404,7 @@ let chosenPet = null;
 let chosenKey = null; // folder name of the pet in use, or null for Pip
 let installedPets = [];
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
-let settings = { pet: null, follow: false }; // what settings.json holds; read at start-up
+let settings = { ...readSettings('') }; // replaced with what settings.json holds, at start-up
 
 function saveSettings(what) {
   if (!writeSettings(settingsFile(), settings)) console.log(`[t3-pet] could not save the ${what}; it lasts until you quit`);
@@ -412,7 +433,15 @@ function setFollowing(on) {
 // Everything the settings window can read and change. It goes through one path, so settings.json
 // stays the single record and the tray, the overlay and the window agree on it.
 function settingsState() {
-  return { pet: chosenKey, follow: following, section: settings.section, aboutVersion: app.getVersion() };
+  return {
+    pet: chosenKey,
+    follow: following,
+    keys: settings.keys,
+    testKeys: testKeysOn,
+    test: settings.test,
+    section: settings.section,
+    aboutVersion: app.getVersion(),
+  };
 }
 
 // Merge a patch from the settings window over the current settings and save. Unknown keys are
@@ -426,9 +455,19 @@ function updateSettings(patch) {
   if ('follow' in patch && typeof patch.follow === 'boolean') { following = patch.follow; next.follow = following; send('paused', !following); }
   if (typeof patch.section === 'string' && SECTIONS.includes(patch.section)) next.section = patch.section;
   if ('window' in patch) next.window = patch.window;
+  let rebind = false;
+  if ('keys' in patch && patch.keys && typeof patch.keys === 'object') {
+    next.keys = withDefaults(patch.keys, DEFAULT_KEYS);
+    rebind = true;
+  }
+  if ('testKeys' in patch && typeof patch.testKeys === 'boolean') { testKeysOn = patch.testKeys; next.testKeys = testKeysOn; rebind = true; }
+  if ('test' in patch && patch.test && typeof patch.test === 'object') {
+    next.test = withDefaults(patch.test, DEFAULT_TEST_KEYS);
+    rebind = true;
+  }
   settings = next;
   saveSettings('settings');
-  updateTray();
+  if (rebind) rebindKeys(); else updateTray();
   return settingsState();
 }
 
@@ -503,6 +542,7 @@ app.whenReady().then(() => {
 
   settings = readSettings(settingsFile());
   following = settings.follow;
+  testKeysOn = settings.testKeys || TEST_KEYS_ENV; // the env var still turns them on for one run
   const spec = process.env.T3PET_PET || settings.pet;
   chosenPet = loadPet(spec);
   chosenKey = chosenPet && /^[\w.-]+$/.test(spec) ? spec : null; // a folder path is not in the menu
@@ -520,7 +560,7 @@ app.whenReady().then(() => {
   tray = new Tray(trayImage());
   tray.on('click', () => { rescanPets(); tray.popUpContextMenu(); });
   tray.on('right-click', rescanPets);
-  registerHotkeys();
+  registerTestKeys();
 
   t3 = createStatusSource({ log: (m) => console.log(m) });
   t3.onActivityChange((s) => { live = s && s.state !== 'idle' ? s : null; pushStatus(); });

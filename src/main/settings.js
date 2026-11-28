@@ -3,13 +3,25 @@
 'use strict';
 const fs = require('node:fs');
 const { PET_KEY } = require('./pets');
+const { DEFAULT_KEYS, DEFAULT_TEST_KEYS, withDefaults } = require('../shared/keymap');
 
 // pet: folder name of the chosen pet, or null for Pip, the built-in pet.
 // follow: whether the pet follows the cursor. Off until the user turns it on.
+// keys: card action -> accelerator (see src/shared/keymap.js); missing actions keep their default.
+// testKeys: whether the opt-in shortcuts that force a status are on (T3PET_TEST_KEYS=1 also turns
+//   them on for a run), and `test` holds their bindings.
 // section: the settings window's last section, so it reopens where it was left.
 // window: the settings window's last inner size in CSS px, or null for the default.
 const SECTIONS = ['general', 'pets', 'cards', 'keyboard', 'appearance', 'about'];
-const DEFAULTS = { pet: null, follow: false, section: 'general', window: null };
+const DEFAULTS = {
+  pet: null,
+  follow: false,
+  keys: { ...DEFAULT_KEYS },
+  testKeys: false,
+  test: { ...DEFAULT_TEST_KEYS },
+  section: 'general',
+  window: null,
+};
 const MAX_BYTES = 16 * 1024;
 const MIN_W = 560;
 const MIN_H = 420;
@@ -29,19 +41,28 @@ function readWindow(v) {
   return width && height ? { width, height } : null;
 }
 
+// One action -> accelerator map, with each action's default where the file has nothing usable.
+function readKeys(v, defaults) {
+  if (!v || typeof v !== 'object') return { ...defaults };
+  return withDefaults(v, defaults);
+}
+
 function readSettings(file) {
   try {
-    if (fs.statSync(file).size > MAX_BYTES) return { ...DEFAULTS };
+    if (fs.statSync(file).size > MAX_BYTES) return structuredClone(DEFAULTS);
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (!raw || typeof raw !== 'object') return { ...DEFAULTS };
+    if (!raw || typeof raw !== 'object') return structuredClone(DEFAULTS);
     return {
       pet: typeof raw.pet === 'string' && PET_KEY.test(raw.pet) ? raw.pet : null,
       follow: raw.follow === true,
+      keys: readKeys(raw.keys, DEFAULT_KEYS),
+      testKeys: raw.testKeys === true,
+      test: readKeys(raw.test, DEFAULT_TEST_KEYS),
       section: readSection(raw.section),
       window: readWindow(raw.window),
     };
   } catch {
-    return { ...DEFAULTS };
+    return structuredClone(DEFAULTS);
   }
 }
 
@@ -52,6 +73,9 @@ function writeSettings(file, settings) {
     const out = {
       pet: settings.pet || null,
       follow: settings.follow === true,
+      keys: readKeys(settings.keys, DEFAULT_KEYS),
+      testKeys: settings.testKeys === true,
+      test: readKeys(settings.test, DEFAULT_TEST_KEYS),
       section: readSection(settings.section),
       window: readWindow(settings.window),
     };

@@ -168,6 +168,9 @@
       const current = next.pets.find((p) => (p.key || null) === (next.pet || null)) || next.pets[0];
       showRadiusPet(current);
     }
+    if (next.keys) keys.render(next.keys);
+    const off = next.testKeys === false;
+    if ('testKeys' in next) { setTestKeys(!off); if (next.test) testKeys.render(next.test); }
   }
 
   function update(patch) {
@@ -186,6 +189,152 @@
   }
   $('follow').addEventListener('click', () => setFollow(!state.follow));
   // Enter and Space on a role="switch" go through click, so only the click handler is needed.
+
+  // ---- keybinds -----------------------------------------------------------------------------
+  // One group of rows per action, shared by the card keys and the test commands. A row is a label,
+  // a reset arrow (when the binding differs from its default) and a key button. Clicking the button
+  // starts a capture: the next key press becomes the binding, Escape cancels, a chord that another
+  // action already holds is refused with a message, and the change is saved as soon as it is taken.
+  const K = window.T3Keymap;
+
+  function makeKeyGroup({ mount, actions, defaults, listen = true, onChange }) {
+    const values = { ...defaults };
+    const rows = new Map(); // action -> { row, btn, reset, msg, label }
+    const messages = () => [...rows.values()];
+
+    function build() {
+      for (const { action, label } of actions) {
+        const row = document.createElement('div');
+        row.className = 'row';
+        row.dataset.keyRow = action;
+        const text = document.createElement('div');
+        text.className = 'row__text';
+        const name = document.createElement('div');
+        name.className = 'row__label';
+        name.textContent = label;
+        text.appendChild(name);
+        const ctl = document.createElement('div');
+        ctl.className = 'row__ctl';
+        const reset = document.createElement('button');
+        reset.type = 'button'; reset.className = 'reset'; reset.hidden = true;
+        reset.innerHTML = '<svg class="icon" style="width:15px;height:15px"><use href="#i-rotate-ccw"/></svg>';
+        reset.setAttribute('aria-label', `Reset ${label} to its default`);
+        const btn = document.createElement('button');
+        btn.type = 'button'; btn.className = 'key'; btn.disabled = !listen;
+        ctl.append(reset, btn);
+        row.append(text, ctl);
+        const msg = document.createElement('p');
+        msg.className = 'conflict'; msg.setAttribute('role', 'alert');
+        mount.append(row, msg);
+        const r = { row, btn, reset, msg, label, action };
+        rows.set(action, r);
+        wire(r);
+        show(r);
+      }
+    }
+
+    function show(r) {
+      const v = values[r.action];
+      r.btn.textContent = r.listening ? 'Press a key…' : K.label(v) || v;
+      r.btn.dataset.listening = String(!!r.listening);
+      r.btn.setAttribute('aria-label', r.listening ? `${r.label}: press a key, or Escape to cancel`
+        : `${r.label} shortcut, ${K.spoken(v) || v}. Press to change.`);
+      r.reset.hidden = !listen || v === defaults[r.action];
+      const clash = K.conflicts(values)[r.action];
+      r.btn.dataset.conflict = String(!!clash && !r.listening);
+    }
+
+    function wire(r) {
+      r.btn.addEventListener('click', () => {
+        if (!listen) return;
+        for (const o of rows.values()) if (o !== r) o.listening = false, show(o); // one capture at a time
+        r.listening = true;
+        r.msg.dataset.show = 'false';
+        show(r);
+      });
+      r.btn.addEventListener('keydown', (e) => {
+        if (!r.listening) return;
+        // The capture owns every key while it is listening: Escape cancels it here and must not
+        // also reach the window-wide Escape-to-close handler.
+        e.stopPropagation();
+        if (e.key === 'Escape') { e.preventDefault(); r.listening = false; show(r); return; }
+        if (e.key === 'Tab') { r.listening = false; show(r); return; } // let Tab keep moving focus
+        const accel = K.fromEvent(e);
+        if (!accel) return; // a modifier on its own: wait for the key it modifies
+        e.preventDefault();
+        r.listening = false;
+        const clash = findClash(r.action, accel);
+        if (clash) {
+          r.msg.textContent = `${K.label(accel)} is already used for "${clash.label}". Pick another key.`;
+          r.msg.dataset.show = 'true';
+          r.btn.dataset.conflict = 'true';
+          show(r);
+          return;
+        }
+        r.msg.dataset.show = 'false';
+        r.btn.dataset.conflict = 'false';
+        values[r.action] = accel;
+        show(r);
+        onChange({ ...values });
+      });
+      r.btn.addEventListener('blur', () => { if (r.listening) { r.listening = false; show(r); } });
+      r.reset.addEventListener('click', () => {
+        r.listening = false;
+        r.msg.dataset.show = 'false';
+        values[r.action] = defaults[r.action];
+        for (const o of rows.values()) show(o);
+        onChange({ ...values });
+      });
+    }
+
+    function findClash(action, accel) {
+      const n = K.normalize(accel);
+      for (const [other, v] of Object.entries(values)) {
+        if (other !== action && K.normalize(v) === n) return rows.get(other);
+      }
+      return null;
+    }
+
+    build();
+    return {
+      render(next) {
+        for (const [action, v] of Object.entries(next || {})) if (action in values) values[action] = v;
+        for (const r of rows.values()) { r.listening = false; show(r); }
+      },
+      setEnabled(on) {
+        for (const r of rows.values()) { r.btn.disabled = !on; }
+      },
+    };
+  }
+
+  const keys = makeKeyGroup({
+    mount: $('keys'),
+    actions: K.ACTIONS,
+    defaults: K.DEFAULT_KEYS,
+    onChange: (next) => api.update({ keys: next }),
+  });
+
+  const testKeys = makeKeyGroup({
+    mount: $('test-keys'),
+    actions: K.TEST_COMMANDS,
+    defaults: K.DEFAULT_TEST_KEYS,
+    onChange: (next) => api.update({ test: next }),
+  });
+
+  // The Test commands switch. Off by default; off, the shortcuts are released and their rows are
+  // disabled, so a global key is not held by an unused testing aid.
+  function setTestKeys(on) {
+    const box = $('test-keys');
+    box.dataset.off = String(!on);
+    $('testkeys').setAttribute('aria-checked', String(on));
+    box.setAttribute('aria-disabled', String(!on));
+    testKeys.setEnabled(!!on);
+  }
+  $('testkeys').addEventListener('click', () => {
+    const on = $('testkeys').getAttribute('aria-checked') !== 'true';
+    setTestKeys(on);
+    api.update({ testKeys: on });
+  });
 
   // ---- pets ---------------------------------------------------------------------------------
   function petVisual(p) {
@@ -273,11 +422,13 @@
   $('wc-max').addEventListener('click', () => api.maximize());
   $('wc-close').addEventListener('click', () => api.close());
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && document.activeElement !== q && !q.value) api.close();
+    // Never close while a key capture is waiting for a key: Escape there means "cancel the capture".
+    if (e.key === 'Escape' && document.activeElement !== q && !q.value && document.activeElement.dataset.listening !== 'true') api.close();
   });
 
   // ---- start --------------------------------------------------------------------------------
   disableUnbuilt();
+  setTestKeys(false); // matches the HTML; the saved value arrives with the first state
   api.get().then((next) => {
     if (!next) return;
     apply(next);
