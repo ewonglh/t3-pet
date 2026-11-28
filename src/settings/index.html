@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>T3 Pet settings</title>
+<link rel="stylesheet" href="../../design/tokens.css">
+<link rel="stylesheet" href="settings.css">
+</head>
+<body>
+<!-- Lucide icons (ISC licence), see design/icons.md -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+  <symbol id="i-settings-2" viewBox="0 0 24 24"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></symbol>
+  <symbol id="i-paw-print" viewBox="0 0 24 24"><circle cx="11" cy="4" r="2"/><circle cx="18" cy="8" r="2"/><circle cx="20" cy="16" r="2"/><path d="M9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.045Q6.52 17.48 4.46 16.84A3.5 3.5 0 0 1 5.5 10Z"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></symbol>
+  <symbol id="i-keyboard" viewBox="0 0 24 24"><path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/></symbol>
+  <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"/><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-square" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+</svg>
+
+<main class="win" role="dialog" aria-label="T3 Pet settings">
+  <div class="titlebar" id="titlebar">
+    <span class="titlebar__title">T3 Pet settings</span>
+    <div class="wc">
+      <button type="button" aria-label="Minimise" id="wc-min"><svg class="icon"><use href="#i-minus"/></svg></button>
+      <button type="button" aria-label="Maximise" id="wc-max"><svg class="icon"><use href="#i-square"/></svg></button>
+      <button type="button" class="wc__close" aria-label="Close" id="wc-close"><svg class="icon"><use href="#i-x"/></svg></button>
+    </div>
+  </div>
+
+  <div class="win__main">
+    <nav class="side" aria-label="Settings">
+      <div class="side__search" role="search">
+        <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+        <input id="q" type="text" placeholder="Search" aria-label="Search settings" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="results" autocomplete="off">
+        <button type="button" class="side__clear" id="clear" aria-label="Clear settings search" hidden><svg class="icon"><use href="#i-x"/></svg></button>
+        <kbd id="slash" aria-hidden="true">/</kbd>
+      </div>
+      <div class="side__tabs" id="side" role="tablist" aria-orientation="vertical" aria-label="Settings sections">
+        <button class="nav-item" type="button" role="tab" id="t-general" aria-controls="p-general" aria-selected="true" tabindex="0"><svg class="icon" aria-hidden="true"><use href="#i-settings-2"/></svg><span>General</span></button>
+        <button class="nav-item" type="button" role="tab" id="t-pets" aria-controls="p-pets" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-paw-print"/></svg><span>Pets</span></button>
+        <button class="nav-item" type="button" role="tab" id="t-cards" aria-controls="p-cards" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg><span>Cards</span></button>
+        <button class="nav-item" type="button" role="tab" id="t-keyboard" aria-controls="p-keyboard" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg><span>Keyboard</span></button>
+        <button class="nav-item" type="button" role="tab" id="t-appearance" aria-controls="p-appearance" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-palette"/></svg><span>Appearance</span></button>
+        <span class="side__spacer"></span>
+        <button class="nav-item" type="button" role="tab" id="t-about" aria-controls="p-about" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>About</span></button>
+      </div>
+      <ul class="side__results" id="results" role="listbox" aria-label="Settings search results" hidden></ul>
+      <p class="side__empty" id="empty" role="status" hidden>No settings match</p>
+    </nav>
+
+    <div class="panes">
+
+      <section class="pane" id="p-general" role="tabpanel" aria-labelledby="t-general">
+        <h2>General</h2>
+        <div class="group">
+          <div class="row" data-setting="follow">
+            <div class="row__text"><div class="row__label" id="l-follow">Follow the pointer</div><p class="row__hint">The pet walks towards your cursor. Off, it stays where it is put.</p></div>
+            <div class="row__ctl"><button class="switch" role="switch" aria-checked="false" aria-labelledby="l-follow" type="button" id="follow"></button></div>
+          </div>
+          <div class="row" data-setting="poll" data-unbuilt="Coming soon">
+            <div class="row__text"><div class="row__label" id="l-poll">Check for finished runs every</div><p class="row__hint">Cards appear within about a second.</p></div>
+            <div class="row__ctl"><div class="seg" role="radiogroup" aria-labelledby="l-poll" id="poll" aria-disabled="true">
+              <button type="button" role="radio" aria-checked="true" disabled>1 s</button>
+              <button type="button" role="radio" aria-checked="false" disabled>5 s</button>
+              <button type="button" role="radio" aria-checked="false" disabled>30 s</button>
+            </div></div>
+          </div>
+          <div class="row" data-setting="login" data-unbuilt="Coming soon">
+            <div class="row__text"><div class="row__label" id="l-login">Launch at login</div><p class="row__hint">Start the pet when you sign in to your computer.</p></div>
+            <div class="row__ctl"><button class="switch" role="switch" aria-checked="false" aria-labelledby="l-login" aria-disabled="true" disabled type="button"></button></div>
+          </div>
+          <div class="row">
+            <div class="row__text"><div class="row__label" id="l-open">Open chats in</div><p class="row__hint">Clicking a card opens the thread in the T3 Code desktop app, never in a browser.</p></div>
+            <div class="row__ctl"><span class="val" aria-labelledby="l-open">T3 Code desktop</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="pane" id="p-pets" role="tabpanel" aria-labelledby="t-pets" hidden>
+        <h2>Pets</h2>
+        <div class="group">
+          <div class="pets" role="radiogroup" aria-label="Choose your pet" id="pet-picker"></div>
+          <p class="note" id="pets-empty" hidden><svg class="icon"><use href="#i-info"/></svg><span>No pets found. Install one with the Petdex CLI; they are read from <code>~/.petdex/pets</code> and <code>~/.codex/pets</code>. Pip is always available.</span></p>
+          <p class="note"><svg class="icon"><use href="#i-info"/></svg><span>Pets are read from <code>~/.petdex/pets</code>. Each folder needs a <code>pet.json</code> and a spritesheet. Pip is built in.</span></p>
+        </div>
+        <h3>Following the pointer</h3>
+        <div class="group">
+          <div class="row" data-setting="radius" data-unbuilt="Coming soon">
+            <div class="row__text"><div class="row__label"><label for="radius">Hover radius</label></div><p class="row__hint">How close the pointer must be for the pet's eyes to follow it. Needs a pet with gaze frames.</p></div>
+            <div class="row__ctl"><input id="radius" type="range" min="80" max="400" step="10" value="220" aria-valuetext="220 pixels" disabled></div>
+          </div>
+          <div class="radius-demo" aria-hidden="true"><div class="ring" id="ring"></div><div class="pet-wrap" id="radius-wrap"><img class="pet" id="radius-pet" alt=""><span class="pet-blob"></span></div><span class="tag" id="radius-tag">220 px</span></div>
+        </div>
+      </section>
+
+      <section class="pane" id="p-cards" role="tabpanel" aria-labelledby="t-cards" hidden>
+        <h2>Cards</h2>
+        <p class="live-note"><svg class="icon"><use href="#i-info"/></svg><span>Card options are coming soon. What the stack does today is described in <code>docs/cards.md</code>.</span></p>
+        <div class="group">
+          <div class="row" data-setting="failed" data-unbuilt="Coming soon">
+            <div class="row__text"><div class="row__label" id="l-failed">Show failed runs</div><p class="row__hint">Off means only completed threads get a card.</p></div>
+            <div class="row__ctl"><button class="switch" role="switch" aria-checked="true" aria-labelledby="l-failed" aria-disabled="true" disabled type="button"></button></div>
+          </div>
+          <div class="row" data-setting="meta" data-unbuilt="Coming soon">
+            <div class="row__text"><div class="row__label" id="l-meta">Show provider and project</div><p class="row__hint">A small line under each card, such as "Claude, web-app".</p></div>
+            <div class="row__ctl"><button class="switch" role="switch" aria-checked="true" aria-labelledby="l-meta" aria-disabled="true" disabled type="button"></button></div>
+          </div>
+          <div class="row" data-setting="max" data-unbuilt="Coming soon">
+            <div class="row__text"><div class="row__label" id="l-max">Cards in the stack</div><p class="row__hint">Older ones are dropped from the stack, not from T3.</p></div>
+            <div class="row__ctl"><div class="step" role="group" aria-labelledby="l-max"><button type="button" aria-label="Fewer cards" disabled>&minus;</button><output id="max-out" aria-live="polite">5</output><button type="button" aria-label="More cards" disabled>+</button></div></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="pane" id="p-keyboard" role="tabpanel" aria-labelledby="t-keyboard" hidden>
+        <h2>Keyboard</h2>
+        <p class="live-note"><svg class="icon"><use href="#i-info"/></svg><span>Changing the keybinds is coming soon. Today the keys work while your pointer is over the open cards: the pet never takes the keyboard from another app.</span></p>
+        <div class="group" id="keys">
+          <div class="row" data-key-row="prev" data-unbuilt="Coming soon">
+            <div class="row__text"><div class="row__label">Previous card</div></div>
+            <div class="row__ctl"><button class="key" type="button" disabled aria-label="Previous card shortcut, Up arrow">&#8593; Up</button></div>
+          </div>
+          <div class="row" data-key-row="next" data-unbuilt="Coming soon">
+            <div class="row__text"><div class="row__label">Next card</div></div>
+            <div class="row__ctl"><button class="key" type="button" disabled aria-label="Next card shortcut, Down arrow">&#8595; Down</button></div>
+          </div>
+          <div class="row" data-key-row="open" data-unbuilt="Coming soon">
+            <div class="row__text"><div class="row__label">Open thread</div></div>
+            <div class="row__ctl"><button class="key" type="button" disabled aria-label="Open thread shortcut, Enter">Enter</button></div>
+          </div>
+          <div class="row" data-key-row="settle" data-unbuilt="Coming soon">
+            <div class="row__text"><div class="row__label">Dismiss card</div></div>
+            <div class="row__ctl"><button class="key" type="button" disabled aria-label="Dismiss card shortcut, Delete">Delete</button></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="pane" id="p-appearance" role="tabpanel" aria-labelledby="t-appearance" hidden>
+        <h2>Appearance</h2>
+        <div class="group">
+          <div class="row">
+            <div class="row__text"><div class="row__label" id="l-theme">Theme</div><p class="row__hint">Match system follows your computer's light or dark setting, both here and on the overlay.</p></div>
+            <div class="row__ctl"><div class="seg" role="radiogroup" aria-labelledby="l-theme" id="theme-seg">
+              <button type="button" role="radio" aria-checked="true" data-theme-set="auto">Match system</button>
+              <button type="button" role="radio" aria-checked="false" data-theme-set="light">Light</button>
+              <button type="button" role="radio" aria-checked="false" data-theme-set="dark">Dark</button>
+            </div></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="pane" id="p-about" role="tabpanel" aria-labelledby="t-about" hidden>
+        <h2>About</h2>
+        <div class="group">
+          <div class="row"><div class="row__text"><div class="row__label">Version</div></div><div class="row__ctl"><span class="val" id="about-version">0.1.0</span></div></div>
+          <div class="row"><div class="row__text"><div class="row__label">Pet format</div><p class="row__hint">Petdex-compatible folders: <code>pet.json</code> and a spritesheet of 192 by 208 px frames.</p></div></div>
+          <div class="row"><div class="row__text"><div class="row__label">Icons</div><p class="row__hint">Lucide, ISC licence.</p></div></div>
+        </div>
+      </section>
+    </div>
+  </div>
+</main>
+<script src="settings.js"></script>
+</body>
+</html>
