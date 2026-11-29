@@ -122,6 +122,18 @@ mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: i
 .key:hover { background: var(--control-surface-hover); }
 .key:focus-visible { box-shadow: var(--focus-ring); }
 .key:disabled { opacity: 0.5; cursor: default; }
+/* A key button waiting for a key, or one whose key clashes with another action */
+.key[data-listening="true"] { border-color: var(--primary); color: var(--muted-foreground); font-family: var(--font-sans); }
+.key[data-conflict="true"] { border-color: var(--error); }
+/* The message under a key row: a clash to fix, or nothing (it takes no room while hidden) */
+.conflict { display: none; margin: 0; padding: 0 var(--space-4) var(--space-3); font-size: var(--text-sm); color: var(--error-foreground); }
+.conflict[data-show="true"] { display: block; }
+.reset { all: unset; cursor: pointer; display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-md); color: var(--muted-foreground); }
+.reset:hover { background: var(--control-surface-hover); color: var(--foreground); }
+.reset:focus-visible { box-shadow: var(--focus-ring); }
+.reset[hidden] { display: none; }
+/* Test commands off: the shortcut rows are disabled and dimmed, the switch still live */
+#test-keys[aria-disabled="true"] .row:not(:first-child) { opacity: 0.5; }
 
 .radius-demo { display: grid; place-items: center; height: 170px; margin: 0 var(--space-4) var(--space-3); border-radius: var(--radius-lg); overflow: hidden;
   background: linear-gradient(180deg, #f6c18f, #e0907f 55%, #7a5683); position: relative; }

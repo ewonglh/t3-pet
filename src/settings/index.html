@@ -120,23 +120,15 @@
 
       <section class="pane" id="p-keyboard" role="tabpanel" aria-labelledby="t-keyboard" hidden>
         <h2>Keyboard</h2>
-        <p class="live-note"><svg class="icon"><use href="#i-info"/></svg><span>Changing the keybinds is coming soon. Today the keys work while your pointer is over the open cards: the pet never takes the keyboard from another app.</span></p>
-        <div class="group" id="keys">
-          <div class="row" data-key-row="prev" data-unbuilt="Coming soon">
-            <div class="row__text"><div class="row__label">Previous card</div></div>
-            <div class="row__ctl"><button class="key" type="button" disabled aria-label="Previous card shortcut, Up arrow">&#8593; Up</button></div>
-          </div>
-          <div class="row" data-key-row="next" data-unbuilt="Coming soon">
-            <div class="row__text"><div class="row__label">Next card</div></div>
-            <div class="row__ctl"><button class="key" type="button" disabled aria-label="Next card shortcut, Down arrow">&#8595; Down</button></div>
-          </div>
-          <div class="row" data-key-row="open" data-unbuilt="Coming soon">
-            <div class="row__text"><div class="row__label">Open thread</div></div>
-            <div class="row__ctl"><button class="key" type="button" disabled aria-label="Open thread shortcut, Enter">Enter</button></div>
-          </div>
-          <div class="row" data-key-row="settle" data-unbuilt="Coming soon">
-            <div class="row__text"><div class="row__label">Dismiss card</div></div>
-            <div class="row__ctl"><button class="key" type="button" disabled aria-label="Dismiss card shortcut, Delete">Delete</button></div>
+        <p class="live-note"><svg class="icon"><use href="#i-info"/></svg><span>The keys work while your pointer is over the open cards, and nowhere else: the pet never takes the keyboard from another app.</span></p>
+        <div class="group" id="keys"></div>
+
+        <h3>Test commands</h3>
+        <p class="row__hint" style="margin:0 0 var(--space-2)">For trying the pet without a live T3 task. These are global shortcuts, so they can clash with other apps. Off by default.</p>
+        <div class="group" id="test-keys" data-off="false">
+          <div class="row">
+            <div class="row__text"><div class="row__label" id="l-testkeys">Enable test shortcuts</div></div>
+            <div class="row__ctl"><button class="switch" role="switch" aria-checked="false" aria-labelledby="l-testkeys" type="button" id="testkeys"></button></div>
           </div>
         </div>
       </section>
@@ -166,6 +158,7 @@
     </div>
   </div>
 </main>
+<script src="../shared/keymap.js"></script>
 <script src="settings.js"></script>
 </body>
 </html>
