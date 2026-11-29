@@ -3,9 +3,10 @@
 // the cursor position and T3 Code's status, and owns the tray menu and the demo hotkeys.
 'use strict';
 const path = require('node:path');
-const { app, BrowserWindow, screen, ipcMain, Tray, Menu, globalShortcut, shell } = require('electron');
+const { app, BrowserWindow, screen, ipcMain, Tray, Menu, globalShortcut, shell, nativeTheme } = require('electron');
 const { spawn } = require('node:child_process');
 const { DEFAULT_KEYS, DEFAULT_TEST_KEYS, build: buildKeymap, withDefaults, label: keyLabel } = require('./shared/keymap');
+const theme = require('./shared/theme');
 const { createStatusSource } = require('./status');
 const { readEnvironmentId } = require('./status/environment');
 const { trayImage } = require('./main/icon');
@@ -15,6 +16,8 @@ const { readSettings, writeSettings, SECTIONS, POLL_CHOICES, GAZE_MIN, GAZE_MAX 
 const { createSettingsWindow } = require('./main/settings-window');
 const { createCardStore } = require('./main/cards');
 const { createMenuActions } = require('./main/menu');
+const { foregroundRect } = require('./main/foreground-window');
+const displayFollow = require('./shared/display-follow');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -36,6 +39,7 @@ let workArea = null;
 let lastCursor = { x: NaN, y: NaN };
 let asleep = false;
 let following = false; // follow the cursor: off by default, remembered in settings.json
+let displayFollowMode = displayFollow.DEFAULT; // #62: 'cursor', 'window' or 'never'
 let live = null; // status from the DB, or null when there is none
 let forced = null; // status forced by a hotkey / tray
 let forcedTimer = null;
@@ -90,9 +94,14 @@ function sendDisplay(reason) {
   send('display', { width: workArea.width, height: workArea.height, reason });
 }
 
-// Keep the window on the display the cursor is on.
-function syncDisplay(p, reason) {
-  const d = screen.getDisplayNearestPoint(p);
+// Keep the window on the display it should follow (#62): the cursor, the active window, or never
+// (stay where it is). The window is always sized to exactly one display's work area, so the pet and
+// the pill are never split across displays. `target` is a screen point or rect to follow; for
+// 'window' the caller supplies the foreground window's rect (or null when it cannot be read, which
+// leaves the pet on its current display).
+function syncToDisplay(rect, point, reason) {
+  const d = rect ? displayFollow.pickDisplay(screen.getAllDisplays(), rect) : screen.getDisplayNearestPoint(point);
+  if (!d) return;
   const wa = d.workArea;
   const changed = d.id !== displayId;
   const resized = !changed && (wa.x !== workArea.x || wa.y !== workArea.y || wa.width !== workArea.width || wa.height !== workArea.height);
@@ -101,6 +110,36 @@ function syncDisplay(p, reason) {
   workArea = { ...wa };
   win.setBounds(workArea);
   sendDisplay(changed ? 'switch' : reason || 'resize');
+}
+
+// The cursor brings the pet to its display; the active-window mode asks the foreground window's
+// display instead, at most every ACTIVE_POLL_MS so a PowerShell launch does not run 30 times a
+// second. 'never' does not move the window at all, except to keep it a valid size when the display
+// it is on changes its work area.
+const ACTIVE_POLL_MS = 700;
+let activeAt = 0;
+let activeRect = null; // the last read foreground rect, or null
+function syncDisplay(point, reason) {
+  if (displayFollowMode === 'never') {
+    // Stay on the display it is on. If that display is gone (unplugged), pick the nearest remaining
+    // one from the window's last rect, so the pet is never left on a display that no longer exists.
+    const here = screen.getAllDisplays().find((x) => x.id === displayId);
+    if (here) syncToDisplay(null, { x: here.workArea.x + 1, y: here.workArea.y + 1 }, reason);
+    else syncToDisplay(workArea, null, 'switch');
+    return;
+  }
+  if (displayFollowMode === 'window' && process.platform === 'win32') {
+    if (Date.now() - activeAt >= ACTIVE_POLL_MS) {
+      activeAt = Date.now();
+      foregroundRect((line) => {
+        activeRect = displayFollow.parseRect(line);
+        if (activeRect && displayFollowMode === 'window') syncToDisplay(activeRect, null, 'window');
+      });
+    }
+    if (activeRect) syncToDisplay(activeRect, null, reason);
+    return;
+  }
+  syncToDisplay(null, point, reason);
 }
 
 // Poll the cursor: ~30 Hz while awake, 4 Hz while the pet sleeps. Only send when it moved.
@@ -203,6 +242,14 @@ function updateTray() {
     { type: 'separator' },
     { label: 'Settings', click: () => openSettingsWindow({ focus: false }) },
     { label: 'Follow cursor', type: 'checkbox', checked: following, click: (i) => setFollowing(i.checked) },
+    {
+      label: 'Display',
+      submenu: [
+        { label: 'Follow the cursor', type: 'radio', checked: displayFollowMode === 'cursor', click: () => setDisplayFollow('cursor') },
+        { label: 'Follow the active window', type: 'radio', checked: displayFollowMode === 'window', click: () => setDisplayFollow('window') },
+        { label: 'Stay on one display', type: 'radio', checked: displayFollowMode === 'never', click: () => setDisplayFollow('never') },
+      ],
+    },
     { label: 'Pet it', click: () => send('command', 'pet') },
     { label: 'Mark all read', enabled: !!cards && cards.unread() > 0, click: () => markAllRead() },
     { label: 'Go to sleep', click: () => send('command', 'sleep') },
@@ -436,6 +483,36 @@ function setFollowing(on) {
   if (settingsWin) settingsWin.sendState();
 }
 
+// ---- theme --------------------------------------------------------------------------------
+// Light, Dark or Match system (#19), chosen in settings (Appearance). Colours live in
+// design/tokens.css; this process resolves the choice (Match system follows Electron's
+// nativeTheme) and hands both windows a plain 'light' or 'dark', so the pill, cards, menu and the
+// settings window always agree. T3 Code's own theme is not read: its database has no theme
+// setting (checked against statev2.sqlite on 29/11/2026), and reading T3's config elsewhere is
+// outside what AGENTS.md allows, so there is no "follow T3 Code" option.
+function themeResolved() {
+  return theme.resolve(settings.theme, nativeTheme.shouldUseDarkColors);
+}
+function pushTheme() {
+  const t = themeResolved();
+  send('theme', t);
+  if (settingsWin) settingsWin.setTheme(t);
+}
+
+// Which display the pet follows (#62). Applies at once: on a change, re-sync so the pet moves to
+// its new display (or stays) without a restart. The tray menu and the settings window both call it.
+function setDisplayFollow(mode) {
+  const m = displayFollow.read(mode);
+  if (m === displayFollowMode) { updateTray(); return; }
+  displayFollowMode = m;
+  settings = { ...settings, display: m };
+  saveSettings('display to follow');
+  activeAt = 0; activeRect = null;
+  if (win) syncDisplay(screen.getCursorScreenPoint(), 'switch');
+  updateTray();
+  if (settingsWin) settingsWin.sendState();
+}
+
 // ---- settings window ----------------------------------------------------------------------
 // Everything the settings window can read and change. It goes through one path, so settings.json
 // stays the single record and the tray, the overlay and the window agree on it.
@@ -452,6 +529,10 @@ function settingsState() {
     pollChoices: POLL_CHOICES,
     gazeRange: [GAZE_MIN, GAZE_MAX],
     section: settings.section,
+    theme: settings.theme,
+    themeResolved: themeResolved(),
+    gravity: settings.gravity,
+    display: settings.display,
     aboutVersion: app.getVersion(),
   };
 }
@@ -488,6 +569,8 @@ function updateSettings(patch) {
     next.test = withDefaults(patch.test, DEFAULT_TEST_KEYS);
     rebind = true;
   }
+  let retheme = false;
+  let displayChanged = false;
   // The three #20 settings take effect without a restart.
   if ('launchAtLogin' in patch && typeof patch.launchAtLogin === 'boolean') {
     next.launchAtLogin = patch.launchAtLogin;
@@ -501,8 +584,25 @@ function updateSettings(patch) {
     next.gazeRadius = Math.max(GAZE_MIN, Math.min(GAZE_MAX, Math.round(patch.gazeRadius)));
     send('settings', { gazeRadius: next.gazeRadius });
   }
+  // The theme (#19) applies at once, to both windows, without a restart.
+  if ('theme' in patch && theme.CHOICES.includes(patch.theme) && patch.theme !== next.theme) {
+    next.theme = patch.theme;
+    retheme = true;
+  }
+  // Gravity (#37) applies at once, without a restart: the renderer switches to floating or back.
+  if ('gravity' in patch && typeof patch.gravity === 'boolean' && patch.gravity !== next.gravity) {
+    next.gravity = patch.gravity;
+    send('settings', { gravity: next.gravity });
+  }
+  // The display to follow (#62) applies at once.
+  if ('display' in patch && displayFollow.MODES.includes(patch.display) && patch.display !== next.display) {
+    next.display = patch.display;
+    displayChanged = true;
+  }
   settings = next;
   saveSettings('settings');
+  if (displayChanged) setDisplayFollow(next.display);
+  if (retheme) pushTheme();
   if (rebind) rebindKeys(); else updateTray();
   return settingsState();
 }
@@ -628,7 +728,8 @@ ipcMain.on('ready', (e) => {
   lastCursor = { x: NaN, y: NaN };
   sendDisplay('init');
   send('paused', !following);
-  send('settings', { gazeRadius: settings.gazeRadius }); // hover radius the pet looks for the cursor in
+  send('settings', { gazeRadius: settings.gazeRadius, gravity: settings.gravity }); // hover radius and gravity
+  send('theme', themeResolved());
   if (chosenPet) send('pet', chosenPet);
   pushStatus();
   sendCards();
@@ -643,6 +744,7 @@ app.whenReady().then(() => {
 
   settings = readSettings(settingsFile());
   following = settings.follow;
+  displayFollowMode = displayFollow.read(settings.display); // #62: read before the window is made
   testKeysOn = settings.testKeys || TEST_KEYS_ENV; // the env var still turns them on for one run
   if (settings.launchAtLogin) applyLoginItem(true); // keep Windows in step with the saved choice
   const spec = process.env.T3PET_PET || settings.pet;
@@ -675,6 +777,11 @@ app.whenReady().then(() => {
   screen.on('display-metrics-changed', resync);
   screen.on('display-added', resync);
   screen.on('display-removed', resync);
+
+  // Match system follows the OS: when Windows switches light or dark, both windows follow at once.
+  // nativeTheme.updated also fires on a fixed Light/Dark choice, where nothing changes; pushTheme
+  // only sends a theme that differs from what the renderers already have.
+  nativeTheme.on('updated', pushTheme);
 
   pollCursor();
 });

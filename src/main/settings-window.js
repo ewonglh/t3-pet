@@ -34,6 +34,17 @@ function createSettingsWindow(hooks) {
     if (win && !win.isDestroyed()) win.webContents.send('settings:state', hooks.state());
   }
 
+  // The resolved theme ('light' or 'dark'), pushed by the main process from the saved choice and
+  // from nativeTheme (#19). It goes to the renderer, which sets data-theme, and to the window's own
+  // background colour, so there is no flash of the other theme behind the glass.
+  function setTheme(t) {
+    const v = t === 'light' ? 'light' : 'dark';
+    if (win && !win.isDestroyed()) {
+      win.setBackgroundColor(v === 'dark' ? BG.dark : BG.light);
+      win.webContents.send('settings:theme', v);
+    }
+  }
+
   function open({ focus = true } = {}) {
     if (win && !win.isDestroyed()) {
       if (win.isMinimized()) win.restore();
@@ -49,6 +60,7 @@ function createSettingsWindow(hooks) {
     }
     const saved = hooks.settings();
     const size = { ...DEFAULT_SIZE, ...(saved.window || {}) };
+    const resolved = hooks.state().themeResolved === 'light' ? 'light' : 'dark';
     hooks.refresh(); // new pets installed since start-up appear in the picker
     win = new BrowserWindow({
       show: false,
@@ -60,7 +72,7 @@ function createSettingsWindow(hooks) {
       maximizable: true,
       fullscreenable: false,
       frame: false,
-      backgroundColor: BG.dark, // no flash of the wrong colour; the renderer re-themes to light if needed
+      backgroundColor: resolved === 'dark' ? BG.dark : BG.light, // the saved theme, no flash of the other
       title: 'T3 Pet settings',
       autoHideMenuBar: true,
       useContentSize: true, // width/height below are the page size, the same numbers we save
@@ -123,15 +135,12 @@ function createSettingsWindow(hooks) {
     if (!channelFor(e.sender)) return;
     if (win.isMaximized()) win.unmaximize(); else win.maximize();
   });
-  ipcMain.on('settings:theme', (e, theme) => {
-    if (!channelFor(e.sender)) return;
-    win.setBackgroundColor(theme === 'dark' ? BG.dark : BG.light);
-  });
 
   return {
     open,
     close,
     sendState,
+    setTheme,
   };
 }
 

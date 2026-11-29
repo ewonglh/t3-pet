@@ -35,7 +35,15 @@ Sheets with 11 rows (v2) have two more that the contract does not describe. They
 Decisions to revisit:
 - **Done** uses `waving` because the contract has no "done" row. `review` is the alternative.
 - **Hurt, dizzy, knocked out** use `failed` for now. A dedicated animation would need an optional extra row or a `pet.json` field; not built yet.
-- **Gravity off** (free 2D floating, issue #37) will use the same table.
+- **Gravity off** (free 2D floating, issue #37) uses the same table. See below.
+
+## Gravity on and off (#37)
+
+Settings > Pets > Movement has a Gravity switch, on by default.
+
+- **On** is the behaviour above: the pet walks along the bottom of the window, falls if it is put in the air, and can be hurt by a hard landing or a wall.
+- **Off** is free 2D floating. The pet drifts slowly across the window and bobs up and down, in a middle band clear of the edges and the floor, so it never falls, lands or gets hurt. It uses the same rows as gravity on (idle, working, waiting, walking, and so on), so Pip and any Petdex pet look the same in both modes. Gaze still works: the floating pet looks at the pointer when it is idle. Dragging still works and lets the pet go back to floating; the pill, cards and sleeping work as before.
+- The pure motion (target point and bob) is in `src/shared/float.js`; the controller switches mode in `setGravity` and the float branch of `update`. Changing the setting applies at once, without a restart.
 
 ## Timing
 
