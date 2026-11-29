@@ -180,6 +180,10 @@
       state.gaze = next.gazeRadius;
       renderRadius(next.gazeRadius);
     }
+    if ('theme' in next) renderThemeChoice(next.theme);
+    // The resolved palette, so the window is right on its first paint and does not wait for the
+    // settings:theme push (which follows whenever the choice or the OS theme changes).
+    if (next.themeResolved) paintTheme(next.themeResolved);
   }
 
   // ---- general: polling interval and launch at login ------------------------------------------
@@ -451,19 +455,26 @@
   })();
 
   // ---- theme --------------------------------------------------------------------------------
-  // The window follows the OS through tokens.css. Until a saved theme setting exists, Light and
-  // Dark are a local preview of this window only; Match system is the saved behaviour.
-  const media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
-  const reportBackground = () => {
-    const dark = state.theme === 'dark' || (state.theme === 'auto' && !!media && media.matches);
-    api.setTheme(dark ? 'dark' : 'light');
-  };
-  radios($('theme-seg'), (b) => {
+  // Light, Dark or Match system (#19), saved in settings.json. The main process resolves the choice
+  // (Match system follows the OS) and pushes the answer on settings:theme; this window and the
+  // overlay both set data-theme from it, so the pill, cards, menu and this window always agree.
+  // design/tokens.css holds the two palettes; nothing here invents a colour.
+  function paintTheme(t) {
+    if (t === 'light') root.setAttribute('data-theme', 'light');
+    else if (t === 'dark') root.setAttribute('data-theme', 'dark');
+  }
+  function renderThemeChoice(v) {
+    state.theme = v === 'light' || v === 'dark' ? v : 'auto';
+    const items = $('theme-seg').querySelectorAll('[role="radio"]');
+    items.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.themeSet === state.theme)));
+    themeRadios.sync();
+  }
+  const themeRadios = radios($('theme-seg'), (b) => {
     const v = b.dataset.themeSet;
-    state.theme = v;
-    if (v === 'auto') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', v);
-    reportBackground();
+    renderThemeChoice(v);
+    update({ theme: v });
   });
+  api.onTheme(paintTheme);
 
   // ---- window controls ----------------------------------------------------------------------
   $('wc-min').addEventListener('click', () => api.minimize());
@@ -482,7 +493,6 @@
     if (!next) return;
     apply(next);
     if (next.section) { state.section = next.section; show(tabFor(next.section), false); }
-    reportBackground();
   });
   api.onState((next) => apply(next));
 })();
