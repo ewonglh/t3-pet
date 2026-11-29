@@ -156,12 +156,17 @@
       this.host.setKeysActive(on);
     }
 
-    // One of the shared actions (src/shared/keymap.js), from a key while it is live. #12 is the
-    // proof of concept: Up and Down move through the cards (the open and settle keys come in #59).
+    // One of the shared actions (src/shared/keymap.js), from a key while it is live. Up and Down
+    // move; open and settle act on the front card, and card-view.js keyEffect decides what that
+    // means (open the thread, or dismiss like the x), so the keyspace matches clicking.
     key(action) {
       if (!this.keysOn) return;
       if (action === 'prev') return this.cards.step(-1);
       if (action === 'next') return this.cards.step(1);
+      const effect = V.keyEffect(action, this.cards.front);
+      if (effect === 'live') this.host.openLive();
+      else if (effect === 'open') this.cards.host.open(this.cards.front.id);
+      else if (effect === 'settle') this.cards.dismiss(this.cards.cur);
     }
 
     hide() { this.set('hide'); }

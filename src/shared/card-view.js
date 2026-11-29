@@ -42,6 +42,19 @@
     return Math.max(0, Math.min(n - 1, cur + (d < 0 ? -1 : 1)));
   }
 
+  // What the open and settle keys do to the front card, decided from the card alone so it is
+  // testable without the deck. The keys match what clicking does (#59): `open` opens the front
+  // card's thread, `settle` is its x. A live card has no x and goes away by itself, so settle
+  // does nothing to it with the keys just as the x button is absent. A forced (tray) card has no
+  // thread, so open does nothing. `front` is the card data (see withLive) or null.
+  // Returns 'live' (open the live thread), 'open' (open a completed card), 'settle', or null.
+  function keyEffect(action, front) {
+    if (!front) return null;
+    if (action === 'open') return front.live ? (front.thread ? 'live' : null) : 'open';
+    if (action === 'settle') return front.live ? null : 'settle';
+    return null;
+  }
+
   // Turns wheel events into one-card steps. A mouse notch (about 100px) is one step; a trackpad's
   // stream of small deltas adds up until it passes the threshold. After a step, further steps wait
   // `gap` ms so one fling does not race through the deck. A pause of `idle` ms clears a partial
@@ -82,5 +95,5 @@
     return [{ id: LIVE_ID, live: true, state: live.state, title: live.title || '', more: live.more || 0, subagents: live.subagents || 0, thread: live.thread || null }, ...rest];
   }
 
-  return { BEHIND, LIVE_ID, relTime, depth, keepFront, stepIndex, wheelStepper, withLive };
+  return { BEHIND, LIVE_ID, relTime, depth, keepFront, stepIndex, keyEffect, wheelStepper, withLive };
 });
