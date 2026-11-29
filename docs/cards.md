@@ -56,6 +56,8 @@ Provider and project names from the mockups are not shown yet, because the data 
 
 The bell's badge counts cards that have not been opened. Dismissing a card also removes it from the count. While the stack is open the badge is hidden; the "n / total" control shows where you are instead.
 
+**Mark all read** clears the count in one go, from the right-click menu on the pet or the pill (and from the tray). It marks every card in the list read, as if each had been opened; the badge disappears. New completions are unread again as usual.
+
 ## How many cards, and for how long
 
 - The stack holds the **20 most recent** threads. When a new one arrives and there are already 20, the oldest drops off. A run older than all 20 is not added.

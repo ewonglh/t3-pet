@@ -34,10 +34,36 @@
     openLive() { api.openLive(); },
   });
   window.__pet = pet; // handle for scripted demos and the offscreen harness (see preview.html)
+
+  // The right-click menu (#28). The main process makes the window clickable and focused and sends
+  // menu: { open: true, x, y, following, unread, pets, petKey }; the menu draws itself at (x, y). It
+  // closes itself on Escape, an outside click or an item; it reports that back, and the main process
+  // takes the pointer and the keyboard back. Menu mouse events go up as the running count, so the
+  // main process knows when the pointer leaves the menu's window entirely and closes it.
+  let reading = { following: false, unread: 0, pets: [], petKey: null };
+  const menu = new window.T3Menu({
+    reading() { return reading; },
+    act(id, petKey) { api.menuPick(id, petKey); },
+    close(reason) { api.menuClose(reason); },
+  });
+  api.on('menu', (m) => {
+    if (!m) return;
+    // The main process put the window back to click-through; forget our clickable state so the
+    // next pointer move under the pet or shell arms it again (setClickable only sends a change).
+    if (!m.open) { menu.close('remote'); clickable = false; return; }
+    reading = { following: m.following, unread: m.unread, pets: m.pets || [], petKey: m.petKey };
+    menu.openAt(m.x, m.y);
+  });
+  // The menu is drawn in this window, so it hears its own clicks and keys (menu.js's keydown handler
+  // runs on the focused row). Escape reaches that handler; an outside click lands on the transparent
+  // overlay behind it and closes the menu here. Losing focus (another app was clicked) closes it too.
+  window.addEventListener('mousedown', (e) => { if (menu.isOpen && !menu.el.contains(e.target)) menu.close('outside'); }, true);
+  window.addEventListener('blur', () => { if (menu.isOpen) menu.close('blur'); });
+
   api.on('cards', (list) => shell.setCards(Array.isArray(list) ? list : []));
 
   api.on('display', (d) => pet.setBounds(d.width, d.height, d.reason));
-  api.on('cursor', (c) => { pet.pointer(c.x, c.y); shell.pointer(c.x, c.y); });
+  api.on('cursor', (c) => { if (menu.isOpen) return; pet.pointer(c.x, c.y); shell.pointer(c.x, c.y); });
   api.on('status', (s) => { pet.setStatus(s); shell.setLive(s && s.live); });
   api.on('paused', (p) => pet.setPaused(p));
   // The pet to show, from the main process: the chosen pet (with Pip attached as `fallback`), or
@@ -61,14 +87,28 @@
     else if (cmd === 'pet') pet.pet();
   });
 
-  // While click-through, Electron still forwards mouse moves to us, which makes hover snappy.
-  window.addEventListener('mousemove', (e) => { pet.pointer(e.clientX, e.clientY); shell.pointer(e.clientX, e.clientY); });
+  // While click-through, Electron still forwards mouse moves to us, which makes hover snappy. While
+  // the menu is up it owns the pointer: nothing here moves the pet or the shell underneath it.
+  window.addEventListener('mousemove', (e) => {
+    if (menu.isOpen) return;
+    pet.pointer(e.clientX, e.clientY); shell.pointer(e.clientX, e.clientY);
+  });
+  // Right-click on the pet or the open shell opens the menu at the pointer (#28).
+  window.addEventListener('contextmenu', (e) => {
+    if (menu.isOpen) return;
+    const onPet = pet.hover;
+    const onShell = shell.el.contains(e.target) && shell.view !== 'none';
+    if (!onPet && !onShell) return;
+    e.preventDefault();
+    api.menu(e.clientX, e.clientY);
+  });
   window.addEventListener('mousedown', (e) => {
+    if (menu.isOpen) return; // the menu's own press or an outside press is handled separately
     if (e.button !== 0 || shell.el.contains(e.target)) return; // the pill's own buttons
     pet.pointer(e.clientX, e.clientY);
     if (pet.pointerDown()) { body.classList.add('grabbing'); shell.hide(); }
   });
-  window.addEventListener('mouseup', () => { pet.pointerUp(); body.classList.remove('grabbing'); });
+  window.addEventListener('mouseup', () => { if (!menu.isOpen) { pet.pointerUp(); body.classList.remove('grabbing'); } });
   window.addEventListener('blur', () => { pet.pointerUp(); body.classList.remove('grabbing'); });
 
   api.ready();
