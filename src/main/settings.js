@@ -24,7 +24,7 @@ const displayFollow = require('../shared/display-follow');
 //   bobs in 2D, never falls). See src/shared/float.js.
 // display: which display the pet follows: 'cursor' (default), 'window' or 'never' (#62). See
 //   src/shared/display-follow.js.
-const SECTIONS = ['general', 'pets', 'cards', 'keyboard', 'appearance', 'about'];
+const SECTIONS = ['general', 'pets', 'cards', 'keyboard', 'appearance', 'service', 'about'];
 const POLL_CHOICES = [1000, 5000, 30000]; // owner decision: 1 s, 5 s, 30 s, and nothing else (#20)
 const GAZE_MIN = 80;
 const GAZE_MAX = 400;

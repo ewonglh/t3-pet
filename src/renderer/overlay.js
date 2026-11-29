@@ -32,6 +32,10 @@
     openCard(id) { api.openCard(id); },
     dismissCard(id) { api.dismissCard(id); },
     openLive() { api.openLive(); },
+    // Stop a run / send a follow-up (#25): the renderer only sends the card's opaque thread token;
+    // the main process maps it to the real id and refuses when the socket is down.
+    stopCard(token) { api.stopCard(token); },
+    sendFollowUp(token, text) { api.sendFollowUp(token, text); },
   });
   window.__pet = pet; // handle for scripted demos and the offscreen harness (see preview.html)
 
@@ -64,7 +68,10 @@
 
   api.on('display', (d) => pet.setBounds(d.width, d.height, d.reason));
   api.on('cursor', (c) => { if (menu.isOpen) return; pet.pointer(c.x, c.y); shell.pointer(c.x, c.y); });
-  api.on('status', (s) => { pet.setStatus(s); shell.setLive(s && s.live); });
+  api.on('status', (s) => { pet.setStatus(s); shell.setLive(s && s.live); shell.setCanCommand(!!(s && s.canCommand)); });
+  // The outcome of a Stop or a follow-up (#25): the card clears its busy state, or a failed follow-up
+  // reopens its field with the error.
+  api.on('command-result', (res) => { if (shell) shell.commandResult(res); });
   api.on('paused', (p) => pet.setPaused(p));
   // The pet to show, from the main process: the chosen pet (with Pip attached as `fallback`), or
   // Pip when none is chosen or the main process could not use the chosen one. If the image of a

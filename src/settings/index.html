@@ -17,6 +17,11 @@
   <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></symbol>
   <symbol id="i-keyboard" viewBox="0 0 24 24"><path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/></symbol>
   <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"/><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></symbol>
+  <symbol id="i-plug-zap" viewBox="0 0 24 24"><path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z"/><path d="m2 22 3-3"/><path d="M7.5 13.5 10 11"/><path d="M10.5 16.5 13 14"/><path d="m18 3-4 4h6l-4 4"/></symbol>
+  <symbol id="i-circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-circle-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></symbol>
+  <symbol id="i-circle-dashed" viewBox="0 0 24 24"><path d="M10.1 2.18a9.93 9.93 0 0 1 3.8 0"/><path d="M17.6 3.71a9.95 9.95 0 0 1 2.69 2.7"/><path d="M21.82 10.1a9.93 9.93 0 0 1 0 3.8"/><path d="M20.29 17.6a9.95 9.95 0 0 1-2.7 2.69"/><path d="M13.9 21.82a9.94 9.94 0 0 1-3.8 0"/><path d="M6.4 20.29a9.95 9.95 0 0 1-2.69-2.7"/><path d="M2.18 13.9a9.93 9.93 0 0 1 0-3.8"/><path d="M3.71 6.4a9.95 9.95 0 0 1 2.7-2.69"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></symbol>
   <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
   <symbol id="i-square" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/></symbol>
@@ -47,6 +52,7 @@
         <button class="nav-item" type="button" role="tab" id="t-cards" aria-controls="p-cards" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg><span>Cards</span></button>
         <button class="nav-item" type="button" role="tab" id="t-keyboard" aria-controls="p-keyboard" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg><span>Keyboard</span></button>
         <button class="nav-item" type="button" role="tab" id="t-appearance" aria-controls="p-appearance" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-palette"/></svg><span>Appearance</span></button>
+        <button class="nav-item" type="button" role="tab" id="t-service" aria-controls="p-service" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg><span>Live data</span></button>
         <span class="side__spacer"></span>
         <button class="nav-item" type="button" role="tab" id="t-about" aria-controls="p-about" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>About</span></button>
       </div>
@@ -160,6 +166,48 @@
             </div></div>
           </div>
         </div>
+      </section>
+
+      <section class="pane" id="p-service" role="tabpanel" aria-labelledby="t-service" hidden>
+        <h2>Live data</h2>
+        <p class="live-note"><svg class="icon"><use href="#i-plug-zap"/></svg><span>Live data follows T3 Code's own server, so a run shows the moment it changes and a card can stop a run or send a follow-up. It is off until you pair. Reading T3's database stays the default and covers any moment the connection is down.</span></p>
+
+        <h3>Pairing</h3>
+        <div class="group">
+          <div class="row" data-setting="pair-state">
+            <div class="row__text"><div class="row__label" id="l-pair">Connection</div><p class="row__hint" id="pair-hint">Not paired. Pairing needs a token you create once in a terminal.</p></div>
+            <div class="row__ctl"><span class="pair-state" id="pair-state" data-phase="off"><svg class="icon" aria-hidden="true"><use href="#i-circle-dashed"/></svg><span id="pair-state-text">Not paired</span></span></div>
+          </div>
+          <div class="row pair-form" id="pair-form">
+            <div class="row__text">
+              <div class="row__label"><label for="pair-token" id="l-token">Pairing token</label></div>
+              <p class="row__hint">Paste the token from <code>t3 auth pairing create --token-only</code>. It is stored encrypted on this computer, never shown again and never sent to another window.</p>
+            </div>
+            <div class="row__ctl pair-form__ctl">
+              <input id="pair-token" type="password" autocomplete="off" spellcheck="false" aria-labelledby="l-token" placeholder="Paste token">
+              <button type="button" class="btn btn--primary" id="pair-save">Pair</button>
+              <button type="button" class="btn" id="pair-cancel" hidden>Cancel</button>
+            </div>
+          </div>
+          <p class="conflict" id="pair-msg" role="alert"></p>
+          <div class="row" id="pair-actions">
+            <div class="row__text"><div class="row__label">Paired connection</div><p class="row__hint">Replacing the token pairs again. Unpairing deletes the token from this computer and goes back to reading the database.</p></div>
+            <div class="row__ctl"><button type="button" class="btn" id="pair-replace">Replace token</button><button type="button" class="btn btn--danger" id="pair-unpair">Unpair</button></div>
+          </div>
+        </div>
+
+        <h3>Over the connection</h3>
+        <div class="group">
+          <div class="row">
+            <div class="row__text"><div class="row__label">Stop a running thread</div><p class="row__hint">A Stop button on the live card, only while the connection is up.</p></div>
+            <div class="row__ctl"><span class="val" id="pair-cap-stop">—</span></div>
+          </div>
+          <div class="row">
+            <div class="row__text"><div class="row__label">Send a follow-up</div><p class="row__hint">A short field on a completed card, only while the connection is up.</p></div>
+            <div class="row__ctl"><span class="val" id="pair-cap-send">—</span></div>
+          </div>
+        </div>
+        <p class="note"><svg class="icon"><use href="#i-info"/></svg><span>To test without saving a token, start the pet with <code>T3PET_T3_TOKEN</code> set to a token. That token is used for that run and never written to disk.</span></p>
       </section>
 
       <section class="pane" id="p-about" role="tabpanel" aria-labelledby="t-about" hidden>

@@ -44,7 +44,7 @@ Provider and project names from the mockups are not shown yet, because the data 
 ## Using the stack
 
 - The newest card is at the front. Up to three more peek out behind it.
-- Once the bell is pressed, up and down arrows and "n / total" appear in a slim glass bar at the **far end of the deck** (below it under the pet, above it when the shell flips). They never join the pill, so the pill keeps its width and the bell stays put (#61). They show only when there are two or more cards. Clicking a card's peeking edge brings that card to the front.
+- Once the bell is pressed, up and down arrows and "n / total" appear in two small round **chips on the front card's edge** (the deck's right edge, or its left when the screen leaves no room there), centred on the card. They never join the pill, so the pill keeps its width and the bell stays put (#61). They show only when there are two or more cards. Clicking a card's peeking edge brings that card to the front.
 - Up and Down (the keys, the arrows and the wheel all the same) step to newer and older cards and **stop at the ends**; they do not wrap. The arrow that cannot go further fades. The keys are live only while the pointer is over the open stack; see `docs/keyboard.md`.
 - Scrolling over the open stack or pill also steps through the cards: down for older, up for newer. One mouse-wheel notch is one card; trackpad scrolling adds up to a step and is paced so a fling does not race through the deck.
 - Clicking the front card opens its thread in T3 Code, brings T3 Code to the front, and marks the card read. (On Windows the overlay takes focus for a moment so T3 Code is allowed to come forward; see `lendForeground` in `src/main.js`.)
@@ -71,3 +71,12 @@ The bell's badge counts cards that have not been opened. Dismissing a card also 
 - `src/shared/card-view.js`: relative times, each card's depth in the deck, putting the live card in front, and hiding active threads' older cards.
 - `src/shared/overlay-shell.js`: what shows (nothing, the pill, or the pill and stack) and where.
 - `src/status/queries.js`: which thread is live (`live` in the status). The main process (`src/main.js`) gives the renderer a token per thread instead of its id, used only to match a live card to its completed card.
+
+## Live data: stop and follow-up (#25)
+
+While the optional live connection to T3 Code is up (Settings > Live data, see `docs/live-data.md`), two more actions appear on the cards. With no connection they are absent, not disabled.
+
+- **Stop, on the live card.** A square icon where a completed card has its x. It stops the run the thread is doing now (`run.interrupt`), through the live connection. The icon turns into a spinner until T3 Code answers. It is only there while a thread is working or waiting *and* the socket is connected.
+- **Follow-up, on a completed card.** A speech-bubble icon top-right opens a one-line field over the card. Type a message, Enter or Send sends it (`message.dispatch`) and the field closes; Escape closes it and keeps the draft for next time. A failed send reopens the field with the message and a red outline.
+
+Both are gated on the connection and go through the main process. The renderer never sees a thread or run id: it sends the card's opaque thread token, and the main process maps it back (the same token `card-open` uses). A command issued while the connection drops simply fails and does not fall back to the database, which cannot write.
