@@ -8,10 +8,44 @@
   "main": "src/main.js",
   "scripts": {
     "start": "node scripts/start.js",
-    "test": "node --test"
+    "test": "node --test",
+    "icon": "node scripts/make-ico.mjs",
+    "dist": "npm run icon && electron-builder --win",
+    "dist:dir": "npm run icon && electron-builder --win --dir"
   },
   "license": "MIT",
   "devDependencies": {
-    "electron": "44.7.2"
+    "electron": "44.7.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "dev.t3.pet",
+    "productName": "t3-pet",
+    "copyright": "Copyright © 2026 kausthubh-coder",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "design/tokens.css",
+      "design/pet.css",
+      "assets/pets/pip/**/*",
+      "!**/*.md",
+      "!scripts/**",
+      "!test/**",
+      "!docs/**"
+    ],
+    "asarUnpack": ["src/status/*.js"],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [{ "target": "nsis", "arch": ["x64"] }]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false
+    }
   }
 }

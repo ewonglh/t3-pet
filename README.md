@@ -12,6 +12,22 @@ You can also pick Pip up, pet it, and (please don't) throw it into the wall.
 
 Forked from [kausthubh-coder/t3-pet](https://github.com/kausthubh-coder/t3-pet) (MIT). Thanks to the original author.
 
+## Install
+
+Download `t3-pet Setup <version>.exe` from the [releases page](https://github.com/ewonglh/t3-pet/releases)
+and run it. It installs for the current user, so Windows does not ask for an administrator password.
+There is no automatic updater: a new version means a new installer.
+
+The installer is not code-signed yet, so Windows SmartScreen shows an "unknown publisher" warning on
+first run. Choose **More info**, then **Run anyway**. Only trust the file if you got it from this
+repo's releases page.
+
+## Uninstall
+
+Open **Settings > Apps > Installed apps**, find **t3-pet**, then choose **Uninstall**. To also remove
+your saved pet choice, Follow cursor setting, keybinds, window size and read/dismissed card marks,
+delete the folder `%APPDATA%\t3-pet` afterwards. The app never touches T3 Code's own data.
+
 ## Run it
 
 ```
@@ -23,6 +39,8 @@ npm start
 
 It's an Electron app in plain JavaScript with no build step. Tested on Windows 11. macOS and Linux should
 work but haven't been tried. Quit from the tray icon.
+
+To build the Windows installer yourself, see `docs/release.md` (`npm run dist`).
 
 To look at the art without Electron, serve the folder (for example `npx http-server .`) and open
 `preview.html`. It shows each of Pip's rows and a playground that runs the same pet code as the app.
@@ -93,6 +111,7 @@ These force a mood, which is handy for recording a demo.
 
 - `scripts/peek-status.mjs` prints the status the pet would show right now, from your real T3 database.
 - `scripts/make-sheet.mjs` regenerates `assets/animations.png` from Pip's sheet.
+- `scripts/make-ico.mjs` regenerates `build/icon.ico`, the app icon, from Pip's sheet (`npm run icon`).
 - `scripts/demo-drive.js` drives the `preview.html` playground for screen recordings (it made the GIF above).
   Serve the folder over http, open `preview.html` and evaluate the script in the page.
 - `scripts/start.js` is what `npm start` runs. It clears `ELECTRON_RUN_AS_NODE` first, because terminals
