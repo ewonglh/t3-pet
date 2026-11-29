@@ -119,6 +119,7 @@ test('chipSide: the caller can pass the group\'s real foot, wider than a single 
   assert.equal(chipSide({ left: fitsWide, width: 384, w: 1920, chip: 44 }), 'right');
   // GAP_CHIP is the gap the caller adds to the group's width; CHIP is a chip plus that gap.
   assert.equal(CHIP, 22 + GAP_CHIP);
+
 });
 
 // #61: the bell must be at the same screen x with the stack open and closed, including next to a

@@ -49,6 +49,30 @@
     return s;
   };
 
+  // Restarts a CSS animation class on an element: remove it, force a style flush, add it back.
+  // Re-adding a class does not replay an animation on its own when it is already there.
+  function restartAnimation(el, cls) {
+    el.classList.remove(cls);
+    void el.offsetWidth;
+    el.classList.add(cls);
+  }
+
+  // Swaps the bell's two stacked icons to a new glyph, cross-fading them (#49). The hidden icon
+  // takes the new glyph, then data-flip on the button brings it forward and sends the other back
+  // (CSS fades both). Same glyph: both just take it, with no fade.
+  function setGlyph(btn, id, state) {
+    const href = `#i-${id}`;
+    const a = btn.querySelector('.icon:not(.icon--b)');
+    const b = btn.querySelector('.icon--b');
+    if (!b) { a.querySelector('use').setAttribute('href', href); return; }
+    if (state.id === id) { a.querySelector('use').setAttribute('href', href); b.querySelector('use').setAttribute('href', href); return; }
+    const back = state.flipped ? a : b;
+    back.querySelector('use').setAttribute('href', href);
+    const flip = !state.flipped;
+    btn.toggleAttribute('data-flip', flip);
+    state.id = id; state.flipped = flip;
+  }
+
   const HANDOFF_MS = 2500; // how long a finished live card waits for its completed card
 
   // host: { setClickable(on), openApp(), openMenu(), openCard(id), dismissCard(id), openLive(),
@@ -83,6 +107,11 @@
       this.openBtn = button('Open T3 Code', 'external-link');
       this.bellBtn = button('Show completed threads', 'bell');
       this.bellBtn.setAttribute('aria-expanded', 'false');
+      // A second, stacked icon for the bell, so a status change cross-fades rather than snaps
+      // (#49). labelBell swaps their hrefs and which one is shown; CSS fades between them.
+      this.bellBtn.setAttribute('data-crossfade', ''); // a second icon is stacked over the first
+      this.bellBtn.appendChild(icon('bell')).classList.add('icon--b');
+      this.bellState = { id: 'bell', flipped: false };
       this.badge = document.createElement('span');
       this.badge.className = 'pill__badge';
       this.badge.setAttribute('aria-hidden', 'true');
@@ -134,8 +163,10 @@
         },
       });
 
-      // The deck wraps the stack so the chips can hang off its edge: `.stack` is the cards' box
-      // (its width is the card width), `.edge` is positioned just beyond it, vertically centred.
+      // The deck is one animated row (#49) that holds the cards and the chips that hang off the
+      // deck's edge (#61): display: none while closed, so it takes no layout, and shell.css fades
+      // and lifts it in and out with transform and opacity only. `.stack` is the cards' box (its
+      // width is the card width); `.edge` is positioned just beyond it, vertically centred.
       this.deck = document.createElement('div');
       this.deck.className = 't3-shell__deck';
       this.deck.append(this.stack, this.chips);
@@ -263,10 +294,15 @@
       this.updateView();
     }
 
+    // The badge appears and disappears on its own (pet.css animates the scale and fade off its
+    // hidden attribute, #49). A count change while it is up replays a small pop, so a new
+    // completion is noticed without the number quietly changing.
     setUnread(n) {
+      const before = this.unread;
       this.unread = Math.max(0, n | 0);
       this.badge.textContent = this.unread > 99 ? '99+' : String(this.unread);
       this.badge.hidden = this.unread === 0;
+      if (this.unread && before) restartAnimation(this.badge, 'is-bumping');
       this.labelBell();
     }
 
@@ -313,6 +349,9 @@
     }
 
     // What shows follows from the state, whether anything is running or unread, and dragging.
+    // The deck (the cards, with the chips beside them) is one row; shell.css fades and lifts it in
+    // and out with transform and opacity only (#49). The pill itself is not animated: it appears at
+    // once, so hovering is immediate and its buttons never move.
     updateView() {
       const drag = !!this.pet.drag;
       const view = L.view(this.state, { peek: this.peek(), drag });
@@ -332,6 +371,8 @@
 
     // The bell doubles as the status light: an amber alert while a thread waits on you, a spinner
     // while one is working, else the bell. Open, it is a chevron. The unread badge stays on top.
+    // The icon cross-fades to the new one (#49): whichever is showing goes to the back, gets the
+    // new glyph, and fades in over the other.
     labelBell() {
       const open = this.state === 'expanded';
       const live = this.live ? this.live.state : '';
@@ -347,7 +388,7 @@
       // The chevron points the way the stack folds: towards the pill.
       const id = open ? (this.el.dataset.side === 'above' ? 'chevron-down' : 'chevron-up')
         : live === 'waiting' ? 'circle-alert' : live === 'working' ? 'loader-circle' : 'bell';
-      this.bellBtn.querySelector('use').setAttribute('href', `#i-${id}`);
+      setGlyph(this.bellBtn, id, this.bellState);
     }
 
     renderNav() {
@@ -398,9 +439,10 @@
     reserve() {
       const css = getComputedStyle(this.el);
       const num = (name, fallback) => parseFloat(css.getPropertyValue(name)) || fallback;
+      const gap = parseFloat(css.rowGap) || 4;
       return L.reserveHeight({
         pill: num('--pill-height', 38),
-        gap: parseFloat(css.rowGap) || 4,
+        gap,
         card: num('--card-height', 64),
         step: num('--stack-step-y', 7),
       });
