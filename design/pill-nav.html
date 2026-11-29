@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T3 Pet: where the card arrows go (#61)</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="pet.css">
+<style>
+  html { background: var(--background); }
+  body { margin: 0; color: var(--foreground); background: var(--background); font: var(--weight-regular) var(--text-base)/1.5 var(--font-sans); }
+  .page { max-width: 1180px; margin: 0 auto; padding: var(--space-5) var(--space-4) 64px; }
+  h1 { margin: 0 0 var(--space-2); font-size: 20px; font-weight: var(--weight-semibold); }
+  h2 { margin: var(--space-6) 0 var(--space-3); font-size: var(--text-lg); font-weight: var(--weight-semibold); }
+  .lede { margin: 4px 0 0; color: var(--muted-foreground); max-width: 70ch; }
+  .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: var(--space-5); }
+  figure { margin: 0; }
+  figcaption { margin-top: var(--space-2); color: var(--muted-foreground); font-size: var(--text-sm); max-width: 60ch; }
+  figcaption b { color: var(--foreground); font-weight: var(--weight-semibold); }
+  .stage { position: relative; overflow: hidden; isolation: isolate; height: 380px; border-radius: var(--radius-xl); border: 1px solid var(--border); background: var(--wall); }
+  .stage::after { content: ""; position: absolute; inset: auto -10% 0 -10%; height: 38%; z-index: -1;
+    background: radial-gradient(60% 90% at 20% 100%, var(--hill-a) 98%, transparent 100%), radial-gradient(70% 70% at 78% 100%, var(--hill-b) 98%, transparent 100%); }
+  .wall-lagoon { --wall: linear-gradient(180deg, #d6ebe4 0%, #86b9b5 50%, #2f6168 100%); --hill-a: #1f4a52; --hill-b: #2a5a5e; }
+  .wall-night { --wall: linear-gradient(180deg, #2a2148 0%, #6a3f78 55%, #d1807f 100%); --hill-a: #1c1633; --hill-b: #2b2046; }
+  /* The shell in each state, laid out by hand to match the overlay: the pet sits on the floor
+     and the pill and deck stack above it. The dashed rule marks the bell's centre line so the
+     two states can be compared by eye. */
+  .shell { position: absolute; left: 50%; bottom: 110px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: var(--space-1); }
+  .shell .pill { margin-top: 0; }
+  .mark { position: absolute; left: 50%; bottom: 0; top: 0; width: 0; border-left: 1px dashed rgb(255 255 255 / 55%); }
+  .mark::after { content: ""; position: absolute; left: -4px; bottom: 152px; width: 7px; height: 7px; border-radius: 50%; background: var(--badge-bg); }
+  .pet-wrap { position: relative; width: var(--pet-w); height: var(--pet-h); flex: none; margin-top: var(--space-1); }
+  .pet-wrap::after { content: ""; position: absolute; left: 50%; bottom: -3px; width: 60%; height: 8px; transform: translateX(-50%); border-radius: 50%; background: radial-gradient(closest-side, rgb(0 0 0 / 30%), transparent); }
+  .pet { position: relative; z-index: 1; width: 100%; height: 100%;
+    background: url("../assets/pets/pip/spritesheet.png") 0 0 / calc(var(--pet-frame-w) * 8 * var(--pet-scale) * 1px) auto no-repeat; image-rendering: pixelated; }
+  .pet.is-blob { background: radial-gradient(circle at 35% 30%, #8fa8ff, #4a63d8 70%); border-radius: 46% 46% 40% 40%; width: 70%; height: 74%; margin: 20% auto 0; }
+  .stack { margin-top: 0; }
+  .stack .card { top: 0; }
+  /* Option A: a slim bar under the deck, always centred. Uses the .stack-nav styles already in pet.css. */
+  .stack-nav { margin-top: var(--space-1); }
+  /* Option B (chosen): two round chips pinned to the deck's edge, plus the count between them. The
+     chosen design centres them on the front card; this mockup keeps the early top-anchored sketch. */
+  .edge { position: absolute; left: calc(100% + 6px); top: 0; display: flex; flex-direction: column; gap: 4px; align-items: center; }
+  /* Option B, flipped to the left edge when the right has no room (what the overlay does). */
+  .edge.left { left: auto; right: calc(100% + 6px); }
+  /* Option B, centred on the front card as shipped: half a card from the deck's top, less half the
+     group's own height. */
+  .edge.centred { top: calc(var(--card-height) / 2); transform: translateY(-50%); }
+  .edge__chip { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border-radius: 50%;
+    border: 1px solid var(--pill-border); background: var(--pill-surface); color: var(--pill-foreground);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation)); backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+    font: var(--weight-medium) 10px/1 var(--font-sans); font-variant-numeric: tabular-nums; box-shadow: var(--pill-shadow); }
+  .edge__chip .icon { width: 13px; height: 13px; }
+  .edge__n { font: var(--weight-semibold) 10px/1 var(--font-sans); color: var(--pill-foreground); padding: 2px 0; }
+  /* Option C: a vertical pill of two buttons beside the deck. */
+  .side { position: absolute; left: calc(100% + 6px); top: 0; display: flex; flex-direction: column; align-items: center; gap: 2px;
+    padding: 3px; border-radius: var(--radius-pill); background: var(--pill-surface); color: var(--pill-foreground);
+    border: 1px solid var(--pill-border); box-shadow: var(--pill-shadow);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation)); backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation)); }
+  .side .pill__btn { width: 24px; height: 24px; }
+  .side .pill__btn .icon { width: 14px; height: 14px; }
+  .side__n { font: var(--weight-semibold) 10px/1 var(--font-sans); padding: 2px 0; font-variant-numeric: tabular-nums; }
+  .deckwrap { position: relative; }
+  code { font: var(--text-sm) var(--font-mono); background: var(--control-surface); padding: 1px 5px; border-radius: var(--radius-sm); }
+  dl.notes { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: var(--space-2) var(--space-4); font-size: var(--text-sm); }
+  dl.notes dt { font-weight: var(--weight-semibold); }
+  dl.notes dd { margin: 0; color: var(--muted-foreground); }
+  .chosen { outline: 2px solid var(--primary); outline-offset: 3px; }
+  .tag { display: inline-block; margin-left: var(--space-2); padding: 1px 7px; border-radius: var(--radius-pill);
+    background: var(--chip-active); color: var(--primary); font: var(--weight-semibold) 11px/1.6 var(--font-sans); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-external-link" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
+  <symbol id="i-circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-circle-x" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="i-arrow-up-right" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></symbol>
+  <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+  <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></symbol>
+</svg>
+
+<div class="page">
+  <h1>Where the card arrows and "n / total" go</h1>
+  <p class="lede">Issue #61. Today they join the right end of the pill when the stack opens, so the pill doubles in width and the bell shifts left. Each option below keeps the pill's three buttons in fixed places; the dashed line marks the bell's centre, and the dot on it is the bell's centre in the closed state. In the chosen design the dot must sit on the open state's bell too. <b>The owner chose option B</b>: the chips on the deck's edge, centred on the front card and flipped to the left edge when the right has no room.</p>
+
+  <h2>Option A: a slim bar under the deck</h2>
+  <div class="pair">
+    <figure>
+      <div class="stage wall-lagoon">
+        <div class="mark"></div>
+        <div class="shell">
+          <div class="pill" role="toolbar" aria-label="Pet actions">
+            <button class="pill__btn" type="button" aria-label="Open T3 Code"><svg class="icon"><use href="#i-external-link"/></svg></button>
+            <span class="pill__sep" aria-hidden="true"></span>
+            <button class="pill__btn" type="button" aria-label="Hide threads" aria-expanded="true"><svg class="icon"><use href="#i-chevron-up"/></svg></button>
+            <span class="pill__sep" aria-hidden="true"></span>
+            <button class="pill__btn" type="button" aria-label="Settings"><svg class="icon"><use href="#i-settings"/></svg></button>
+          </div>
+          <div class="stack" role="list" aria-label="Threads">
+            <div class="card" data-status="done" data-d="3"><button class="card__main" type="button" tabindex="-1"></button></div>
+            <div class="card" data-status="done" data-d="2"><button class="card__main" type="button" tabindex="-1"></button></div>
+            <div class="card" data-status="done" data-d="1"><button class="card__main" type="button" tabindex="-1"></button></div>
+            <div class="card is-hover" data-status="done" data-d="0">
+              <button class="card__main" type="button" tabindex="-1">
+                <svg class="icon card__status" aria-label="Completed" role="img"><use href="#i-circle-check"/></svg>
+                <span class="card__body"><span class="card__line"><span class="card__title">Tell me a story</span> <span class="card__snippet">Every night, Mina left a saucer of milk on the windowsill for the moon.</span></span></span>
+                <span class="card__end"><span class="card__time">2m</span><span class="card__open">Open <svg class="icon"><use href="#i-arrow-up-right"/></svg></span></span>
+              </button>
+              <button class="card__dismiss" type="button" tabindex="-1" aria-label="Dismiss Tell me a story"><svg class="icon"><use href="#i-x"/></svg></button>
+            </div>
+          </div>
+          <div class="stack-nav" role="group" aria-label="Browse completed threads">
+            <button class="keycap" type="button" aria-label="Previous card"><svg class="icon"><use href="#i-arrow-up"/></svg></button>
+            <span class="stack-nav__live" aria-hidden="true"></span>
+            <span class="stack-nav__count">1 / 4</span>
+            <button class="keycap" type="button" aria-label="Next card"><svg class="icon"><use href="#i-arrow-down"/></svg></button>
+          </div>
+          <div class="pet-wrap"><div class="pet"></div></div>
+        </div>
+      </div>
+      <figcaption><b>Light.</b> The pill keeps its three buttons. The arrows and count sit in a slim glass bar at the far end of the deck: below it under the pet, above it when the shell flips. It reuses the <code>.stack-nav</code> keycaps that were drawn in the first mockups.</figcaption>
+    </figure>
+    <figure>
+      <div class="stage wall-night" data-theme="dark">
+        <div class="mark"></div>
+        <div class="shell">
+          <div class="pill" role="toolbar" aria-label="Pet actions">
+            <button class="pill__btn" type="button" aria-label="Open T3 Code"><svg class="icon"><use href="#i-external-link"/></svg></button>
+            <span class="pill__sep" aria-hidden="true"></span>
+            <button class="pill__btn" type="button" aria-label="Hide threads" aria-expanded="true"><svg class="icon"><use href="#i-chevron-up"/></svg></button>
+            <span class="pill__sep" aria-hidden="true"></span>
+            <button class="pill__btn" type="button" aria-label="Settings"><svg class="icon"><use href="#i-settings"/></svg></button>
+          </div>
+          <div class="stack" role="list" aria-label="Threads">
+            <div class="card" data-status="done" data-d="3"><button class="card__main" type="button" tabindex="-1"></button></div>
+            <div class="card" data-status="done" data-d="2"><button class="card__main" type="button" tabindex="-1"></button></div>
+            <div class="card" data-status="done" data-d="1"><button class="card__main" type="button" tabindex="-1"></button></div>
+            <div class="card is-hover" data-status="done" data-d="0">
+              <button class="card__main" type="button" tabindex="-1">
+                <svg class="icon card__status" aria-label="Completed" role="img"><use href="#i-circle-check"/></svg>
+                <span class="card__body"><span class="card__line"><span class="card__title">Tell me a story</span> <span class="card__snippet">Every night, Mina left a saucer of milk on the windowsill for the moon.</span></span></span>
+                <span class="card__end"><span class="card__time">2m</span><span class="card__open">Open <svg class="icon"><use href="#i-arrow-up-right"/></svg></span></span>
+              </button>
+              <button class="card__dismiss" type="button" tabindex="-1" aria-label="Dismiss Tell me a story"><svg class="icon"><use href="#i-x"/></svg></button>
+            </div>
+          </div>
+          <div class="stack-nav" role="group" aria-label="Browse completed threads">
+            <button class="keycap" type="button" aria-label="Previous card"><svg class="icon"><use href="#i-arrow-up"/></svg></button>
+            <span class="stack-nav__live" aria-hidden="true"></span>
+            <span class="stack-nav__count">1 / 4</span>
+            <button class="keycap" type="button" aria-label="Next card"><svg class="icon"><use href="#i-arrow-down"/></svg></button>
+          </div>
+          <div class="pet-wrap"><div class="pet"></div></div>
+        </div>
+      </div>
+      <figcaption><b>Dark.</b> Same bar, same glass. It is a sibling of the pill in the column, so it picks up the theme without any new colour.</figcaption>
+    </figure>
+  </div>
+
+  <h2>Option B: chips on the deck's edge <span class="tag">chosen</span></h2>
+  <div class="pair">
+    <figure>
+      <div class="stage wall-lagoon">
+        <div class="mark"></div>
+        <div class="shell">
+          <div class="pill" role="toolbar" aria-label="Pet actions">
+            <button class="pill__btn" type="button" aria-label="Open T3 Code"><svg class="icon"><use href="#i-external-link"/></svg></button>
+            <span class="pill__sep" aria-hidden="true"></span>
+            <button class="pill__btn" type="button" aria-label="Hide threads" aria-expanded="true"><svg class="icon"><use href="#i-chevron-up"/></svg></button>
+            <span class="pill__sep" aria-hidden="true"></span>
+            <button class="pill__btn" type="button" aria-label="Settings"><svg class="icon"><use href="#i-settings"/></svg></button>
+          </div>
+          <div class="deckwrap">
+            <div class="stack" role="list" aria-label="Threads">
+              <div class="card" data-status="done" data-d="3"><button class="card__main" type="button" tabindex="-1"></button></div>
+              <div class="card" data-status="done" data-d="2"><button class="card__main" type="button" tabindex="-1"></button></div>
+              <div class="card" data-status="done" data-d="1"><button class="card__main" type="button" tabindex="-1"></button></div>
+              <div class="card" data-status="done" data-d="0"><button class="card__main" type="button" tabindex="-1"><span class="card__body"><span class="card__line"><span class="card__title">Tell me a story</span></span></span></button></div>
+            </div>
+            <div class="edge centred">
+              <button class="edge__chip" type="button" aria-label="Previous card"><svg class="icon"><use href="#i-arrow-up"/></svg></button>
+              <span class="edge__n">1/4</span>
+              <button class="edge__chip" type="button" aria-label="Next card"><svg class="icon"><use href="#i-arrow-down"/></svg></button>
+            </div>
+          </div>
+          <div class="pet-wrap"><div class="pet"></div></div>
+        </div>
+      </div>
+      <figcaption><b>Light.</b> Two 22px round chips and a count hang off the deck's right edge, centred on the front card. Chip, 4px gap, count, 4px gap, chip come to the card's 64px exactly. The overlay flips them to the left edge when the screen leaves no room on the right (<code>chipSide</code>).</figcaption>
+    </figure>
+    <figure>
+      <div class="stage wall-night" data-theme="dark">
+        <div class="mark"></div>
+        <div class="shell">
+          <div class="pill" role="toolbar" aria-label="Pet actions">
+            <button class="pill__btn" type="button" aria-label="Open T3 Code"><svg class="icon"><use href="#i-external-link"/></svg></button>
+            <span class="pill__sep" aria-hidden="true"></span>
+            <button class="pill__btn" type="button" aria-label="Hide threads" aria-expanded="true"><svg class="icon"><use href="#i-chevron-up"/></svg></button>
+            <span class="pill__sep" aria-hidden="true"></span>
+            <button class="pill__btn" type="button" aria-label="Settings"><svg class="icon"><use href="#i-settings"/></svg></button>
+          </div>
+          <div class="deckwrap">
+            <div class="stack" role="list" aria-label="Threads">
+              <div class="card" data-status="done" data-d="3"><button class="card__main" type="button" tabindex="-1"></button></div>
+              <div class="card" data-status="done" data-d="2"><button class="card__main" type="button" tabindex="-1"></button></div>
+              <div class="card" data-status="done" data-d="1"><button class="card__main" type="button" tabindex="-1"></button></div>
+              <div class="card" data-status="done" data-d="0"><button class="card__main" type="button" tabindex="-1"><span class="card__body"><span class="card__line"><span class="card__title">Tell me a story</span></span></span></button></div>
+            </div>
+            <div class="edge centred">
+              <button class="edge__chip" type="button" aria-label="Previous card"><svg class="icon"><use href="#i-arrow-up"/></svg></button>
+              <span class="edge__n">1/4</span>
+              <button class="edge__chip" type="button" aria-label="Next card"><svg class="icon"><use href="#i-arrow-down"/></svg></button>
+            </div>
+          </div>
+          <div class="pet-wrap"><div class="pet"></div></div>
+        </div>
+      </div>
+      <figcaption><b>Dark.</b> The chips read as part of the deck rather than the pill, and pick up the theme with no new colour.</figcaption>
+    </figure>
+  </div>
+
+  <h2>Option C: a vertical pill beside the deck</h2>
+  <div class="pair">
+    <figure>
+      <div class="stage wall-lagoon">
+        <div class="mark"></div>
+        <div class="shell">
+          <div class="pill" role="toolbar" aria-label="Pet actions">
+            <button class="pill__btn" type="button" aria-label="Open T3 Code"><svg class="icon"><use href="#i-external-link"/></svg></button>
+            <span class="pill__sep" aria-hidden="true"></span>
+            <button class="pill__btn" type="button" aria-label="Hide threads" aria-expanded="true"><svg class="icon"><use href="#i-chevron-up"/></svg></button>
+            <span class="pill__sep" aria-hidden="true"></span>
+            <button class="pill__btn" type="button" aria-label="Settings"><svg class="icon"><use href="#i-settings"/></svg></button>
+          </div>
+          <div class="deckwrap">
+            <div class="stack" role="list" aria-label="Threads">
+              <div class="card" data-status="done" data-d="3"><button class="card__main" type="button" tabindex="-1"></button></div>
+              <div class="card" data-status="done" data-d="2"><button class="card__main" type="button" tabindex="-1"></button></div>
+              <div class="card" data-status="done" data-d="1"><button class="card__main" type="button" tabindex="-1"></button></div>
+              <div class="card" data-status="done" data-d="0"><button class="card__main" type="button" tabindex="-1"><span class="card__body"><span class="card__line"><span class="card__title">Tell me a story</span></span></span></button></div>
+            </div>
+            <div class="side" role="group" aria-label="Browse completed threads">
+              <button class="pill__btn" type="button" aria-label="Previous card"><svg class="icon"><use href="#i-arrow-up"/></svg></button>
+              <span class="side__n">1/4</span>
+              <button class="pill__btn" type="button" aria-label="Next card"><svg class="icon"><use href="#i-arrow-down"/></svg></button>
+            </div>
+          </div>
+          <div class="pet-wrap"><div class="pet"></div></div>
+        </div>
+      </div>
+      <figcaption><b>Light.</b> A vertical capsule of two 24px buttons with the count between them. Set aside: the shell grows 40px wider than the deck, so a pet near the screen edge pushes the deck off centre, and the capsule reads as a second toolbar rather than part of the deck.</figcaption>
+    </figure>
+    <figure>
+      <div class="stage wall-night" data-theme="dark">
+        <div class="mark"></div>
+        <div class="shell">
+          <div class="pill" role="toolbar" aria-label="Pet actions">
+            <button class="pill__btn" type="button" aria-label="Open T3 Code"><svg class="icon"><use href="#i-external-link"/></svg></button>
+            <span class="pill__sep" aria-hidden="true"></span>
+            <button class="pill__btn" type="button" aria-label="Hide threads" aria-expanded="true"><svg class="icon"><use href="#i-chevron-up"/></svg></button>
+            <span class="pill__sep" aria-hidden="true"></span>
+            <button class="pill__btn" type="button" aria-label="Settings"><svg class="icon"><use href="#i-settings"/></svg></button>
+          </div>
+          <div class="deckwrap">
+            <div class="stack" role="list" aria-label="Threads">
+              <div class="card" data-status="done" data-d="3"><button class="card__main" type="button" tabindex="-1"></button></div>
+              <div class="card" data-status="done" data-d="2"><button class="card__main" type="button" tabindex="-1"></button></div>
+              <div class="card" data-status="done" data-d="1"><button class="card__main" type="button" tabindex="-1"></button></div>
+              <div class="card" data-status="done" data-d="0"><button class="card__main" type="button" tabindex="-1"><span class="card__body"><span class="card__line"><span class="card__title">Tell me a story</span></span></span></button></div>
+            </div>
+            <div class="side" role="group" aria-label="Browse completed threads">
+              <button class="pill__btn" type="button" aria-label="Previous card"><svg class="icon"><use href="#i-arrow-up"/></svg></button>
+              <span class="side__n">1/4</span>
+              <button class="pill__btn" type="button" aria-label="Next card"><svg class="icon"><use href="#i-arrow-down"/></svg></button>
+            </div>
+          </div>
+          <div class="pet-wrap"><div class="pet"></div></div>
+        </div>
+      </div>
+      <figcaption><b>Dark.</b> Sized like the pill's own buttons, so it is at least consistent, but the width cost and the edge behaviour are the same.</figcaption>
+    </figure>
+  </div>
+
+  <h2>Why B</h2>
+  <dl class="notes">
+    <dt>Owner's choice</dt><dd>The owner picked the chips on the deck's edge over the bar under it and the side pill. This is the design the overlay ships.</dd>
+    <dt>Bell stays put</dt><dd>As with A, the pill is untouched: three buttons, one width, so its buttons cannot move.</dd>
+    <dt>No extra height</dt><dd>The chips sit beside the front card, inside its 64px, so the open shell stays 127px tall and the placement code needs no new reservation.</dd>
+    <dt>Stays on screen</dt><dd>They hang off the right edge when the screen has the room and flip to the left edge when it does not (<code>chipSide</code> in <code>src/shared/overlay-shell.js</code>). Positioned outside the shell's box, they never widen the shell or push the deck off centre.</dd>
+    <dt>Follows the stack</dt><dd>They centre on the front card, so above the pet (the usual case, with gravity on) they centre on the card nearest the pill, and below the pet on the card nearest it.</dd>
+    <dt>Target size</dt><dd>22px chips, one above the count and one below, come to exactly the front card's 64px, so the group sits flush with the card with no overflow. That is smaller than the pill's 30px buttons but reads as part of the deck, not a second toolbar. The count between them is a live region with the card's title and status.</dd>
+    <dt>Set aside</dt><dd>A: a full-width bar under the deck, costing 26px of height. C: a vertical pill beside the deck, widening the shell by 40px, so a pet near the screen edge pushes the deck off centre.</dd>
+  </dl>
+</div>
+<script>
+  var probe = new Image();
+  probe.onerror = function () { document.querySelectorAll('.pet').forEach(function (p) { p.classList.add('is-blob'); }); };
+  probe.src = '../assets/pets/pip/spritesheet.png';
+</script>
+</body>
+</html>

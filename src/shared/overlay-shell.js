@@ -18,6 +18,8 @@
   const GAP = 8; // between the pet and the pill
   const MARGIN = 8; // from the screen edges
   const LEAVE_MS = 350; // grace period, so the pointer can cross the gap between pet and pill
+  const CHIP = 26; // the room a single chip needs beyond the deck: a 22px chip and its 4px gap
+  const GAP_CHIP = 4; // between the deck and the chips
 
   // event: 'enter' (pointer over the pet or the shell), 'leave' (grace period over),
   // 'toggle' (bell or chevron clicked), 'hide' (drag started, or anything that dismisses it).
@@ -52,9 +54,41 @@
     return { side: below ? 'below' : 'above', left, top: clamp(top, margin, Math.max(margin, h - height - margin)) };
   }
 
+  // How far the pill has to shift sideways inside the shell so that it lands where its own
+  // placement puts it. The shell is as wide as its widest row (the deck), and near a screen edge
+  // the shell is clamped, so a pill merely centred in it would slide when the stack opens (#61).
+  // Instead the pill is placed on its own, centred on the pet and clamped to the screen, exactly
+  // as when it is closed, and this is the difference from where centring would put it. Closed, the
+  // shell is the pill's own width and the shift is 0. The shift may be negative and the pill still
+  // stays inside the shell's box: both are clamped to the same margin, so the narrower pill sits
+  // inside the wider deck's box. That keeps the shell's own hit test covering the pill.
+  function pillShift({ box, w, left, width, pillWidth, margin = MARGIN }) {
+    const cx = (box.l + box.r) / 2;
+    const own = clamp(cx - pillWidth / 2, margin, Math.max(margin, w - pillWidth - margin));
+    return own - (left + (width - pillWidth) / 2);
+  }
+
+  // Which edge the chips hang off (#61). They sit just outside the deck, and need `chip` px beyond
+  // it (the chip and its gap). They take the right edge when the screen has the room, as the mockup
+  // draws them; otherwise they flip to the left. `left` and `width` are the placed shell's (the
+  // deck's, since it is the widest row). When neither edge has room, the roomier one wins, so a
+  // chip is never more cut off than it has to be.
+  function chipSide({ left, width, w, chip = CHIP, margin = MARGIN }) {
+    if (left + width + chip <= w - margin) return 'right';
+    if (left - chip >= margin) return 'left';
+    return w - (left + width) >= left ? 'right' : 'left';
+  }
+
   function contains(rect, x, y, pad = 0) {
     return !!rect && x >= rect.left - pad && x <= rect.right + pad && y >= rect.top - pad && y <= rect.bottom + pad;
   }
 
-  return { STATES, GAP, MARGIN, LEAVE_MS, nextState, view, place, contains };
+  // The shell's height when the stack is open, used to pick a side before it opens so it never
+  // flips mid-way: the pill, one gap, and the deck (front card plus the peeking edges behind it).
+  // The chips sit beside the front card, inside its height, so they add nothing here (#61).
+  function reserveHeight({ pill = 38, gap = 4, card = 64, step = 7, behind = 3 } = {}) {
+    return pill + gap + card + behind * step;
+  }
+
+  return { STATES, GAP, MARGIN, LEAVE_MS, CHIP, GAP_CHIP, nextState, view, place, pillShift, chipSide, contains, reserveHeight };
 });

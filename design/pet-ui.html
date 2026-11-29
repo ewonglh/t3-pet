@@ -31,6 +31,15 @@
   figcaption { margin-top: var(--space-2); max-width: 46ch; color: var(--muted-foreground); font-size: var(--text-sm); }
   figcaption b { color: var(--foreground); font-weight: var(--weight-semibold); }
   .stage { width: 100%; max-width: 420px; height: 420px; }
+  /* The deck and the chips that hang off its edge (#61). The overlay gets these from
+     src/renderer/shell.css; this mockup loads only pet.css, so it repeats the placement here.
+     The 26px right margin keeps the chips inside the 420px stage, which is narrower than the
+     overlay window (there the chips sit in the window's own margin). */
+  .t3-shell__deck { position: relative; margin-right: 26px; }
+  .edge { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 4px;
+    top: calc(var(--card-height) / 2); transform: translateY(-50%); }
+  .edge[data-side="right"] { left: calc(100% + var(--space-1)); }
+  .edge[data-side="left"] { right: calc(100% + var(--space-1)); }
   .stage.short { height: 150px; }
   .stage.short .desk { padding-top: 0; justify-content: center; }
   .states { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 420px)); gap: var(--space-4) var(--space-5); }
@@ -296,14 +305,19 @@
     this.root.className = 'stack'; this.root.setAttribute('role', 'list'); this.root.setAttribute('aria-label', 'Completed threads');
     if (o.active) this.root.setAttribute('data-active', '');
     this.nav = document.createElement('div');
-    this.nav.className = 'stack-nav'; this.nav.setAttribute('role', 'group'); this.nav.setAttribute('aria-label', 'Browse completed threads');
+    this.nav.className = 'edge'; this.nav.dataset.side = 'right';
+    this.nav.setAttribute('role', 'group'); this.nav.setAttribute('aria-label', 'Browse completed threads');
     this.nav.innerHTML =
-      '<button class="keycap" type="button" data-act="prev" aria-label="Previous card, Up arrow">' + svg('i-arrow-up') + '</button>' +
-      '<span class="stack-nav__live" aria-hidden="true" title="Arrow keys are active"></span><span class="stack-nav__count" aria-live="polite"></span>' +
-      '<button class="keycap" type="button" data-act="next" aria-label="Next card, Down arrow">' + svg('i-arrow-down') + '</button>';
+      '<button class="edge-chip" type="button" data-act="prev" aria-label="Previous card">' + svg('i-arrow-up') + '</button>' +
+      '<span class="edge__live" aria-hidden="true" title="Arrow keys are active"></span><span class="edge__count" aria-live="polite"></span>' +
+      '<button class="edge-chip" type="button" data-act="next" aria-label="Next card">' + svg('i-arrow-down') + '</button>';
     this.slot = slot; this.pinKeys = !!o.pinKeys; if (o.pinKeys) slot.dataset.keys = 'on';
+    // The demo grid centres the desk; the deck is a positioning box so the chips can hang off it.
+    var deck = document.createElement('div');
+    deck.className = 't3-shell__deck'; deck.style.cssText = 'position:relative;';
+    deck.append(this.root, this.nav);
     slot.style.display = 'flex'; slot.style.flexDirection = 'column'; slot.style.alignItems = 'center';
-    slot.append(this.root, this.nav);
+    slot.append(deck);
     o.threads.forEach(function (t) { self.cards.push(self.make(t)); });
     this.render();
 
@@ -369,7 +383,7 @@
       c.querySelector('.card__dismiss').tabIndex = front ? 0 : -1;
       c.classList.toggle('is-focus', self.forceFocus && front);
     });
-    var count = this.nav.querySelector('.stack-nav__count');
+    var count = this.nav.querySelector('.edge__count');
     var front = this.cards[this.cur];
     count.textContent = n ? (this.cur + 1) + ' / ' + n : '0 / 0';
     this.nav.hidden = n < 2;

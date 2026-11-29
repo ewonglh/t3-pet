@@ -126,7 +126,8 @@
   --pet-h: calc(var(--pet-frame-h) * var(--pet-scale) * 1px);
   --pill-height: 38px;
   --pill-button: 30px;
-    --card-width: 384px;
+  --chip-size: 22px;         /* an edge chip: arrow, n / total, arrow, centred on the front card */
+  --card-width: 384px;
   --card-height: 64px;
 
   /* Stack depth */
