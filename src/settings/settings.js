@@ -6,7 +6,7 @@
   'use strict';
   const api = window.settingsAPI;
   const root = document.documentElement;
-  const state = { section: 'general', theme: 'auto' };
+  const state = { section: 'general', theme: 'auto', gravity: true, display: 'cursor' };
 
   const $ = (id) => document.getElementById(id);
 
@@ -180,6 +180,15 @@
       state.gaze = next.gazeRadius;
       renderRadius(next.gazeRadius);
     }
+    if ('theme' in next) renderThemeChoice(next.theme);
+    if ('gravity' in next) {
+      state.gravity = next.gravity !== false;
+      $('gravity').setAttribute('aria-checked', String(state.gravity));
+    }
+    if ('display' in next) renderDisplay(next.display);
+    // The resolved palette, so the window is right on its first paint and does not wait for the
+    // settings:theme push (which follows whenever the choice or the OS theme changes).
+    if (next.themeResolved) paintTheme(next.themeResolved);
   }
 
   // ---- general: polling interval and launch at login ------------------------------------------
@@ -197,6 +206,21 @@
   const pollRadios = radios($('poll'), (b) => {
     if (b.dataset.hint) $('poll-hint').textContent = b.dataset.hint;
     api.update({ pollMs: Number(b.dataset.ms) });
+  });
+
+  // Display (#62): which screen the pet follows. Cursor is the default; Active window follows the
+  // foreground window; Never keeps the pet on its screen until it is dragged. The main process
+  // moves the window; this only reflects and sends the choice.
+  function renderDisplay(mode) {
+    state.display = ['cursor', 'window', 'never'].includes(mode) ? mode : 'cursor';
+    $('display-seg').querySelectorAll('[role="radio"]').forEach((b) => {
+      b.setAttribute('aria-checked', String(b.dataset.display === state.display));
+    });
+    displayRadios.sync();
+  }
+  const displayRadios = radios($('display-seg'), (b) => {
+    renderDisplay(b.dataset.display);
+    update({ display: b.dataset.display });
   });
 
   $('login').addEventListener('click', () => {
@@ -221,6 +245,13 @@
   }
   $('follow').addEventListener('click', () => setFollow(!state.follow));
   // Enter and Space on a role="switch" go through click, so only the click handler is needed.
+
+  // Gravity (#37), in Pets > Movement. On walks and falls; off floats. Applies at once.
+  $('gravity').addEventListener('click', () => {
+    state.gravity = !state.gravity;
+    $('gravity').setAttribute('aria-checked', String(state.gravity));
+    api.update({ gravity: state.gravity });
+  });
 
   // ---- keybinds -----------------------------------------------------------------------------
   // One group of rows per action, shared by the card keys and the test commands. A row is a label,
@@ -451,19 +482,26 @@
   })();
 
   // ---- theme --------------------------------------------------------------------------------
-  // The window follows the OS through tokens.css. Until a saved theme setting exists, Light and
-  // Dark are a local preview of this window only; Match system is the saved behaviour.
-  const media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
-  const reportBackground = () => {
-    const dark = state.theme === 'dark' || (state.theme === 'auto' && !!media && media.matches);
-    api.setTheme(dark ? 'dark' : 'light');
-  };
-  radios($('theme-seg'), (b) => {
+  // Light, Dark or Match system (#19), saved in settings.json. The main process resolves the choice
+  // (Match system follows the OS) and pushes the answer on settings:theme; this window and the
+  // overlay both set data-theme from it, so the pill, cards, menu and this window always agree.
+  // design/tokens.css holds the two palettes; nothing here invents a colour.
+  function paintTheme(t) {
+    if (t === 'light') root.setAttribute('data-theme', 'light');
+    else if (t === 'dark') root.setAttribute('data-theme', 'dark');
+  }
+  function renderThemeChoice(v) {
+    state.theme = v === 'light' || v === 'dark' ? v : 'auto';
+    const items = $('theme-seg').querySelectorAll('[role="radio"]');
+    items.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.themeSet === state.theme)));
+    themeRadios.sync();
+  }
+  const themeRadios = radios($('theme-seg'), (b) => {
     const v = b.dataset.themeSet;
-    state.theme = v;
-    if (v === 'auto') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', v);
-    reportBackground();
+    renderThemeChoice(v);
+    update({ theme: v });
   });
+  api.onTheme(paintTheme);
 
   // ---- window controls ----------------------------------------------------------------------
   $('wc-min').addEventListener('click', () => api.minimize());
@@ -482,7 +520,6 @@
     if (!next) return;
     apply(next);
     if (next.section) { state.section = next.section; show(tabFor(next.section), false); }
-    reportBackground();
   });
   api.onState((next) => apply(next));
 })();
