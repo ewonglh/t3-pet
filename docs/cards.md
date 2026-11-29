@@ -44,7 +44,8 @@ Provider and project names from the mockups are not shown yet, because the data 
 ## Using the stack
 
 - The newest card is at the front. Up to three more peek out behind it.
-- Once the bell is pressed, up and down arrows and "n / total" join the right end of the pill, so they take no height of their own. They show only when there are two or more cards. Clicking a card's peeking edge brings that card to the front. Arrow keys come with #13.
+- Once the bell is pressed, up and down arrows and "n / total" join the right end of the pill, so they take no height of their own. They show only when there are two or more cards. Clicking a card's peeking edge brings that card to the front.
+- Up and Down (the keys, the arrows and the wheel all the same) step to newer and older cards and **stop at the ends**; they do not wrap. The arrow that cannot go further fades. The keys are live only while the pointer is over the open stack; see `docs/keyboard.md`.
 - Scrolling over the open stack or pill also steps through the cards: down for older, up for newer. One mouse-wheel notch is one card; trackpad scrolling adds up to a step and is paced so a fling does not race through the deck.
 - Clicking the front card opens its thread in T3 Code, brings T3 Code to the front, and marks the card read. (On Windows the overlay takes focus for a moment so T3 Code is allowed to come forward; see `lendForeground` in `src/main.js`.)
 - Known limit: T3 Code switches to the thread only once its window becomes the active window. A tiling window manager such as GlazeWM can stop that, so the click shows T3 Code but leaves it on the old thread. With the window manager turned off, every click opens the right thread. If you use one, let T3 Code take focus when another app asks (#55).

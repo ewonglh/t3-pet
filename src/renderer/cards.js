@@ -154,7 +154,8 @@
       this.host.changed();
     }
 
-    step(d) { this.go(this.cur + d); }
+    // Down (d = +1) to the older cards, Up (d = -1) back to newer. The ends stop; see V.stepIndex.
+    step(d) { this.go(V.stepIndex(this.cur, d, this.cards.length)); }
 
     go(i) {
       const n = this.cards.length;
