@@ -24,3 +24,9 @@ assets/pets/*
 !assets/pets/pip/
 !assets/pets/pip/spritesheet.png
 !assets/pets/pip/gaze.png
+
+# A new PNG in assets/ is taken to be a screenshot that may show a pet, so it stays ignored
+# until it is cleared. animations.png and overlay.png both show Pip, which is ours (MIT).
+assets/*.png
+!assets/animations.png
+!assets/overlay.png

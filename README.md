@@ -1,123 +1,169 @@
 # t3-pet
 
-A desktop pet that lives on your screen, follows your cursor and shows what your
-[T3 Code](https://github.com/pingdotgg/t3code) agents are doing. The default pet is Pip, a small robot with a
-screen for a face. Pip gets to work while an agent runs, shows a question mark when it needs you, and waves when it's done.
-You can also pick Pip up, pet it, and (please don't) throw it into the wall.
+> **Unofficial.** t3-pet is an independent fan project. It is not affiliated with, endorsed by or
+> sponsored by T3 Tools, Inc. "T3" and "T3 Code" belong to their owners.
 
-![t3-pet demo](assets/demo.gif)
+t3-pet is a desktop pet for [T3 Code](https://github.com/pingdotgg/t3code). It sits on top of your
+windows, walks after your pointer if you ask it to, and turns your finished agent threads into a
+stack of frosted-glass cards you can open, swipe away or read at a glance.
 
-> **Unofficial.** t3-pet is an independent fan project. It is not affiliated with, endorsed by or sponsored
-> by T3 Tools, Inc. "T3" and "T3 Code" belong to their owners.
+This is a fork of [kausthubh-coder/t3-pet](https://github.com/kausthubh-coder/t3-pet) (MIT), rebuilt
+around the cards, settings, theme and pets in this repository.
 
-Forked from [kausthubh-coder/t3-pet](https://github.com/kausthubh-coder/t3-pet) (MIT). Thanks to the original author.
+![Pip, the pill and an open stack of cards](assets/overlay.png)
+
+![Pip in the preview playground, stepping through its states](assets/demo.gif)
 
 ## Install
 
 Download `t3-pet Setup <version>.exe` from the [releases page](https://github.com/ewonglh/t3-pet/releases)
-and run it. It installs for the current user, so Windows does not ask for an administrator password.
-There is no automatic updater: a new version means a new installer.
+and run it. It installs for the current user, so Windows does not ask for an administrator password,
+and it needs no Node, no build step and no account. There is no automatic updater: a new version is a
+new installer.
 
-The installer is not code-signed yet, so Windows SmartScreen shows an "unknown publisher" warning on
-first run. Choose **More info**, then **Run anyway**. Only trust the file if you got it from this
+The installer is not code-signed yet, so SmartScreen shows an "unknown publisher" warning on the
+first run. Choose **More info**, then **Run anyway**, and only trust a file that came from this
 repo's releases page.
 
-## Uninstall
+There is no window to open: the pet is the app, with the settings window when you ask for it. It
+also sits in the tray, where it can be quit.
 
-Open **Settings > Apps > Installed apps**, find **t3-pet**, then choose **Uninstall**. To also remove
-your saved pet choice, Follow cursor setting, keybinds, window size and read/dismissed card marks,
-delete the folder `%APPDATA%\t3-pet` afterwards. The app never touches T3 Code's own data.
+To uninstall, open **Settings > Apps > Installed apps**, find **t3-pet** and choose **Uninstall**.
+Your settings and card marks live in `%APPDATA%\t3-pet`; delete that folder as well if you want them
+gone. The app never writes to T3 Code's own data.
 
-## Run it
+### Run from source
+
+Node 24 or later (the app uses the built-in `node:sqlite`):
 
 ```
-git clone https://github.com/kausthubh-coder/t3-pet
+git clone https://github.com/ewonglh/t3-pet
 cd t3-pet
 npm install
 npm start
 ```
 
-It's an Electron app in plain JavaScript with no build step. Tested on Windows 11. macOS and Linux should
-work but haven't been tried. Quit from the tray icon.
+It is an Electron app in plain JavaScript with no build step. `npm test` runs the tests. To look at
+Pip's animations without the overlay, serve the folder over http (for example `npx http-server .`)
+and open `preview.html`, the playground that made `assets/demo.gif`. To build the installer yourself,
+see `docs/release.md`.
 
-To build the Windows installer yourself, see `docs/release.md` (`npm run dist`).
+## What the pet does
 
-To look at the art without Electron, serve the folder (for example `npx http-server .`) and open
-`preview.html`. It shows each of Pip's rows and a playground that runs the same pet code as the app.
+### The pill and its bell
 
-## What Pip does
+A small glass pill hangs off the pet with three buttons: Open T3 Code, the bell, and the gear for
+Settings. Open T3 Code brings the app forward as it is and does not change the thread on screen.
+
+While a thread is running or waiting on you, or a card is unread, the pill stays up without
+hovering, and its bell becomes the status light: a spinner while a thread works, an amber alert
+while one waits on you, and the unread count on it either way. With nothing running and nothing
+unread the pet stands alone. Hovering the pet shows the pill; only the bell opens the cards.
+
+### The cards
+
+Each thread whose latest turn finished gets a card: a green tick or a red cross, the title, the
+start of the answer and how long ago it finished. A thread that is working or waiting on you leads
+the stack with a live card, "Working…" or "Needs your input". Subagents belong to the thread that
+started them, so that thread stays working while any of them runs and its card says how many.
+
+Threads you have settled in T3 Code get no card, so the stack is recent work you have not cleared
+away rather than a log of every run. It holds the 20 most recent threads, and draws the newest four:
+one in front with three peeking out behind, stepped through with the arrows, the wheel or the keys.
+Clicking a card opens that thread in T3 Code.
+
+Dismiss the front card with its x, or swipe it sideways: past about 96 px, or a quick flick, the
+card goes, and a short drag springs back. Dismissing hides the card and keeps it hidden, but it does
+not settle the thread in T3 Code (see [Limits](#limits)).
 
 ![Pip's nine rows](assets/animations.png)
 
-- Pip lives in a transparent, click-through window on top of everything, on whichever monitor your cursor
-  is on. Clicks only stop at the pet itself.
-- With Follow cursor on, Pip walks after your cursor, or runs if it's far away. It stands on the bottom
-  edge of the screen.
-  After 30 seconds without cursor movement it falls asleep. Moving the mouse wakes it.
-- Click Pip for a wave. Drag it and let go to drop it.
-- Throw Pip hard into a screen edge, or drop it from high up, and it plays its "failed" row. Three quick
-  clicks do the same.
-- The tray menu has Follow cursor (off at first; your choice is remembered), Pet it, Go to sleep, a pet
-  picker, a state picker and Quit.
+### The right-click menu
+
+Right-click the pet or the pill for Open T3 Code, Mark all read, Pet it, Pause or Resume following,
+Switch pet, Settings… and Quit. It works from the keyboard with Up, Down, Enter and Escape, and
+Switch pet opens a submenu of Pip and every pet you have installed.
+
+### Hover keys
+
+While the pointer is over the open stack, Up and Down step through the cards and stop at the ends,
+Enter opens the front card and Delete dismisses it, exactly like clicking. The keys exist only while
+the pointer is over the pet, pill or cards, so every other app keeps them. The n / total control
+outlines in the primary colour while they are live. All four are rebindable in Settings > Keyboard.
+
+### Gaze
+
+A pet with gaze frames looks at your pointer while it stands still, inside a hover radius (220 px by
+default, 80 to 400 in Settings > Pets). Walking, asleep or in the air, it looks where it is going
+instead. Pip has gaze frames; most Petdex pets do not (see [Pets](#pets)).
+
+### Gravity
+
+On by default, the pet stands on the bottom edge of the screen, walks after the pointer and falls
+when dropped. Throw it hard into an edge, or drop it from high up, and it is hurt and plays its
+failed row; five quick clicks knock it out.
+
+With gravity off it floats in the middle of the screen, drifting and bobbing, never landing, so it
+never falls or gets hurt, and it keeps looking at your pointer while it drifts.
+
+### Display following
+
+The pet lives on one screen at a time, always whole. Settings > General > Display, or the tray's
+Display submenu, picks which: the screen your pointer is on (the default), the screen of the active
+window, or never move until you drag it. The active-window option asks Windows for the foreground
+window, so it is Windows only.
+
+## Settings
+
+Open Settings from the gear in the pill, the right-click menu or the tray.
+
+- **General:** follow the pointer; display; how often to check T3 for finished runs (1 s, 5 s or
+  30 s); launch at login; and a read-only note that cards open in the T3 Code desktop app.
+- **Pets:** choose a pet; the hover radius for gaze, with a live preview; gravity.
+- **Cards:** card options are not wired up yet, so the switches for failed runs, provider and
+  project, and stack size are shown disabled.
+- **Keyboard:** the four card keys, rebindable in a capture field that refuses clashes; and the
+  opt-in test commands that force a status, off by default because they are global shortcuts.
+- **Appearance:** Match system, Light or Dark, applied at once to the pill, cards, menu and the
+  settings window itself.
+- **About:** version, pet format and the icon licence.
 
 ## Pets
 
-Pip is the built-in pet. It is a Petdex/Codex-format pet (nine rows of 192 by 208 px frames) in
-`assets/pets/pip/`, original work for this repo and MIT-licensed like the code. t3-pet shows Pip when you
-haven't chosen a pet, or when the pet you chose can't be loaded.
+The default pet is Pip, a small robot with a screen for a face. Pip is original work for this
+repository, MIT-licensed like the code, and lives in `assets/pets/pip/` as a Petdex-format pet. It
+is used when you have not chosen one, and when the chosen pet cannot be loaded.
 
-To use another pet, install it with the Petdex CLI (or copy a Codex pet folder into `~/.petdex/pets` or
-`~/.codex/pets`) and choose it in the tray menu under Pet. Community pets belong to their creators and are not
-included here. See `docs/pets.md`.
+To use another pet, install it with the Petdex CLI (or copy a Codex pet folder you already have into
+`~/.petdex/pets` or `~/.codex/pets`) and pick it in Settings > Pets or the tray's Pet menu. The
+choice is remembered. Pets are read from `~/.petdex/pets` and `~/.codex/pets`, one folder each with
+a `pet.json` and a spritesheet; community pets keep their creators' own terms and are not included
+here.
 
-## How he knows what your agent is doing
+Gaze frames are a t3-pet extension: the Petdex format has no looking around, so a pet may name an
+optional `gazePath` in `pet.json`, a 3 by 3 image of 192 by 208 px frames (576 by 624 px in all)
+that differ from idle only in where the head and eyes point. Pip ships with one. See `docs/pets.md`.
 
-Once a second the app reads T3 Code's local database, `~/.t3/userdata/statev2.sqlite`. It opens the
-file read-only and only runs `SELECT` queries (`src/status/queries.js`), so it can't change anything in
-T3 Code.
+## Limits
 
-| Pet shows | When |
-|---|---|
-| waiting ("?") | a run is still going and has a request waiting on you |
-| error | a run failed in the last 6 seconds |
-| done | a run completed in the last 6 seconds |
-| working | a run is going |
-| idle | none of the above |
+- **Tiling window managers.** T3 Code switches to a linked thread only once its own window becomes
+  the active window. A tiling window manager such as GlazeWM can refuse or delay that, so clicking
+  a card brings T3 Code forward but can leave it on the old thread. With one turned off, every card
+  opens its thread (#55).
+- **Live data needs pairing.** The pet reads T3 Code's local database, `~/.t3/userdata/statev2.sqlite`,
+  on a short interval, read-only, and only runs `SELECT` queries. Reading T3 Code's server instead,
+  to push updates, settle threads from the pet or stop a run and send a follow-up, needs a one-time
+  pairing step, and those changes are blocked on it (#23, #25). Until then, dismissing a card is
+  local, and a thread is settled in T3 Code itself.
+- **Windows only, tested.** Everything was built and checked on Windows 11. macOS and Linux are
+  untried. The active-window display option and opening a thread both lean on Windows behaviour.
 
-The checks run in that order. The app ignores runs on archived or deleted threads, and "running" rows
-more than 6 hours old, which a crash can leave behind. While a thread is working or waiting on you,
-the pill stays up next to the pet and its bell turns into a spinner or an amber alert (see `docs/cards.md`).
+## Credits
 
-If Electron can't load `node:sqlite`, the app runs `src/status/poll-child.js` with your system `node`
-instead. If the database doesn't exist, the pet still runs and you can set his mood with the hotkeys.
-
-Overrides: `T3_STATE_DB` sets the database path, `T3PET_SQLITE=child` forces the fallback poller and
-`T3PET_NODE` points it at a specific node binary.
-
-## Hotkeys
-
-These force a mood, which is handy for recording a demo.
-
-| Keys | Mood |
-|---|---|
-| Ctrl+Alt+1 | idle |
-| Ctrl+Alt+2 | working |
-| Ctrl+Alt+3 | waiting on you |
-| Ctrl+Alt+4 | done (about 6 seconds) |
-| Ctrl+Alt+5 | error (about 6 seconds) |
-| Ctrl+Alt+0 | back to live T3 status |
-
-## Scripts
-
-- `scripts/peek-status.mjs` prints the status the pet would show right now, from your real T3 database.
-- `scripts/make-sheet.mjs` regenerates `assets/animations.png` from Pip's sheet.
-- `scripts/make-ico.mjs` regenerates `build/icon.ico`, the app icon, from Pip's sheet (`npm run icon`).
-- `scripts/demo-drive.js` drives the `preview.html` playground for screen recordings (it made the GIF above).
-  Serve the folder over http, open `preview.html` and evaluate the script in the page.
-- `scripts/start.js` is what `npm start` runs. It clears `ELECTRON_RUN_AS_NODE` first, because terminals
-  opened from T3 Code set it and Electron would otherwise start as plain Node.
+- [kausthubh-coder/t3-pet](https://github.com/kausthubh-coder/t3-pet), the original project, MIT.
+- [Lucide](https://lucide.dev) icons, ISC licence.
+- Pip, the built-in pet, original work for this repository, MIT.
 
 ## License
 
-MIT. That includes Pip, the built-in pet, which is original work for this repo. Community pets you install
-keep their creators' own terms.
+MIT, including Pip. Community pets you install keep their creators' own terms. See `LICENSE`.
