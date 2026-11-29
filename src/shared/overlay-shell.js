@@ -34,11 +34,13 @@
   }
 
   // What to draw: 'none' (pet alone), 'pill', or 'deck' (pill plus stack). The pill stays up at
-  // rest while something is running or unread. Nothing hangs off the pet while it is carried.
+  // rest while something is running or unread. While the pet is carried (#60) only the pill shows,
+  // and it follows the pet; the cards stay hidden, so a carried pet is never covered by them.
   function view(state, { peek = false, drag = false } = {}) {
+    if (drag) return 'pill';
     if (state === 'expanded') return 'deck';
     if (state === 'hovered') return 'pill';
-    return peek && !drag ? 'pill' : 'none';
+    return peek ? 'pill' : 'none';
   }
 
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));

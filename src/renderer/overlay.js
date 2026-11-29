@@ -119,14 +119,24 @@
     e.preventDefault();
     api.menu(e.clientX, e.clientY);
   });
+  // Picking the pet up keeps the pill on screen next to it (#60): the shell follows the pet each
+  // frame and its buttons take no clicks until it is put down. The press itself may start on the
+  // pet, so only the shell's own press (the pill's buttons) is left alone.
   window.addEventListener('mousedown', (e) => {
     if (menu.isOpen) return; // the menu's own press or an outside press is handled separately
     if (e.button !== 0 || shell.el.contains(e.target)) return; // the pill's own buttons
     pet.pointer(e.clientX, e.clientY);
-    if (pet.pointerDown()) { body.classList.add('grabbing'); shell.hide(); }
+    if (pet.pointerDown()) body.classList.add('grabbing');
   });
-  window.addEventListener('mouseup', () => { if (!menu.isOpen) { pet.pointerUp(); body.classList.remove('grabbing'); } });
-  window.addEventListener('blur', () => { pet.pointerUp(); body.classList.remove('grabbing'); });
+  window.addEventListener('mouseup', () => {
+    if (menu.isOpen) return;
+    pet.pointerUp(); body.classList.remove('grabbing');
+    shell.dragEnd();
+  });
+  window.addEventListener('blur', () => {
+    pet.pointerUp(); body.classList.remove('grabbing');
+    shell.dragEnd();
+  });
 
   api.ready();
 })();
