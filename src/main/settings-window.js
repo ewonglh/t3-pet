@@ -129,6 +129,16 @@ function createSettingsWindow(hooks) {
     if (!channelFor(e.sender) || !patch || typeof patch !== 'object') return null;
     return hooks.update(patch);
   });
+  // Live data pairing (#23). Only this window may pair. The token is passed straight to the main
+  // process's store and never comes back: the reply is the pairing state, token-free.
+  ipcMain.handle('settings:pair', (e, token) => {
+    if (!channelFor(e.sender) || typeof token !== 'string' || !hooks.pair) return null;
+    return hooks.pair(token);
+  });
+  ipcMain.handle('settings:unpair', (e) => {
+    if (!channelFor(e.sender) || !hooks.unpair) return null;
+    return hooks.unpair();
+  });
   ipcMain.on('settings:close', (e) => { if (channelFor(e.sender)) { rememberSize(); close(); } });
   ipcMain.on('settings:minimize', (e) => { if (channelFor(e.sender)) win.minimize(); });
   ipcMain.on('settings:maximize', (e) => {

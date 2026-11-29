@@ -41,6 +41,12 @@
       this.cards = []; // { id, el, data }
       this.cur = 0;
       this.swipe = null; // { id, el, x0, y0, x, drag } while a card is dragged sideways
+      this.canCommand = false; // the live socket is connected, so Stop and follow-up exist (#25)
+      this.pendingStop = new Set(); // thread tokens whose Stop was pressed, waiting for the result
+      this.replyOpen = new Set(); // card ids whose reply field is open
+      this.replyDraft = new Map(); // card id -> unsent text
+      this.replyError = new Map(); // card id -> a failed-send message
+      this.replyFocused = new Set(); // card ids whose reply field has taken focus once
 
       this.root = mk('div', 'stack');
       this.root.setAttribute('role', 'list');
@@ -54,6 +60,9 @@
         const i = this.cards.findIndex((c) => c.el === el);
         if (i < 0) return;
         if (e.target.closest('.card__dismiss')) this.dismiss(i);
+        else if (e.target.closest('.card__stop')) this.stop(i);
+        else if (e.target.closest('.card__reply')) this.reply(i);
+        else if (e.target.closest('.card__reply-form')) return; // the field's own clicks
         else if (i === this.cur) this.host.open(this.cards[i].id);
         else if (i > this.cur) this.go(i); // a card peeking out behind comes to the front
       });
@@ -69,6 +78,17 @@
 
     get length() { return this.cards.length; }
     get front() { return this.cards[this.cur] ? this.cards[this.cur].data : null; }
+
+    // Whether the socket is connected (#25): when it changes, the Stop and Reply affordances are
+    // added or removed on the cards already shown, and any open reply field is closed (its text is
+    // kept in replyDraft, so nothing typed is lost if the socket comes back).
+    setCanCommand(on) {
+      on = !!on;
+      if (on === this.canCommand) return;
+      this.canCommand = on;
+      if (!on) { this.pendingStop.clear(); for (const id of this.replyOpen) this.replyFocused.delete(id); this.replyOpen.clear(); }
+      for (const c of this.cards) this.fill(c.el, c.data);
+    }
 
     // list: [{ id, title, status, completedAt, snippet, read, thread }], newest first, with an
     // optional live card in front ({ id: 'live', live: true, state, title, more, thread }; see
@@ -159,12 +179,119 @@
       end.append(mk('span', 'card__time', live ? '' : V.relTime(t.completedAt, Date.now())), open);
       main.append(sr, st, body, end);
       li.replaceChildren(main);
-      if (!live) { // live cards go away by themselves
+      // Stop (#25): only a live card with a thread, and only while the socket is connected. It goes
+      // where the x sits on a completed card.
+      if (live && t.thread && this.canCommand) {
+        const stop = mk('button', 'card__stop');
+        stop.type = 'button';
+        stop.setAttribute('aria-label', `Stop ${t.title || 'this thread'}`);
+        const stopping = this.pendingStop.has(t.thread);
+        stop.append(icon(stopping ? 'loader-circle' : 'square'));
+        stop.disabled = stopping;
+        if (stopping) stop.classList.add('is-busy');
+        li.append(stop);
+      }
+      // A follow-up (#25): a completed card with a thread, and only while connected. It opens a
+      // one-line field laid over the card, so the deck geometry does not change.
+      if (!live) {
+        if (t.thread && this.canCommand) {
+          const reply = mk('button', 'card__reply');
+          reply.type = 'button';
+          reply.setAttribute('aria-label', `Reply to ${t.title || 'this thread'}`);
+          reply.setAttribute('aria-expanded', String(this.replyOpen.has(t.id)));
+          reply.append(icon('message-square'));
+          li.append(reply);
+          if (this.replyOpen.has(t.id)) this.buildReply(li, t);
+        }
         const dis = mk('button', 'card__dismiss');
         dis.type = 'button';
         dis.setAttribute('aria-label', `Dismiss ${t.title}`);
         dis.append(icon('x'));
         li.append(dis);
+      }
+    }
+
+    // The reply field: an input and a Send button over the card. Enter sends, Escape closes.
+    buildReply(li, t) {
+      const form = mk('form', 'card__reply-form');
+      form.setAttribute('aria-label', `Follow-up to ${t.title || 'this thread'}`);
+      const err = this.replyError.get(t.id) || '';
+      if (err) form.dataset.error = 'true';
+      const input = mk('input', 'card__reply-input');
+      input.type = 'text';
+      input.maxLength = 2000;
+      input.placeholder = err || 'Send a follow-up…';
+      if (err) input.setAttribute('aria-invalid', 'true');
+      input.setAttribute('enterkeyhint', 'send');
+      input.value = this.replyDraft.get(t.id) || '';
+      const send = mk('button', 'card__reply-send', 'Send');
+      send.type = 'submit';
+      send.disabled = !input.value.trim();
+      input.addEventListener('input', () => {
+        this.replyDraft.set(t.id, input.value);
+        send.disabled = !input.value.trim();
+        if (this.replyError.has(t.id)) { this.replyError.delete(t.id); form.removeAttribute('data-error'); input.removeAttribute('aria-invalid'); input.placeholder = 'Send a follow-up…'; }
+      });
+      input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); this.closeReply(t.id); } });
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const text = input.value.trim();
+        if (text) this.submitReply(t, text);
+      });
+      form.append(input, send);
+      li.append(form);
+      // Focus once, when the field first appears, not on every re-render.
+      if (!this.replyFocused.has(t.id)) { this.replyFocused.add(t.id); setTimeout(() => { try { input.focus(); } catch {} }, 0); }
+    }
+
+    // The user pressed Stop on the front card at index i: tell the main process by thread token.
+    stop(i) {
+      const c = this.cards[i];
+      if (!c || !c.data.thread || !this.canCommand) return;
+      this.pendingStop.add(c.data.thread);
+      this.fill(c.el, c.data);
+      this.host.stop(c.data.thread);
+    }
+
+    // The user pressed Reply: open the field (or close it if it is open).
+    reply(i) {
+      const c = this.cards[i];
+      if (!c || !c.data.thread || !this.canCommand) return;
+      if (this.replyOpen.has(c.id)) this.closeReply(c.id);
+      else { this.replyOpen.add(c.id); this.replyError.delete(c.id); this.fill(c.el, c.data); }
+    }
+
+    submitReply(t, text) {
+      this.replyError.delete(t.id);
+      this.replyDraft.set(t.id, '');
+      this.host.send(t.thread, text);
+      this.replyOpen.delete(t.id);
+      const c = this.cards.find((x) => x.id === t.id);
+      if (c) this.fill(c.el, c.data);
+    }
+
+    closeReply(id) {
+      this.replyOpen.delete(id);
+      this.replyError.delete(id);
+      this.replyFocused.delete(id);
+      const c = this.cards.find((x) => x.id === id);
+      if (c) this.fill(c.el, c.data);
+    }
+
+    // A command's outcome (#25): clear Stop's busy state; on a failed reply, reopen the field with
+    // the message. `res` is { kind: 'stop' | 'send', token, ok, error }, token the card's opaque
+    // thread token echoed back from the main process.
+    commandResult(res) {
+      if (!res || !res.token) return;
+      if (res.kind === 'stop') {
+        this.pendingStop.delete(res.token);
+        const live = this.cards.find((c) => c.data.live && c.data.thread === res.token);
+        if (live) this.fill(live.el, live.data);
+      } else if (res.kind === 'send' && !res.ok) {
+        // Put the field back with the error, on the card for this thread (template text is kept in
+        // replyDraft, so what was typed is not lost).
+        const c = this.cards.find((x) => !x.data.live && x.data.thread === res.token);
+        if (c) { this.replyOpen.add(c.id); this.replyError.set(c.id, res.error || 'Could not send.'); this.fill(c.el, c.data); }
       }
     }
 
