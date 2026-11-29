@@ -18,7 +18,7 @@ The paths were checked against 1.83.0 on 29/11/2026 (a one-off script compared e
 | circle-x | Failed status | pet-ui.html |
 | x | Dismiss card; clear search | pet-ui.html |
 | arrow-up-right | "Open" affordance | pet-ui.html |
-| arrow-up, arrow-down | Stack keycap hints | pet-ui.html |
+| arrow-up, arrow-down | Deck edge chips: previous and next card | pet-ui.html |
 | settings | Settings gear in the pill; menu item | pet-ui.html |
 | check-check | Mark all read (menu) | pet-ui.html |
 | heart | Pet it (menu) | pet-ui.html |

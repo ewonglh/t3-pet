@@ -153,6 +153,23 @@ input[type="range"] { width: 200px; accent-color: var(--primary); }
   background: var(--chip-active); font-size: var(--text-sm); }
 .live-note .icon { width: 16px; height: 16px; margin-top: 1px; flex: none; color: var(--primary); }
 
+/* Live data (#23): pairing. The state chip pairs an icon with a word, so it is not colour-only. */
+.btn--primary { background: var(--primary); color: var(--primary-foreground); }
+.btn--primary:hover { background: color-mix(in srgb, var(--primary) 88%, black); }
+.btn--danger { color: var(--error-foreground); }
+.btn[hidden], .row[hidden] { display: none; }
+.pair-state { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); font-weight: var(--weight-medium); }
+.pair-state .icon { width: 16px; height: 16px; color: var(--muted-foreground); }
+.pair-state[data-phase="connected"] .icon { color: var(--success-foreground); }
+.pair-state[data-phase="failed"] .icon { color: var(--error-foreground); }
+.pair-state[data-phase="connecting"] .icon { color: var(--waiting-foreground); }
+.pair-form__ctl { flex-wrap: wrap; justify-content: flex-end; }
+.pair-form input[type="password"], .pair-form input[type="text"] {
+  width: 240px; padding: 7px 10px; border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong); background: var(--control-surface); color: var(--foreground);
+  font: var(--text-sm) var(--font-mono); }
+.pair-form input:focus-visible { box-shadow: var(--focus-ring); }
+
 @media (max-width: 640px) {
   .win__main { flex-direction: column; }
   .side { width: auto; border-right: 0; border-bottom: 1px solid var(--sidebar-border); max-height: 220px; }

@@ -38,13 +38,19 @@
   .stack .card { top: 0; }
   /* Option A: a slim bar under the deck, always centred. Uses the .stack-nav styles already in pet.css. */
   .stack-nav { margin-top: var(--space-1); }
-  /* Option B: two round chips pinned to the deck's right edge, plus the count between them. */
+  /* Option B (chosen): two round chips pinned to the deck's edge, plus the count between them. The
+     chosen design centres them on the front card; this mockup keeps the early top-anchored sketch. */
   .edge { position: absolute; left: calc(100% + 6px); top: 0; display: flex; flex-direction: column; gap: 4px; align-items: center; }
+  /* Option B, flipped to the left edge when the right has no room (what the overlay does). */
+  .edge.left { left: auto; right: calc(100% + 6px); }
+  /* Option B, centred on the front card as shipped: half a card from the deck's top, less half the
+     group's own height. */
+  .edge.centred { top: calc(var(--card-height) / 2); transform: translateY(-50%); }
   .edge__chip { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border-radius: 50%;
     border: 1px solid var(--pill-border); background: var(--pill-surface); color: var(--pill-foreground);
     -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation)); backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
     font: var(--weight-medium) 10px/1 var(--font-sans); font-variant-numeric: tabular-nums; box-shadow: var(--pill-shadow); }
-  .edge__chip .icon { width: 12px; height: 12px; }
+  .edge__chip .icon { width: 13px; height: 13px; }
   .edge__n { font: var(--weight-semibold) 10px/1 var(--font-sans); color: var(--pill-foreground); padding: 2px 0; }
   /* Option C: a vertical pill of two buttons beside the deck. */
   .side { position: absolute; left: calc(100% + 6px); top: 0; display: flex; flex-direction: column; align-items: center; gap: 2px;
@@ -80,9 +86,9 @@
 
 <div class="page">
   <h1>Where the card arrows and "n / total" go</h1>
-  <p class="lede">Issue #61. Today they join the right end of the pill when the stack opens, so the pill doubles in width and the bell shifts left. Each option below keeps the pill's three buttons in fixed places; the dashed line marks the bell's centre, and the dot on it is the bell's centre in the closed state. In the chosen design the dot must sit on the open state's bell too.</p>
+  <p class="lede">Issue #61. Today they join the right end of the pill when the stack opens, so the pill doubles in width and the bell shifts left. Each option below keeps the pill's three buttons in fixed places; the dashed line marks the bell's centre, and the dot on it is the bell's centre in the closed state. In the chosen design the dot must sit on the open state's bell too. <b>The owner chose option B</b>: the chips on the deck's edge, centred on the front card and flipped to the left edge when the right has no room.</p>
 
-  <h2>Option A: a slim bar under the deck <span class="tag">chosen</span></h2>
+  <h2>Option A: a slim bar under the deck</h2>
   <div class="pair">
     <figure>
       <div class="stage wall-lagoon">
@@ -156,7 +162,7 @@
     </figure>
   </div>
 
-  <h2>Option B: chips on the deck's edge</h2>
+  <h2>Option B: chips on the deck's edge <span class="tag">chosen</span></h2>
   <div class="pair">
     <figure>
       <div class="stage wall-lagoon">
@@ -176,7 +182,7 @@
               <div class="card" data-status="done" data-d="1"><button class="card__main" type="button" tabindex="-1"></button></div>
               <div class="card" data-status="done" data-d="0"><button class="card__main" type="button" tabindex="-1"><span class="card__body"><span class="card__line"><span class="card__title">Tell me a story</span></span></span></button></div>
             </div>
-            <div class="edge">
+            <div class="edge centred">
               <button class="edge__chip" type="button" aria-label="Previous card"><svg class="icon"><use href="#i-arrow-up"/></svg></button>
               <span class="edge__n">1/4</span>
               <button class="edge__chip" type="button" aria-label="Next card"><svg class="icon"><use href="#i-arrow-down"/></svg></button>
@@ -185,7 +191,7 @@
           <div class="pet-wrap"><div class="pet"></div></div>
         </div>
       </div>
-      <figcaption><b>Light.</b> Two 22px round chips and a count hang off the deck's right edge. Set aside: 22px is below a comfortable target, it needs horizontal room that the screen edge can take away, and it crowds the card's own dismiss badge.</figcaption>
+      <figcaption><b>Light.</b> Two 22px round chips and a count hang off the deck's right edge, centred on the front card. Chip, 4px gap, count, 4px gap, chip come to the card's 64px exactly. The overlay flips them to the left edge when the screen leaves no room on the right (<code>chipSide</code>).</figcaption>
     </figure>
     <figure>
       <div class="stage wall-night" data-theme="dark">
@@ -205,7 +211,7 @@
               <div class="card" data-status="done" data-d="1"><button class="card__main" type="button" tabindex="-1"></button></div>
               <div class="card" data-status="done" data-d="0"><button class="card__main" type="button" tabindex="-1"><span class="card__body"><span class="card__line"><span class="card__title">Tell me a story</span></span></span></button></div>
             </div>
-            <div class="edge">
+            <div class="edge centred">
               <button class="edge__chip" type="button" aria-label="Previous card"><svg class="icon"><use href="#i-arrow-up"/></svg></button>
               <span class="edge__n">1/4</span>
               <button class="edge__chip" type="button" aria-label="Next card"><svg class="icon"><use href="#i-arrow-down"/></svg></button>
@@ -214,7 +220,7 @@
           <div class="pet-wrap"><div class="pet"></div></div>
         </div>
       </div>
-      <figcaption><b>Dark.</b> The chips read as part of the deck rather than the pill, which is good, but the same target-size and edge problems apply.</figcaption>
+      <figcaption><b>Dark.</b> The chips read as part of the deck rather than the pill, and pick up the theme with no new colour.</figcaption>
     </figure>
   </div>
 
@@ -280,13 +286,15 @@
     </figure>
   </div>
 
-  <h2>Why A</h2>
+  <h2>Why B</h2>
   <dl class="notes">
-    <dt>Bell stays put</dt><dd>The pill is untouched: three buttons, one width, so its buttons cannot move. The bar is a separate row.</dd>
-    <dt>No horizontal cost</dt><dd>The shell stays the deck's width (384px). B and C need 28px to 40px more, which a pet near the screen edge cannot always give.</dd>
-    <dt>Fit targets</dt><dd>The keycaps are 24 by 22px, the same as the pill's own 30px buttons, rather than B's 22px chips.</dd>
-    <dt>Symmetric flip</dt><dd>As the last row of the column it lands at the far end of the deck: below the deck under the pet, above it when the shell flips. Nothing new to place.</dd>
-    <dt>Cost</dt><dd>26px of extra height when the stack is open (bar plus gap). The open shell goes from 127px to about 153px, which the placement code already reserves for.</dd>
+    <dt>Owner's choice</dt><dd>The owner picked the chips on the deck's edge over the bar under it and the side pill. This is the design the overlay ships.</dd>
+    <dt>Bell stays put</dt><dd>As with A, the pill is untouched: three buttons, one width, so its buttons cannot move.</dd>
+    <dt>No extra height</dt><dd>The chips sit beside the front card, inside its 64px, so the open shell stays 127px tall and the placement code needs no new reservation.</dd>
+    <dt>Stays on screen</dt><dd>They hang off the right edge when the screen has the room and flip to the left edge when it does not (<code>chipSide</code> in <code>src/shared/overlay-shell.js</code>). Positioned outside the shell's box, they never widen the shell or push the deck off centre.</dd>
+    <dt>Follows the stack</dt><dd>They centre on the front card, so above the pet (the usual case, with gravity on) they centre on the card nearest the pill, and below the pet on the card nearest it.</dd>
+    <dt>Target size</dt><dd>22px chips, one above the count and one below, come to exactly the front card's 64px, so the group sits flush with the card with no overflow. That is smaller than the pill's 30px buttons but reads as part of the deck, not a second toolbar. The count between them is a live region with the card's title and status.</dd>
+    <dt>Set aside</dt><dd>A: a full-width bar under the deck, costing 26px of height. C: a vertical pill beside the deck, widening the shell by 40px, so a pet near the screen edge pushes the deck off centre.</dd>
   </dl>
 </div>
 <script>
