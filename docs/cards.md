@@ -74,7 +74,7 @@ The bell's badge counts cards that have not been opened. Dismissing a card also 
 
 ## Live data: stop and follow-up (#25)
 
-While the optional live connection to T3 Code is up (Settings > Live data, see `docs/live-data.md`), two more actions appear on the cards. With no connection they are absent, not disabled.
+While the optional live connection to T3 Code is up (Settings > Connection, see `docs/live-data.md`), two more actions appear on the cards. With no connection they are absent, not disabled.
 
 - **Stop, on the live card.** A square icon where a completed card has its x. It stops the run the thread is doing now (`run.interrupt`), through the live connection. The icon turns into a spinner until T3 Code answers. It is only there while a thread is working or waiting *and* the socket is connected.
 - **Follow-up, on a completed card.** A speech-bubble icon top-right opens a one-line field over the card. Type a message, Enter or Send sends it (`message.dispatch`) and the field closes; Escape closes it and keeps the draft for next time. A failed send reopens the field with the message and a red outline.

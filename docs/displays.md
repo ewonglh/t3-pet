@@ -5,7 +5,7 @@ the pill are never split across two screens. Issue #62: which display it follows
 
 ## The choice
 
-Settings > General > **Display**, and the tray's **Display** submenu. Saved as `display` in
+Settings > Pet > **Display**, and the tray's **Display** submenu. Saved as `display` in
 `settings.json` (`src/shared/display-follow.js`).
 
 | Value | The pet moves to | |
