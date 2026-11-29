@@ -87,6 +87,7 @@
       this.overShell = false;
       this.overStack = false; // the pointer is over the pet, pill or cards while the stack is open
       this.keysOn = false; // the card keys are bound right now (updateKeys)
+      this.cardSwiping = false; // a card is being dragged sideways (#58)
       this.leaveTimer = 0;
       this.unread = 0;
       this.view = 'none';
@@ -154,6 +155,9 @@
         dismiss: (id) => this.host.dismissCard(id),
         stop: (token) => this.host.stopCard(token),
         send: (token, text) => this.host.sendFollowUp(token, text),
+        // A card being swiped (#58) can take the pointer past the shell's edge; while it is, the
+        // window stays clickable so the release still reaches it (see pointer()).
+        drag: (on) => this.cardDrag(on),
         changed: () => {
           const empty = this.cards.length === 0;
           this.empty.hidden = !empty;
@@ -196,12 +200,36 @@
     petHover(on) { this.overPet = !!on; this.update(); }
 
     pointer(x, y) {
+      // A swipe can carry the pointer off the shell; the window must stay clickable for the
+      // release, so the shell keeps the leave timer from firing and does not close mid-drag (#58).
+      if (this.cardSwiping) return;
       if (this.view === 'none') { this.overStack = false; this.updateKeys(); return; }
       const over = this.overShellAt(x, y);
       if (over !== this.overShell) { this.overShell = over; this.update(); }
       // The keys are live only over the open stack (pet, pill or cards), never over the bare pill.
       const overStack = this.state === 'expanded' && (this.overShell || this.overPet);
       if (overStack !== this.overStack) { this.overStack = overStack; this.updateKeys(); }
+    }
+
+    // A card is being dragged sideways (#58). While it is, the window stays clickable (the pointer
+    // can leave the shell) and the shell does not time out and close: the pet never starts chasing.
+    cardDrag(on) {
+      if (on === this.cardSwiping) return;
+      this.cardSwiping = !!on;
+      // CSS: while a card is dragged, the edge chips take no pointer, so a right swipe released over
+      // a chip does not click it and a card dragged under a chip is not mistaken for the chip (#58).
+      this.el.dataset.swiping = on ? 'on' : 'off';
+      if (on) {
+        clearTimeout(this.leaveTimer); this.leaveTimer = 0;
+        this.pet.setHold(true);
+        this.overStack = false; this.updateKeys(); // the keys step cards; not while one is dragged
+        this.host.setClickable(true);
+      } else {
+        this.pet.setHold(this.state !== 'idle');
+        this.overStack = this.state === 'expanded' && (this.overPet || this.overShell);
+        this.updateKeys();
+        this.host.setClickable(this.overPet || (this.view !== 'none' && this.overShell));
+      }
     }
 
     // Tell the main process whether the card keys should exist right now. It binds them as global

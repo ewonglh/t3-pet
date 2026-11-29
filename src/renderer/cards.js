@@ -23,14 +23,24 @@
     return s;
   }
 
-  // host: { open(id), dismiss(id), changed() } — changed() after the front card, the count or the
-  // stack's size may have moved. The arrows and "n / total" live in the pill (shell.js), which
-  // reads `cur`, `length` and `front` and calls `go` or `step`.
+  // Swipe feel (#58). The thresholds live in card-view.js (SWIPE_DISMISS_PX, SWIPE_FLICK_PX_PER_MS)
+  // so the outcome is testable without Electron; here are the feel-only values. The card follows
+  // the pointer with a little resistance past the threshold; a short drag springs back.
+  const SWIPE_AXIS_PX = 6; // sideways travel before a press counts as a swipe, not a click
+  const SWIPE_Y_SLOP = 14; // more vertical travel than sideways, and it is not a sideways swipe
+  const SWIPE_RESIST = 0.35; // how much the card still follows past the threshold
+
+  // host: { open(id), dismiss(id), drag(on), changed() } — changed() after the front card, the
+  // count or the stack's size may have moved. drag(on) tells the shell a sideways swipe has
+  // started or ended, so the window stays clickable and the shell does not close mid-gesture. The
+  // arrows and "n / total" live in the browse bar (shell.js), which reads `cur`, `length` and
+  // `front` and calls `go` or `step`.
   class CardStack {
     constructor(slot, host) {
       this.host = host;
       this.cards = []; // { id, el, data }
       this.cur = 0;
+      this.swipe = null; // { id, el, x0, y0, x, drag } while a card is dragged sideways
       this.canCommand = false; // the live socket is connected, so Stop and follow-up exist (#25)
       this.pendingStop = new Set(); // thread tokens whose Stop was pressed, waiting for the result
       this.replyOpen = new Set(); // card ids whose reply field is open
@@ -44,6 +54,8 @@
       slot.append(this.root);
 
       this.root.addEventListener('click', (e) => {
+        // A swipe that dismissed (or snapped back) a card must not also open it.
+        if (this.suppressClick) { this.suppressClick = false; e.stopPropagation(); return; }
         const el = e.target.closest('.card');
         const i = this.cards.findIndex((c) => c.el === el);
         if (i < 0) return;
@@ -54,6 +66,13 @@
         else if (i === this.cur) this.host.open(this.cards[i].id);
         else if (i > this.cur) this.go(i); // a card peeking out behind comes to the front
       });
+      // Swipe (#58): press the front card, drag sideways past a threshold to dismiss it, the same
+      // as its x; a short drag snaps it back. Uses pointer events so the mouse works. The drag never
+      // moves the pet: the shell keeps the window clickable and the pet is put on hold (Shell.cardDrag).
+      this.root.addEventListener('pointerdown', (e) => this.swipeDown(e));
+      window.addEventListener('pointermove', (e) => this.swipeMove(e));
+      window.addEventListener('pointerup', (e) => this.swipeUp(e));
+      window.addEventListener('pointercancel', (e) => this.swipeUp(e));
       setInterval(() => this.tick(), TICK_MS);
     }
 
@@ -313,6 +332,91 @@
       el.dataset.d = 'leaving';
       el.querySelector('.card__main').tabIndex = -1;
       setTimeout(() => el.remove(), 300);
+    }
+
+    // ---- swipe to dismiss (#58) ------------------------------------------------------------
+    // Only the front card, and not a live one (it has no x and goes by itself). a press starts a
+    // candidate; the first sideways move past SWIPE_AXIS_PX promotes it to a real swipe (and tells
+    // the shell so the window stays clickable and the pet is held). Moving the card never moves the
+    // pet, and the shell's own drag from the pet never reaches here (this is a pointerdown on a card,
+    // and the pet is not under the pointer while the shell is up).
+    swipeDown(e) {
+      if (this.swipe || e.button !== 0) return;
+      this.suppressClick = false; // a fresh press starts clean; a stale flag never eats a real click
+      const el = e.target.closest('.card');
+      if (!el) return;
+      const i = this.cards.findIndex((c) => c.el === el);
+      if (i !== this.cur) return; // only the front card; back cards just come forward on click
+      const data = this.cards[i].data;
+      if (data && data.live) return; // live cards go away by themselves
+      if (e.target.closest('.card__dismiss')) return; // the x keeps its own click
+      this.swipe = { el, id: this.cards[i].id, x0: e.clientX, y0: e.clientY, x: 0, y: 0, drag: false, lastX: e.clientX, lastT: e.timeStamp, vx: 0 };
+    }
+
+    swipeMove(e) {
+      const s = this.swipe;
+      if (!s) return;
+      const dx = e.clientX - s.x0;
+      const dy = e.clientY - s.y0;
+      if (!s.drag) {
+        if (Math.abs(dy) > SWIPE_Y_SLOP && Math.abs(dy) > Math.abs(dx)) { this.swipe = null; return; } // a vertical drag: not ours
+        if (Math.abs(dx) < SWIPE_AXIS_PX) return;
+        s.drag = true;
+        s.lastX = e.clientX; s.lastT = e.timeStamp; s.vx = 0;
+        s.el.classList.add('is-swiping');
+        s.el.style.setProperty('--swipe-x', '0px');
+        this.host.drag(true);
+      }
+      // Track velocity for a flick, smoothed over the last few moves.
+      const dt = e.timeStamp - s.lastT;
+      if (dt > 0) s.vx = s.vx * 0.6 + (e.clientX - s.lastX) / dt * 0.4;
+      s.lastX = e.clientX; s.lastT = e.timeStamp;
+      s.x = dx; s.y = dy;
+      // A little resistance past the threshold, so the card does not fly off under the pointer.
+      const over = Math.abs(dx) >= V.SWIPE_DISMISS_PX;
+      const shown = over ? Math.sign(dx) * (V.SWIPE_DISMISS_PX + (Math.abs(dx) - V.SWIPE_DISMISS_PX) * SWIPE_RESIST) : dx;
+      s.el.style.setProperty('--swipe-x', `${Math.round(shown)}px`);
+      s.el.classList.toggle('is-armed', over); // past the threshold: the card leans, ready to go
+      if (e.cancelable) e.preventDefault(); // no text selection while dragging
+    }
+
+    swipeUp() {
+      const s = this.swipe;
+      if (!s) return;
+      this.swipe = null;
+      const el = s.el;
+      if (!s.drag) return; // a click or a press that never moved: leave it to the click handler
+      const dismiss = V.swipeOutcome({ x: s.x, vx: s.vx }) === 'dismiss';
+      el.style.removeProperty('--swipe-x');
+      el.classList.remove('is-swiping', 'is-armed');
+      this.host.drag(false);
+      setTimeout(() => { this.suppressClick = false; }, 0); // clear after the click this release may fire
+      if (dismiss) this.swipeDismiss(s.id, Math.sign(s.x || s.vx));
+      else el.classList.add('is-springing'); // snapped back: a short spring, then settle
+      setTimeout(() => el.classList.remove('is-springing'), 260);
+    }
+
+    // A swipe past the threshold dismisses like the x, but the card slides off the way it was
+    // thrown first. Reduced motion: no slide, just the normal fade-and-lift leave.
+    swipeDismiss(id, dir) {
+      const i = this.cards.findIndex((c) => c.id === id);
+      if (i < 0) return;
+      const el = this.cards[i].el;
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'reduce') {
+        this.dismiss(i);
+        return;
+      }
+      // Slide fully off sideways, then take the card out; the list splice happens straight away so
+      // the count and the cards behind update at once, but the element animates out on its own.
+      const [c] = this.cards.splice(i, 1);
+      if (i < this.cur) this.cur -= 1;
+      this.cur = Math.max(0, Math.min(this.cur, this.cards.length - 1));
+      el.dataset.d = 'swiped';
+      el.style.setProperty('--swipe-dir', String(dir >= 0 ? 1 : -1));
+      el.querySelector('.card__main').tabIndex = -1;
+      setTimeout(() => el.remove(), 300);
+      this.render();
+      this.host.dismiss(c.id);
     }
 
     tick() {

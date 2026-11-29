@@ -59,6 +59,16 @@ Reduced motion (OS setting, or `data-motion="reduce"` on the root): movement dur
 
 Not animated, by choice: the empty note replacing the stack (it is inside the deck, so it enters with it), and the reading of a new card (its own enter/leave animation already covers it).
 
+### Swipe to dismiss (#58)
+
+Dragging the front card sideways dismisses it, the same as its x. The card follows the pointer with a little resistance past the threshold; a short drag springs back.
+
+- **Threshold: 96px** (`SWIPE_DISMISS_PX` in `src/shared/card-view.js`, a quarter of the 384px card), or a flick faster than **0.6px/ms** (`SWIPE_FLICK_PX_PER_MS`) the way it travelled and moved at least **48px** (`SWIPE_FLICK_MIN_PX`, so a twitch cannot dismiss). The card turns "armed" (dims to 0.82) once past the distance.
+- A press only becomes a swipe after 6px of sideways travel (`SWIPE_AXIS_PX`); more vertical than sideways travel (14px, `SWIPE_Y_SLOP`) cancels it, so a shaky click still opens the card.
+- Only the front card, and never a live one (it has no x and goes by itself). The x stays the non-gesture path; the release after a swipe does not also open the card.
+- Motion: past the threshold, the card slides fully off the way it was thrown (`translateX` 120% with a 4° tilt) with `--dur-move`/`--ease-out`, then is removed; under it, a spring-back over `--dur-move`. It uses `transform` only. Reduced motion: no slide, the card just fades (the normal leave).
+- A drag on the card never moves the pet (the press is inside the shell, which the pet's pick-up ignores), and a drag on the pet never moves a card (it starts away from the shell). While a card is dragged the shell keeps the window clickable and does not close, so the release still lands.
+
 ## Accessibility
 
 Contrast, computed for the worst plausible case (88% card or pill over a mid-tone wallpaper): light title and pill icons 16:1, light snippet 7.1:1 (zinc-500 would be 4.5:1), dark title and pill icons 15:1, dark snippet 6.6:1. The pill uses the same foreground and glass as the cards, so it has the same numbers. Badge: a circle with no ring, sitting inside the pill's edge. Light: white on emerald-700, 5.5:1 for the number and for the circle against the white pill (emerald-400 would be 1.9:1 there). Dark: dark text on emerald-400, 7.9:1 for the number and 9.8:1 against the dark pill. Status icons use T3's `-foreground` green and red (the plain green is 2.3:1 on a light card). Settings: the sidebar section label under search results uses `--sidebar-muted-foreground` (4.6:1 on the light sidebar). Control edges that carry meaning (switch off track, key-capture border, selected sidebar row) use `--border-strong`, about 3.2:1 to 3.8:1 against their surroundings, instead of the faint palette borders (about 1.0 to 1.7:1).
