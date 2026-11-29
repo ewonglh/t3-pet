@@ -1,0 +1,260 @@
+'use strict';
+// The optional live source and the fallback, driven by a fake transport: no socket library, no
+// server, no secret. The fake speaks the frame shapes docs/live-data.md records.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { LiveStatusSource, socketUrl } = require('../src/status/live-source');
+const { FallbackStatusSource, preferLive } = require('../src/status/fallback-source');
+const F = require('../src/status/ws-frames');
+
+// A transport that records what the client sends and lets the test push frames back. Each
+// connect() returns one handle; `down()` simulates the socket closing.
+function fakeTransport() {
+  const created = [];
+  return {
+    created,
+    connect(opts) {
+      const handle = {
+        opts,
+        frames: [],
+        closed: false,
+        send(text) { this.frames.push(F.decodeFrame(text)); },
+        close() { this.closed = true; },
+        push(frame) { opts.onFrame(JSON.stringify(frame)); },
+        down(reason = 'test closed it') { opts.onDown(new Error(reason)); },
+      };
+      created.push(handle);
+      return Promise.resolve(handle);
+    },
+    get last() { return created[created.length - 1]; },
+  };
+}
+
+// A clock the test advances by hand, so backoff timers fire when the test says so.
+function fakeClock() {
+  const timers = [];
+  return {
+    timers,
+    now: () => Date.now(),
+    schedule(fn, ms) { const t = { fn, ms, cancelled: false }; timers.push(t); return t; },
+    unschedule(t) { if (t) t.cancelled = true; },
+    fireNext() {
+      const t = timers.find((x) => !x.cancelled);
+      if (!t) return false;
+      t.cancelled = true;
+      t.fn();
+      return true;
+    },
+  };
+}
+
+function live(overrides = {}) {
+  const transport = fakeTransport();
+  const clock = fakeClock();
+  const src = new LiveStatusSource({
+    token: 'a-token', baseUrl: 'http://127.0.0.1:3773', log: () => {},
+    transport, now: clock.now, schedule: clock.schedule, unschedule: clock.unschedule, ...overrides,
+  });
+  return { src, transport, clock };
+}
+
+const snapshot = (threads, extra = {}) => ({
+  _tag: 'Chunk', requestId: 1, values: [{ kind: 'snapshot', snapshot: { snapshotSequence: 10, threads, archivedThreads: [], ...extra } }],
+});
+
+async function flush() { await new Promise((r) => setImmediate(r)); }
+
+test('socketUrl puts the ticket and protocol on the /ws path, with ws(s) for http(s)', () => {
+  assert.equal(socketUrl('http://127.0.0.1:3773', 'abc def'),
+    'ws://127.0.0.1:3773/ws?orchestrationProtocol=2&wsTicket=abc%20def');
+  assert.equal(socketUrl('https://host.test:9000/', 't'), 'wss://host.test:9000/ws?orchestrationProtocol=2&wsTicket=t');
+});
+
+test('no token: the source stays off and never connects', async () => {
+  const { src, transport } = live({ token: '' });
+  const modes = [];
+  src.onModeChange((m) => modes.push(m));
+  src.start();
+  await flush();
+  assert.equal(src.paired, false);
+  assert.equal(transport.created.length, 0);
+  assert.deepEqual(modes, ['error']);
+});
+
+test('a token: connect, subscribe, and go live once the shell synchronises', async () => {
+  const { src, transport } = live();
+  const modes = [];
+  src.onModeChange((m) => modes.push(m));
+  src.start();
+  await flush();
+  const h = transport.last;
+  assert.equal(h.frames[0]._tag, 'Request');
+  assert.equal(h.frames[0].tag, 'orchestration.subscribeShell');
+  assert.equal(src.connected, true);
+  assert.equal(src.ready, false);
+  h.push(snapshot([{ threadId: 'a', title: 'Work', status: 'running', activeRunId: 'r1' }]));
+  h.push({ _tag: 'Chunk', requestId: 1, values: [{ kind: 'synchronized' }] });
+  assert.equal(src.ready, true);
+  assert.equal(src.mode, 'live');
+  assert.ok(h.frames.some((f) => f._tag === 'Ack'));
+});
+
+test('status events come from the shell, deduplicated, and a finished run is reported once', async () => {
+  const { src, transport } = live();
+  const seen = [];
+  const runs = [];
+  src.onActivityChange((s) => seen.push(s.state));
+  src.onRunCompleted((r) => runs.push(r.runId));
+  src.start();
+  await flush();
+  const h = transport.last;
+  const finishedAt = new Date(Date.now() - 100).toISOString();
+  h.push(snapshot([{ threadId: 'a', title: 'Work', status: 'running', activeRunId: 'r1' }]));
+  h.push({ _tag: 'Chunk', requestId: 1, values: [{ kind: 'thread.updated', sequence: 11, thread: { threadId: 'a', title: 'Work', status: 'running', activeRunId: 'r1' } }] });
+  h.push({ _tag: 'Chunk', requestId: 1, values: [{ kind: 'thread.updated', sequence: 12, thread: { threadId: 'a', title: 'Work', status: 'completed', latestRunId: 'r1', latestRunCompletedAt: finishedAt } }] });
+  // The server sending the same update again (a duplicate delta) is not a second completion.
+  h.push({ _tag: 'Chunk', requestId: 1, values: [{ kind: 'thread.updated', sequence: 13, thread: { threadId: 'a', title: 'Work', status: 'completed', latestRunId: 'r1', latestRunCompletedAt: finishedAt } }] });
+  assert.deepEqual(seen.slice(0, 2), ['working', 'done']);
+  assert.deepEqual(runs, ['r1']);
+});
+
+test('a Ping is answered with a Pong', async () => {
+  const { src, transport } = live();
+  src.start();
+  await flush();
+  const h = transport.last;
+  h.push({ _tag: 'Ping' });
+  assert.ok(h.frames.some((f) => f._tag === 'Pong'));
+});
+
+test('a refused ticket counts as auth and backs off to the maximum', async () => {
+  const clock = fakeClock();
+  const transport = { connect: () => Promise.reject(Object.assign(new Error('refused'), { kind: 'auth' })) };
+  const src = new LiveStatusSource({ token: 'x', log: () => {}, transport, schedule: clock.schedule, unschedule: clock.unschedule, now: clock.now });
+  const modes = [];
+  src.onModeChange((m) => modes.push(m));
+  src.start();
+  await flush();
+  assert.equal(modes[modes.length - 1], 'error');
+  assert.equal(clock.timers.length, 1);
+  assert.equal(clock.timers[0].ms, 30000); // the maximum, immediately
+});
+
+test('an ordinary failure backs off from about a second, doubling', async () => {
+  const clock = fakeClock();
+  const transport = { connect: () => Promise.reject(Object.assign(new Error('nope'), { kind: 'network' })) };
+  const delays = [];
+  const src = new LiveStatusSource({ token: 'x', log: () => {}, transport, schedule: (fn, ms) => { delays.push(ms); return clock.schedule(fn, ms); }, unschedule: clock.unschedule, now: clock.now });
+  src.start();
+  await flush();
+  await clock.fireNext();
+  await flush();
+  await clock.fireNext();
+  await flush();
+  assert.equal(delays.length, 3);
+  assert.ok(delays[0] >= 800 && delays[0] <= 1200, `first delay ${delays[0]}`);
+  assert.ok(delays[1] >= 1600 && delays[1] <= 2400, `second delay ${delays[1]}`);
+  assert.ok(delays[2] >= 3200 && delays[2] <= 4800, `third delay ${delays[2]}`);
+});
+
+test('a dropped socket goes not-ready and reconnects', async () => {
+  const { src, transport, clock } = live();
+  src.start();
+  await flush();
+  const first = transport.last;
+  first.push(snapshot([{ threadId: 'a', title: 'Work', status: 'running', activeRunId: 'r1' }]));
+  first.push({ _tag: 'Chunk', requestId: 1, values: [{ kind: 'synchronized' }] });
+  assert.equal(src.ready, true);
+  first.down('went away');
+  assert.equal(src.connected, false);
+  assert.equal(src.ready, false);
+  assert.equal(src.mode, 'error');
+  assert.equal(clock.timers.length, 1);
+  await clock.fireNext();
+  await flush();
+  assert.equal(transport.created.length, 2, 'reconnects on a fresh socket');
+});
+
+test('stop cancels the retry and closes the socket', async () => {
+  const { src, transport, clock } = live();
+  src.start();
+  await flush();
+  transport.last.down();
+  assert.equal(clock.timers.length, 1);
+  src.stop();
+  const before = transport.created.length;
+  assert.equal(clock.fireNext(), false); // the timer was cancelled
+  assert.equal(transport.created.length, before);
+});
+
+test('a stream that ends with a failure exits and reconnects, naming the failure', async () => {
+  const { src, transport, clock } = live();
+  src.start();
+  await flush();
+  const logs = [];
+  src.log = (m) => logs.push(m);
+  transport.last.push({ _tag: 'Exit', requestId: 1, exit: { _tag: 'Failure', cause: [{ _tag: 'EnvironmentAuthInvalidError' }] } });
+  assert.equal(src.connected, false);
+  assert.ok(logs.some((l) => l.includes('EnvironmentAuthInvalidError')));
+  assert.equal(clock.timers.length, 1);
+});
+
+// ---- fallback ---------------------------------------------------------------------------------
+
+// A stand-in for the poller: the test sets its activity and mode directly.
+function fakePoller() {
+  const { EventEmitter } = require('node:events');
+  const e = new EventEmitter();
+  return {
+    mode: 'live',
+    latestTitle: '',
+    start() {}, stop() {}, setInterval() {},
+    onActivityChange: (h) => { e.on('activity', h); return () => e.off('activity', h); },
+    onRunCompleted: (h) => { e.on('run', h); return () => e.off('run', h); },
+    onModeChange: (h) => { e.on('mode', h); return () => e.off('mode', h); },
+    setActivity(s) { e.emit('activity', s); },
+    setMode(m) { this.mode = m; e.emit('mode', m); },
+  };
+}
+
+test('preferLive keeps the polled status when the live one is idle but the poller is not', () => {
+  assert.deepEqual(preferLive({ state: 'idle' }, { state: 'working' }), { state: 'working' });
+  assert.deepEqual(preferLive({ state: 'done' }, { state: 'working' }), { state: 'done' });
+  assert.deepEqual(preferLive(null, { state: 'working' }), { state: 'working' });
+});
+
+test('with no live source the fallback is just the poller', () => {
+  const poller = fakePoller();
+  const src = new FallbackStatusSource({ poller, live: null, log: () => {} });
+  const seen = [];
+  src.onActivityChange((s) => seen.push(s.state));
+  src.start();
+  poller.setActivity({ state: 'working', title: 't', key: 'working:t' });
+  assert.deepEqual(seen, ['working']);
+  assert.equal(src.paired, false);
+  assert.equal(src.liveState.phase, 'off');
+});
+
+test('while the live source is connected its status wins; when it drops, the polled one does', () => {
+  const poller = fakePoller();
+  const { src: liveSrc, transport } = live();
+  const src = new FallbackStatusSource({ poller, live: liveSrc, log: () => {} });
+  const phases = [];
+  src.onSourceChange((s) => phases.push(s.phase));
+  src.start();
+  poller.setActivity({ state: 'working', title: 'poll', key: 'working:poll', threadId: 'p' });
+  return (async () => {
+    await flush();
+    const h = transport.last;
+    h.push(snapshot([{ threadId: 'a', title: 'live', status: 'running', activeRunId: 'r1' }]));
+    h.push({ _tag: 'Chunk', requestId: 1, values: [{ kind: 'synchronized' }] });
+    assert.equal(src.connected, true);
+    assert.equal(src.lastActivity.threadId, 'a'); // the live thread, not the polled one
+    assert.equal(src.source, 'live');
+    h.down();
+    assert.equal(src.connected, false);
+    assert.equal(src.source, 'poll');
+    assert.equal(src.lastActivity.threadId, 'p'); // back to the poller's status
+    assert.ok(phases.includes('connected'));
+  })();
+});
