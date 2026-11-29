@@ -6,7 +6,7 @@
   'use strict';
   const api = window.settingsAPI;
   const root = document.documentElement;
-  const state = { section: 'general', theme: 'auto', gravity: true };
+  const state = { section: 'general', theme: 'auto', gravity: true, display: 'cursor' };
 
   const $ = (id) => document.getElementById(id);
 
@@ -185,6 +185,7 @@
       state.gravity = next.gravity !== false;
       $('gravity').setAttribute('aria-checked', String(state.gravity));
     }
+    if ('display' in next) renderDisplay(next.display);
     // The resolved palette, so the window is right on its first paint and does not wait for the
     // settings:theme push (which follows whenever the choice or the OS theme changes).
     if (next.themeResolved) paintTheme(next.themeResolved);
@@ -205,6 +206,21 @@
   const pollRadios = radios($('poll'), (b) => {
     if (b.dataset.hint) $('poll-hint').textContent = b.dataset.hint;
     api.update({ pollMs: Number(b.dataset.ms) });
+  });
+
+  // Display (#62): which screen the pet follows. Cursor is the default; Active window follows the
+  // foreground window; Never keeps the pet on its screen until it is dragged. The main process
+  // moves the window; this only reflects and sends the choice.
+  function renderDisplay(mode) {
+    state.display = ['cursor', 'window', 'never'].includes(mode) ? mode : 'cursor';
+    $('display-seg').querySelectorAll('[role="radio"]').forEach((b) => {
+      b.setAttribute('aria-checked', String(b.dataset.display === state.display));
+    });
+    displayRadios.sync();
+  }
+  const displayRadios = radios($('display-seg'), (b) => {
+    renderDisplay(b.dataset.display);
+    update({ display: b.dataset.display });
   });
 
   $('login').addEventListener('click', () => {
