@@ -44,6 +44,43 @@ const pingFrame = () => ({ _tag: 'Ping' });
 const pongFrame = () => ({ _tag: 'Pong' });
 const eofFrame = () => ({ _tag: 'Eof' });
 
+// ---- commands (#25) --------------------------------------------------------------------------
+// The input to orchestration.dispatchCommand is the OrchestrationV2Command union (docs/live-data.md).
+// Both builders are pure: the caller supplies the ids (a fresh UUID per command), so they are
+// testable without a clock or a socket. `reason` and `holdQueue` are optional; omit them when unset
+// rather than sending undefined.
+function interruptCommand({ commandId, threadId, runId, reason, holdQueue } = {}) {
+  const cmd = { type: 'run.interrupt', commandId, threadId, runId };
+  if (typeof reason === 'string' && reason) cmd.reason = reason;
+  if (typeof holdQueue === 'boolean') cmd.holdQueue = holdQueue;
+  return cmd;
+}
+
+// message.dispatch needs more than the text: a messageId, an empty attachments list, and the actor
+// and source the desktop client sends. Those two are not confirmed by the spike, so they are
+// parameters with defaults the caller can override; a wrong shape shows as a failed command, not as
+// a corrupt thread.
+const DEFAULT_CREATED_BY = 'user';
+const DEFAULT_CREATION_SOURCE = 'desktop';
+function messageDispatchCommand({ commandId, threadId, messageId, text, attachments = [], createdBy, creationSource } = {}) {
+  return {
+    type: 'message.dispatch',
+    commandId,
+    threadId,
+    messageId,
+    text: typeof text === 'string' ? text : '',
+    attachments: Array.isArray(attachments) ? attachments : [],
+    createdBy: createdBy || DEFAULT_CREATED_BY,
+    creationSource: creationSource || DEFAULT_CREATION_SOURCE,
+  };
+}
+
+// The Request for a command. payload is the command itself (the union is dispatchCommand's input).
+function dispatchRequestFrame(id, command) {
+  return requestFrame(id, TAGS.dispatchCommand, command);
+}
+
+
 function encode(frame) {
   return JSON.stringify(frame);
 }
@@ -177,6 +214,14 @@ class ShellModel {
 
   get(id) { return this.threads.get(id) || null; }
 
+  // The run a thread is doing right now, for run.interrupt (#25): the active run while its status
+  // is a live one, else null (nothing to stop).
+  activeRunId(threadId) {
+    const t = this.get(threadId);
+    if (!t || !LIVE_STATUS.has(t.status)) return null;
+    return t.activeRunId || t.runId || null;
+  }
+
   // One value from a `Chunk`. Returns the run that just finished, as onRunCompleted wants it, or
   // null. The snapshot itself reports nothing: the runs it holds finished before the pet looked.
   apply(item) {
@@ -299,14 +344,17 @@ module.exports = {
   ackFrame,
   classify,
   decodeFrame,
+  dispatchRequestFrame,
   encode,
   eofFrame,
   exitFailed,
   exitValue,
   failureTag,
+  interruptCommand,
   interruptFrame,
   isLive,
   isSettled,
+  messageDispatchCommand,
   pingFrame,
   pongFrame,
   readTicket,

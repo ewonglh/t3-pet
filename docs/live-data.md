@@ -255,3 +255,16 @@ x can call `thread.settle` after marking the card dismissed.
   when set and never written.
 - **Pairing UI** — Settings > Live data: paste a token, see connected / connecting / failed, replace
   or unpair. The window sees only the state, never the token.
+
+## As built: stop and follow-up (#25)
+
+Both are `orchestration.dispatchCommand` calls over the same connection #23 opens. The command
+builders are pure functions in `ws-frames.js` (`interruptCommand`, `messageDispatchCommand`, tested
+against the recorded shapes); `LiveStatusSource.interrupt` / `.dispatch` wrap them in a Request and
+resolve on the `Exit`. The card gets a Stop button (`run.interrupt`, for the thread's active run) and
+a follow-up field (`message.dispatch`); both exist only while the socket is connected. The renderer
+sends the card's opaque thread token, never an id.
+
+The two `message.dispatch` actor fields the spike could not confirm (`createdBy`, `creationSource`)
+default to `user` and `desktop` in `messageDispatchCommand` and can be overridden once a real server
+shows the right values.

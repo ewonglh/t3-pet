@@ -80,3 +80,15 @@ test('T3PET_T3_TOKEN pairs for the run and is never written to disk', () => {
     svc.stop();
   } finally { cleanup(); }
 });
+
+test('with no connection, canCommand is false and commands refuse (no write reaches T3)', async () => {
+  const { dir, cleanup } = tempDir();
+  try {
+    const svc = createLiveService({ userDataPath: dir, safeStorage: fakeCrypto(), log: () => {}, env: {} });
+    svc.start();
+    assert.equal(svc.canCommand(), false);
+    await assert.rejects(() => svc.interrupt({ threadId: 't' }), /not connected/);
+    await assert.rejects(() => svc.dispatch({ threadId: 't', text: 'hi' }), /not connected/);
+    svc.stop();
+  } finally { cleanup(); }
+});

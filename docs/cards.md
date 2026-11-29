@@ -71,3 +71,12 @@ The bell's badge counts cards that have not been opened. Dismissing a card also 
 - `src/shared/card-view.js`: relative times, each card's depth in the deck, putting the live card in front, and hiding active threads' older cards.
 - `src/shared/overlay-shell.js`: what shows (nothing, the pill, or the pill and stack) and where.
 - `src/status/queries.js`: which thread is live (`live` in the status). The main process (`src/main.js`) gives the renderer a token per thread instead of its id, used only to match a live card to its completed card.
+
+## Live data: stop and follow-up (#25)
+
+While the optional live connection to T3 Code is up (Settings > Live data, see `docs/live-data.md`), two more actions appear on the cards. With no connection they are absent, not disabled.
+
+- **Stop, on the live card.** A square icon where a completed card has its x. It stops the run the thread is doing now (`run.interrupt`), through the live connection. The icon turns into a spinner until T3 Code answers. It is only there while a thread is working or waiting *and* the socket is connected.
+- **Follow-up, on a completed card.** A speech-bubble icon top-right opens a one-line field over the card. Type a message, Enter or Send sends it (`message.dispatch`) and the field closes; Escape closes it and keeps the draft for next time. A failed send reopens the field with the message and a red outline.
+
+Both are gated on the connection and go through the main process. The renderer never sees a thread or run id: it sends the card's opaque thread token, and the main process maps it back (the same token `card-open` uses). A command issued while the connection drops simply fails and does not fall back to the database, which cannot write.

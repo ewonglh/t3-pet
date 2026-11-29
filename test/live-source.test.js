@@ -187,6 +187,62 @@ test('stop cancels the retry and closes the socket', async () => {
   assert.equal(transport.created.length, before);
 });
 
+// ---- commands (#25) ---------------------------------------------------------------------------
+
+async function readySource(threads = [{ threadId: 'a', title: 'Work', status: 'running', activeRunId: 'r1' }]) {
+  const ctx = live();
+  ctx.src.start();
+  await flush();
+  const h = ctx.transport.last;
+  h.push({ _tag: 'Chunk', requestId: 1, values: [{ kind: 'snapshot', snapshot: { snapshotSequence: 1, threads, archivedThreads: [] } }, { kind: 'synchronized' }] });
+  return { ...ctx, h };
+}
+
+test('interrupt sends a run.interrupt dispatchCommand for the thread\'s active run', async () => {
+  const { src, h } = await readySource();
+  const p = src.interrupt({ threadId: 'a' });
+  const sent = h.frames[h.frames.length - 1];
+  assert.equal(sent._tag, 'Request');
+  assert.equal(sent.tag, 'orchestration.dispatchCommand');
+  assert.equal(sent.payload.type, 'run.interrupt');
+  assert.equal(sent.payload.threadId, 'a');
+  assert.equal(sent.payload.runId, 'r1');
+  assert.ok(sent.payload.commandId, 'a fresh command id is generated');
+  // The server answers the request with a success exit.
+  h.push({ _tag: 'Exit', requestId: sent.id, exit: { _tag: 'Success', value: { sequence: 9 } } });
+  assert.deepEqual(await p, { sequence: 9 });
+});
+
+test('dispatch sends a message.dispatch with the text, a message id and empty attachments', async () => {
+  const { src, h } = await readySource();
+  const p = src.dispatch({ threadId: 'a', text: 'try again' });
+  const sent = h.frames[h.frames.length - 1];
+  assert.equal(sent.tag, 'orchestration.dispatchCommand');
+  assert.equal(sent.payload.type, 'message.dispatch');
+  assert.equal(sent.payload.text, 'try again');
+  assert.equal(sent.payload.threadId, 'a');
+  assert.ok(sent.payload.messageId);
+  assert.deepEqual(sent.payload.attachments, []);
+  h.push({ _tag: 'Exit', requestId: sent.id, exit: { _tag: 'Success', value: { sequence: 10 } } });
+  assert.deepEqual(await p, { sequence: 10 });
+});
+
+test('a command refuses when not connected, and dispatch refuses empty text', async () => {
+  const { src } = live();
+  await assert.rejects(() => src.interrupt({ threadId: 'a' }), /not connected/);
+  const ready = await readySource();
+  await assert.rejects(() => ready.src.dispatch({ threadId: 'a', text: '   ' }), /empty/);
+  await assert.rejects(() => ready.src.interrupt({ threadId: 'idle-thread' }), /nothing is running/);
+});
+
+test('a failed command exit rejects the promise with its tag', async () => {
+  const { src, h } = await readySource();
+  const p = src.interrupt({ threadId: 'a' });
+  const sent = h.frames[h.frames.length - 1];
+  h.push({ _tag: 'Exit', requestId: sent.id, exit: { _tag: 'Failure', cause: [{ _tag: 'ThreadNotFound' }] } });
+  await assert.rejects(() => p, /ThreadNotFound/);
+});
+
 test('a stream that ends with a failure exits and reconnects, naming the failure', async () => {
   const { src, transport, clock } = live();
   src.start();

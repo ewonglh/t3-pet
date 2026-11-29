@@ -186,3 +186,52 @@ test('subagents are folded into their parent and never become the live thread', 
   assert.equal(m.activity().state, 'idle'); // the child's run does not lift the parent on its own
   assert.equal(m.liveThreads().length, 1); // only the parent is a top-level thread
 });
+
+// ---- commands (#25) -------------------------------------------------------------------------
+
+test('interruptCommand builds run.interrupt with the required fields, and optional ones only when set', () => {
+  assert.deepEqual(F.interruptCommand({ commandId: 'c1', threadId: 'th', runId: 'r1' }),
+    { type: 'run.interrupt', commandId: 'c1', threadId: 'th', runId: 'r1' });
+  assert.deepEqual(F.interruptCommand({ commandId: 'c1', threadId: 'th', runId: 'r1', reason: 'user', holdQueue: true }),
+    { type: 'run.interrupt', commandId: 'c1', threadId: 'th', runId: 'r1', reason: 'user', holdQueue: true });
+  // An empty reason and a non-boolean holdQueue are left out, not sent as junk.
+  const f = F.interruptCommand({ commandId: 'c', threadId: 't', runId: 'r', reason: '', holdQueue: 'yes' });
+  assert.equal('reason' in f, false);
+  assert.equal('holdQueue' in f, false);
+});
+
+test('messageDispatchCommand fills the required fields with the defaults the desktop client uses', () => {
+  const cmd = F.messageDispatchCommand({ commandId: 'c', threadId: 'th', messageId: 'm', text: 'hello' });
+  assert.equal(cmd.type, 'message.dispatch');
+  assert.equal(cmd.commandId, 'c');
+  assert.equal(cmd.threadId, 'th');
+  assert.equal(cmd.messageId, 'm');
+  assert.equal(cmd.text, 'hello');
+  assert.deepEqual(cmd.attachments, []);
+  assert.equal(cmd.createdBy, 'user');
+  assert.equal(cmd.creationSource, 'desktop');
+  // An override wins; a non-array attachments becomes [].
+  const o = F.messageDispatchCommand({ commandId: 'c', threadId: 't', messageId: 'm', text: 'x', attachments: 'no', createdBy: 'agent', creationSource: 'api' });
+  assert.deepEqual(o.attachments, []);
+  assert.equal(o.createdBy, 'agent');
+  assert.equal(o.creationSource, 'api');
+});
+
+test('dispatchRequestFrame wraps a command as dispatchCommand', () => {
+  const f = F.dispatchRequestFrame(9, { type: 'run.interrupt', commandId: 'c', threadId: 't', runId: 'r' });
+  assert.equal(f._tag, 'Request');
+  assert.equal(f.id, 9);
+  assert.equal(f.tag, 'orchestration.dispatchCommand');
+  assert.equal(f.payload.type, 'run.interrupt');
+});
+
+test('activeRunId returns the active run only while the thread is doing a live run', () => {
+  const m = new F.ShellModel();
+  m.apply({ kind: 'snapshot', snapshot: { threads: [
+    { threadId: 'a', title: 'Run', status: 'running', activeRunId: 'ra' },
+    { threadId: 'b', title: 'Done', status: 'completed', latestRunId: 'rb' },
+  ], archivedThreads: [] } });
+  assert.equal(m.activeRunId('a'), 'ra');
+  assert.equal(m.activeRunId('b'), null);
+  assert.equal(m.activeRunId('missing'), null);
+});

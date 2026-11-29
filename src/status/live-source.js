@@ -11,6 +11,7 @@
 // keeps the source "not connected", which is what tells the fallback to keep polling, and retries
 // with backoff rather than spinning.
 'use strict';
+const { randomUUID } = require('node:crypto');
 const { StatusSource } = require('./status-source');
 const F = require('./ws-frames');
 
@@ -314,6 +315,28 @@ class LiveStatusSource extends StatusSource {
       this.calls.set(id, { resolve, reject });
       this.handle.send(F.encode(F.requestFrame(id, tag, payload)));
     });
+  }
+
+  // The run a thread is doing now, or null (#25).
+  activeRunId(threadId) { return this.model.activeRunId(threadId); }
+
+  // Stop a running thread (run.interrupt). Requires the current active run id, which the pet knows
+  // from the shell. Rejects when not connected, when there is nothing to stop, or when the server
+  // refuses; resolves with the command's sequence.
+  interrupt({ threadId, runId, reason, commandId = randomUUID(), holdQueue } = {}) {
+    if (!this.ready) return Promise.reject(new Error('not connected'));
+    const id = runId || this.activeRunId(threadId);
+    if (!id) return Promise.reject(new Error('nothing is running on that thread'));
+    return this.call(F.TAGS.dispatchCommand, F.interruptCommand({ commandId, threadId, runId: id, reason, holdQueue }));
+  }
+
+  // Send a follow-up message to a thread (message.dispatch).
+  dispatch({ threadId, text, messageId = randomUUID(), commandId = randomUUID(), createdBy, creationSource } = {}) {
+    if (!this.ready) return Promise.reject(new Error('not connected'));
+    if (typeof text !== 'string' || !text.trim()) return Promise.reject(new Error('the message is empty'));
+    return this.call(F.TAGS.dispatchCommand, F.messageDispatchCommand({
+      commandId, threadId, messageId, text, createdBy, creationSource,
+    }));
   }
 }
 
