@@ -253,7 +253,7 @@ x can call `thread.settle` after marking the card dismissed.
   (DPAPI on Windows) in `t3-token.bin` in the app's userData folder, never in `settings.json`, never
   in `~/.t3`, never logged, and never sent to a renderer. `T3PET_T3_TOKEN`, for a test run, is used
   when set and never written.
-- **Pairing UI** — Settings > Live data: paste a token, see connected / connecting / failed, replace
+- **Pairing UI** — Settings > Connection: paste a token, see connected / connecting / failed, replace
   or unpair. The window sees only the state, never the token.
 
 ## As built: stop and follow-up (#25)

@@ -62,6 +62,16 @@ async function fetchTicket({ baseUrl, token, fetchImpl = globalThis.fetch }) {
   return ticket;
 }
 
+// One line about a frame for T3PET_T3_DEBUG=1: its type, request id and item kinds. Never thread
+// titles, messages or tokens.
+function describeFrame(frame, what, text) {
+  if (!frame) return `undecodable (${typeof text === 'string' ? text.length : 0} chars)`;
+  const parts = [frame._tag, `id=${frame.requestId ?? frame.id ?? '-'}`];
+  if (what.type === 'chunk') parts.push(`items=${what.values.map((v) => (v && v.kind) || typeof v).join(',') || 'none'}`);
+  if (what.type === 'exit') parts.push(`exit=${(frame.exit && frame.exit._tag) || '?'}${F.exitFailed(frame.exit) ? `:${F.failureTag(frame.exit) || '?'}` : ''}`);
+  return parts.join(' ');
+}
+
 // Opens one connection: mints a ticket, then upgrades. onFrame gets each text frame; onDown is
 // called once when the socket goes away (any reason). Resolves to { send, close }.
 async function openSocket({ baseUrl, token, fetchImpl, WebSocketImpl, onFrame, onDown }) {
@@ -123,6 +133,7 @@ class LiveStatusSource extends StatusSource {
   } = {}) {
     super();
     this.token = typeof token === 'string' ? token.trim() : '';
+    this.debug = process.env.T3PET_T3_DEBUG === '1';
     this.baseUrl = baseUrl;
     this.log = log;
     this.model = model;
@@ -192,7 +203,7 @@ class LiveStatusSource extends StatusSource {
     this.connected = true;
     this.attempts = 0;
     this.mode = this.mode; // keep: 'live' only once the snapshot is in
-    const id = this.nextId++;
+    const id = String(this.nextId++);
     this.subscribeId = id;
     handle.send(F.encode(F.requestFrame(id, F.TAGS.subscribeShell, {})));
     this.log('[t3-live] connected; subscribing to the thread shell');
@@ -201,6 +212,7 @@ class LiveStatusSource extends StatusSource {
   onFrame(text) {
     const frame = F.decodeFrame(text);
     const what = F.classify(frame);
+    if (this.debug) this.log(`[t3-live] frame ${describeFrame(frame, what, text)}`);
     switch (what.type) {
       case 'chunk':
         this.onChunk(what);
@@ -310,7 +322,7 @@ class LiveStatusSource extends StatusSource {
   // with the success value, rejects on a failure exit. Only usable while ready.
   call(tag, payload) {
     if (!this.ready || !this.handle) return Promise.reject(new Error('not connected'));
-    const id = this.nextId++;
+    const id = String(this.nextId++);
     return new Promise((resolve, reject) => {
       this.calls.set(id, { resolve, reject });
       this.handle.send(F.encode(F.requestFrame(id, tag, payload)));
