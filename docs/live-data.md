@@ -1,0 +1,235 @@
+# Live data: the T3 Code WebSocket and settled threads
+
+Two spikes for the v0.6.0 Live data milestone. Both decide what the pet can do with T3 Code's own
+server, as opposed to the read-only SQLite poller in `src/status/`.
+
+- Spike #24: can a T3 Code server client be written, and what does it take?
+- Spike #54 (part): what "settled" means for a thread, and can the pet read it?
+
+Checked against T3 Code's server source and a locally running server (default port 3773) on
+29/11/2026. T3 Storage and wire protocol are private and can change in any update; this document is
+a snapshot, not a contract.
+
+## Decision
+
+| Question | Decision |
+|---|---|
+| Can a client be written **without** the Effect libraries? | **Yes.** The WebSocket speaks plain newline-delimited JSON: each frame is one `_tag`-discriminated object. No Effect runtime is needed on the wire. |
+| Should we depend on the Effect libraries anyway? | **No.** The server's Effect packages are server internals; the wire format is the stable part. A small, dependency-free client in `src/status/` is simpler to ship than pulling `effect` + `@effect/platform-node` into a plain-JS Electron app. |
+| Can a local app connect with **no user secret**? | **No, not cleanly.** Every route needs a credential: a session cookie, a bearer access token, or a short-lived WebSocket ticket. Minting the first token is a one-time owner action. Details below. |
+| Is there a supported way to **settle** a thread? | **Yes.** The `thread.settle` orchestration command. It needs the same WebSocket connection, so it inherits the auth requirement. The **read** of settled state needs none: it is a column in `statev2.sqlite`. |
+
+Consequences for the milestone:
+
+- **#23 (WebSocket source):** buildable without Effect. But it needs a pairing step the owner runs
+  once (mint a bearer token), because there is no secret-free local handshake. Built as an optional
+  source, off by default, database poller still the default.
+- **#25 (stop a run, send a follow-up):** same WebSocket, same pairing. Both are `dispatchCommand`
+  calls (`run.interrupt`, `message.dispatch`). Not built here; it depends on #23 being on.
+- **#54 (settled threads leave the card stack):** done as a **read-only** filter in `src/status/`.
+  Dismissing a card still does not settle the thread in T3 Code without the WebSocket connection;
+  that stays local until #23/#25 exist.
+
+## The protocol
+
+### Endpoint and handshake
+
+```
+GET /ws?orchestrationProtocol=2&wsTicket=<ticket>
+Upgrade: websocket
+```
+
+- `/ws` requires the query parameter `orchestrationProtocol=2`. Without it the server answers
+  `426` with `orchestration_protocol_incompatible` (verified against the local server).
+- The upgrade must be authenticated. With no credential the server answers `401`
+  `{"_tag":"EnvironmentAuthInvalidError","code":"auth_invalid","reason":"missing_credential"}`
+  (verified).
+- After the upgrade, both sides exchange JSON frames. Each frame is a single JSON object with a
+  `_tag` field. `RpcSerialization.layerJson` is used, so a frame is exactly one JSON value; the
+  WebSocket message boundary is the frame boundary (no newline framing needed).
+
+### Frames (Effect RPC wire format)
+
+Client to server:
+
+| `_tag` | Shape | Meaning |
+|---|---|---|
+| `Request` | `{ _tag, id, tag, payload, headers }` | Call a method. `tag` is the method name. |
+| `Ack` | `{ _tag, requestId }` | Acknowledge a stream message. |
+| `Interrupt` | `{ _tag, requestId }` | Cancel an in-flight request (including a stream). |
+| `Eof` | `{ _tag }` | No more messages. |
+| `Ping` | `{ _tag }` | Keepalive. |
+
+Server to client:
+
+| `_tag` | Shape | Meaning |
+|---|---|---|
+| `Chunk` | `{ _tag, requestId, values: [...] }` | Stream values (the answer to a `stream: true` method). |
+| `Exit` | `{ _tag, requestId, exit }` | Request finished. `exit` is `{_tag:"Success", value}` or `{_tag:"Failure", cause:[...]}`. |
+| `Defect` | `{ _tag, ... }` | A defect that fails in-flight requests. |
+| `Pong` | `{ _tag }` | Keepalive reply. |
+| `Request` | as above | The server can call the client too (rare; not needed for the pet). |
+
+A plain request/response method sends `Request`, receives one `Exit`. A streaming method
+(`stream: true`) sends `Request`, receives zero or more `Chunk`s, then one `Exit`.
+
+### The three calls the pet needs
+
+**`orchestration.subscribeShell`** (streaming) — the whole thread list as a snapshot, then deltas.
+
+Input (all optional): `{ afterSequence?, httpSnapshotFallback?, knownProjectIdentities?,
+requestCompletionMarker?, omitIdleSubagents?, omitOlderSettled? }`. Send `{}`.
+
+Stream items (each has `kind`):
+
+| `kind` | Carries |
+|---|---|
+| `snapshot` | `snapshot: { schemaVersion, snapshotSequence, threads: [ThreadShell], archivedThreads: [ThreadShell], projects: [...] }` |
+| `thread.updated` | `sequence, location: "active" \| "archive", thread: ThreadShell` |
+| `thread.removed` | `sequence, location, threadId` |
+| `project.updated` / `project.removed` | project changes (not needed) |
+| `synchronized` | end of the initial catch-up |
+| `snapshot-required` | load the HTTP snapshot, then resubscribe (only if `httpSnapshotFallback` was set) |
+
+A `ThreadShell` carries the live state directly, so the pet can build its status from these items
+without reading the database:
+`status` (`"idle"` or a run status), `activityRunStatus` (`preparing | starting | running | waiting`
+or null), `activeRunId`, `latestRunId`, `latestRunCompletedAt`, `pendingRuntimeRequest`,
+`latestRunStopRequested`, `pendingBackgroundTasks`, `settledOverride`, `settledAt`, `unsettledAt`,
+`archivedAt`, `deletedAt`, `title`, `pinnedAt`, `snoozedUntil`, and more.
+
+**`orchestration.dispatchCommand`** (request/response) — the one mutating call.
+
+Input is the `OrchestrationV2Command` union. The pet needs two variants:
+
+```js
+// Stop a run (#25)
+{ type: "run.interrupt", commandId, threadId, runId, reason?, holdQueue? }
+//   commandId: a fresh UUID; runId: the run to stop (e.g. ThreadShell.activeRunId)
+
+// Send a follow-up message (#25)
+{ type: "message.dispatch", commandId, threadId, messageId, text, attachments,
+  createdBy, creationSource, ... }
+//   messageId: a fresh UUID; attachments: [] when there are none;
+//   createdBy and creationSource are required; use the same actor/source the desktop client uses.
+```
+
+Output: `{ sequence }`. Every command needs a client-generated `commandId`, used to deduplicate and
+to correlate the events it causes.
+
+**`thread.settle`** (request/response, same `dispatchCommand` envelope) — settle a thread in T3 Code:
+
+```js
+{ type: "thread.settle", commandId, threadId, settledAt?, expectedLatestRunId? }
+```
+
+A related `thread.unsettle` (`reason: "user"`, optional `restoreUnsettledAt`) exists too.
+
+### Run status values
+
+`OrchestrationV2RunStatus`:
+`preparing`, `queued`, `starting`, `running`, `waiting`, `completed`, `interrupted`, `failed`,
+`cancelled`, `rolled_back`.
+
+A `ThreadShell.status` is `"idle"` plus those run statuses. The "live" ones are
+`queued`, `preparing`, `starting`, `running`, `waiting`; the pet's "working" maps to the first four,
+"waiting" to `waiting` with a `pendingRuntimeRequest`. Terminal ones that mean a finished turn are
+`completed` and `failed` (matching what the SQLite poller already treats as cards); `interrupted`,
+`cancelled` and `rolled_back` end a run without producing a card today.
+
+## Authentication
+
+No route on the server accepts an unauthenticated local connection; loopback is not a trust
+boundary. The accepted credential is one of:
+
+- a **session cookie** (browser sessions, same-origin only), or
+- a **bearer access token** (`Authorization: Bearer <token>`), or
+- a **WebSocket ticket** in the query string, minted over authenticated HTTP.
+
+The WebSocket path a desktop-style client uses:
+
+1. **Pair once.** Mint a bearer token, a one-time owner action:
+   `t3 auth pairing create --ttl 30d` (optionally `--scopes`, `--json`;
+   `t3 auth pairing create --token-only` prints just the token). This prints a pairing token and,
+   by default, a ready `/pair#token=...` link. **The pet cannot run this itself**: the CLI mints the
+   token through an in-process `AuthAccessWriteScope` session, not something a third-party process
+   can obtain without a secret.
+2. **Keep the token** and send it on every session request.
+3. **Mint a short-lived ticket** per connection:
+   `POST /api/auth/websocket-ticket/rpc` with `Authorization: Bearer <token>` returns
+   `{ ticket, expiresAt }`.
+4. **Upgrade** `/ws?orchestrationProtocol=2&wsTicket=<ticket>`.
+
+Scopes: `subscribeShell` needs `orchestration:read`; `dispatchCommand` needs
+`orchestration:operate`. The default `t3 auth pairing create` grants `AuthStandardClientScopes`,
+which include both, so one default token is enough.
+
+Storage note: `auth_sessions` (in `statev2.sqlite`) stores no token column, so a valid session
+token cannot be harvested from the database. `auth_pairing_links` holds one-time pairing credentials
+that can be redeemed; reading one from the database would mean writing a test that walks T3 storage
+looking for secrets. The pet will not do that; the owner supplies a token explicitly.
+
+## Settled threads (#54)
+
+### What "settled" means
+
+A thread is **settled** when its T3 Code state says so. T3 Code moves a thread to the "settled" side
+of the list when it is done and you have moved on; it is the sidebar's "done, not active" bucket. On
+this machine 1161 of 1228 threads are settled, so most are.
+
+Two pieces of state, per thread, in `payload_json`:
+
+- `settledOverride`: `"settled"` or `"active"` (or null for old threads).
+- `settledAt` / `unsettledAt`: ISO timestamps of the last settle and the last un-settle.
+
+A thread is **effectively settled** when it was settled more recently than it was last un-settled:
+`settledAt` is set and (`unsettledAt` is null or `settledAt > unsettledAt`). Un-settling
+(`thread.unsettle`) sets `settledOverride` to `"active"`.
+
+T3 Code sets most of these itself by **auto-settle** (a rule that settles a thread some days after
+its last activity; `autoSettleDisabledAt` opts a thread out). Auto-settle values are indistinguishable
+from a manual settle in the stored data, and for the pet's purpose they are the same thing: the user
+is done with the thread.
+
+### Where it is stored, and how the pet reads it
+
+In `statev2.sqlite`, `orchestration_v2_projection_threads.payload_json`, as the JSON keys above
+(`settledOverride`, `settledAt`, `unsettledAt`). Read with
+`json_extract(payload_json, '$.settledAt')` etc. This is the same table and file the poller already
+reads, through `src/status/queries.js`, so the settled filter lives there too, behind the
+`StatusSource` interface:
+
+- `finishedRuns` skips runs on settled threads, so they never become cards.
+- `computeStatus` and its helper queries skip settled threads, so a settled thread that happens to
+  have a stale `running` row does not show as the live card.
+
+Older T3 builds may not have these keys; `json_extract` returns null, so the filter treats a thread
+with no settled state as active. That keeps the SQLite path working across versions.
+
+### Is there a supported way to settle from the pet?
+
+Yes: `thread.settle` through `dispatchCommand` (above). But it needs the WebSocket connection and
+its bearer token (#23). Until that exists, **dismissing a card stays local** (the `cards.json`
+dismissed mark): it hides the card, it does not settle the thread in T3 Code. When #23/#25 land, the
+x can call `thread.settle` after marking the card dismissed.
+
+## Risks
+
+1. **The wire format and method names are unstable.** They are Effect RPC internals and T3 Code's
+   private protocol (`ORCHESTRATION_PROTOCOL_VERSION = 2` today). A version bump changes or breaks
+   the client. Same class of risk as the SQLite reading, but a wider surface. Keep every method name,
+   frame shape and status string in `src/status/`, behind `StatusSource`, so a break is a one-file
+   fix; handle `426` by falling back to the database poller.
+2. **Auth is the real gate.** A third-party process cannot get a token without an owner action. If
+   the owner must paste a token once, #23 is "off by default until a token is set", not "works
+   automatically". Tokens can expire (`--ttl`); the app must handle a `401` by falling back, not by
+   spinning.
+3. **`message.dispatch` has many required fields** (`createdBy`, `creationSource`, `messageId`,
+   `attachments`, command envelope). Sending a follow-up is more than a `text` field; #25 must build
+   the full command exactly as the desktop client does, and test it against a real server.
+4. **Settled state is auto-managed.** Filtering settled threads also hides threads T3 settled by
+   itself after inactivity, not only ones you dismissed. That matches "done and moved on", but it
+   means the card stack is not purely a record of recent runs.
+5. **Read-only boundary holds.** None of the above writes anything under `~/.t3`. The settled filter
+   is a SELECT. Settling a thread in T3 Code only happens through the server's own command, never by
+   editing the database.
