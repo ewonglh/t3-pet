@@ -103,6 +103,22 @@ mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: i
 .step output { min-width: 28px; text-align: center; font-variant-numeric: tabular-nums; font-weight: var(--weight-medium); }
 
 .pets { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: var(--space-2); padding: var(--space-3); }
+/* The pet list toolbar (#96): a search field and a refresh button above the tiles. */
+.pets-bar { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-3) 0; }
+.pets-search { display: flex; align-items: center; gap: var(--space-2); flex: 1; min-width: 0; height: 32px; padding: 6px var(--space-2);
+  border-radius: var(--radius-md); border: 1px solid var(--border-strong); background: var(--control-surface); color: var(--muted-foreground); }
+.pets-search:focus-within { box-shadow: var(--focus-ring); }
+.pets-search .icon { width: 16px; height: 16px; flex: none; }
+.pets-search input { all: unset; flex: 1; min-width: 0; font: inherit; font-size: var(--text-sm); color: var(--foreground); }
+.pets-search input::placeholder { color: var(--muted-foreground); }
+.pets-search__clear { all: unset; display: grid; place-items: center; width: 20px; height: 20px; border-radius: var(--radius-sm); cursor: pointer; color: var(--muted-foreground); }
+.pets-search__clear:hover { background: var(--control-surface-hover); color: var(--foreground); }
+.pets-search__clear:focus-visible { box-shadow: var(--focus-ring); }
+.pets-search__clear .icon { width: 12px; height: 12px; }
+.pets-search__clear[hidden] { display: none; }
+.btn--icon { display: inline-flex; align-items: center; gap: 6px; height: 32px; flex: none; }
+.btn--icon .icon { width: 15px; height: 15px; }
+.btn__label { display: inline; }
 .pet-tile { all: unset; box-sizing: border-box; cursor: pointer; display: grid; justify-items: center; gap: 2px; padding: var(--space-2);
   border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--control-surface); }
 .pet-tile:hover { background: var(--control-surface-hover); }

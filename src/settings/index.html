@@ -82,8 +82,17 @@
       <section class="pane" id="p-pets" role="tabpanel" aria-labelledby="t-pets" hidden>
         <h2>Pet</h2>
         <div class="group">
+          <div class="pets-bar">
+            <div class="pets-search" role="search">
+              <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+              <input id="pet-q" type="text" placeholder="Search pets" aria-label="Search pets" autocomplete="off" aria-controls="pet-picker">
+              <button type="button" class="pets-search__clear" id="pet-q-clear" aria-label="Clear pet search" hidden><svg class="icon"><use href="#i-x"/></svg></button>
+            </div>
+            <button type="button" class="btn btn--icon" id="pet-refresh" aria-label="Rescan pet folders"><svg class="icon"><use href="#i-rotate-ccw"/></svg><span class="btn__label">Refresh</span></button>
+          </div>
           <div class="pets" role="radiogroup" aria-label="Choose your pet" id="pet-picker"></div>
-          <p class="note" id="pets-empty" hidden><svg class="icon"><use href="#i-info"/></svg><span>No pets found. Add one to <code>~/.petdex/pets</code>.</span></p>
+          <p class="note" id="pets-nomatch" role="status" hidden><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>No pets match.</span></p>
+          <p class="note" id="pets-empty" hidden><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>No pets found. Add one to <code>~/.petdex/pets</code>.</span></p>
           <p class="note"><svg class="icon"><use href="#i-info"/></svg><span>Pets live in <code>~/.petdex/pets</code>. Pip is built in.</span></p>
         </div>
         <div class="group">
@@ -211,6 +220,7 @@
   </div>
 </div>
 <script src="../shared/keymap.js"></script>
+<script src="../shared/pet-filter.js"></script>
 <script src="settings.js"></script>
 </body>
 </html>
