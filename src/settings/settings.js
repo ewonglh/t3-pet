@@ -201,12 +201,9 @@
     state.pollMs = ms;
     const items = [...box.querySelectorAll('[role="radio"]')];
     items.forEach((b) => b.setAttribute('aria-checked', String(Number(b.dataset.ms) === ms)));
-    const chosen = items.find((b) => Number(b.dataset.ms) === ms);
-    if (chosen && chosen.dataset.hint) $('poll-hint').textContent = chosen.dataset.hint;
     pollRadios.sync();
   }
   const pollRadios = radios($('poll'), (b) => {
-    if (b.dataset.hint) $('poll-hint').textContent = b.dataset.hint;
     api.update({ pollMs: Number(b.dataset.ms) });
   });
 
@@ -330,7 +327,7 @@
         r.listening = false;
         const clash = findClash(r.action, accel);
         if (clash) {
-          r.msg.textContent = `${K.label(accel)} is already used for "${clash.label}". Pick another key.`;
+          r.msg.textContent = `${K.label(accel)} is taken by "${clash.label}". Pick another key.`;
           r.msg.dataset.show = 'true';
           r.btn.dataset.conflict = 'true';
           show(r);
@@ -510,11 +507,11 @@
   // token is entered here, handed to the main process and forgotten (the field is cleared), and the
   // main process answers with the state, not the token. See src/main/live-service.js.
   const PHASE = {
-    'not paired': { text: 'Not paired', icon: 'circle-dashed', hint: 'Not paired. Pairing needs a token you create once in a terminal.' },
-    off: { text: 'Not paired', icon: 'circle-dashed', hint: 'Not paired. Pairing needs a token you create once in a terminal.' },
-    connecting: { text: 'Connecting…', icon: 'circle-dashed', hint: 'Trying to reach T3 Code. Reading the database meanwhile.' },
-    connected: { text: 'Connected', icon: 'circle-check', hint: 'Connected to T3 Code. Status is live; a card can stop a run or send a follow-up.' },
-    failed: { text: 'Connection failed', icon: 'circle-alert', hint: 'Could not connect. Check the token and that T3 Code is running. Reading the database meanwhile.' },
+    'not paired': { text: 'Not paired', icon: 'circle-dashed', hint: 'Not paired. In T3 Code, open Settings → Sharing & access. Turn on Network access and create a pairing link. Or run t3 auth pairing create --token-live.' },
+    off: { text: 'Not paired', icon: 'circle-dashed', hint: 'Not paired. In T3 Code, open Settings → Sharing & access. Turn on Network access and create a pairing link. Or run t3 auth pairing create --token-live.' },
+    connecting: { text: 'Connecting…', icon: 'circle-dashed', hint: 'Trying to reach T3 Code.' },
+    connected: { text: 'Connected', icon: 'circle-check', hint: 'Connected. Cards update live.' },
+    failed: { text: 'Connection failed', icon: 'circle-alert', hint: 'Could not connect. Check the token. Make sure T3 Code runs.' },
   };
 
   function renderPairing(p) {
@@ -525,7 +522,7 @@
     chip.querySelector('use').setAttribute('href', `#i-${p.paired ? known.icon : 'circle-dashed'}`);
     $('pair-state-text').textContent = p.paired ? known.text : 'Not paired';
     $('pair-hint').textContent = p.viaEnv
-      ? 'Paired for this run from T3PET_T3_TOKEN. That token is not saved; unpairing stops it.'
+      ? 'Paired for this run only.'
       : known.hint;
     // The form shows when not paired; once paired, the replace and unpair buttons do.
     $('pair-form').hidden = p.paired;
@@ -580,7 +577,7 @@
     const res = await api.unpair();
     renderPairing(res && res.state);
     showPairForm(false);
-    paintPairMessage('Unpaired. Reading T3\'s database again.', true);
+    paintPairMessage('Unpaired.', true);
   });
 
   // What the connection makes possible (#25). 'yes' when the socket is up, else 'no'.

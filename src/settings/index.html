@@ -66,11 +66,11 @@
         <h2>General</h2>
         <div class="group">
           <div class="row" data-setting="follow">
-            <div class="row__text"><div class="row__label" id="l-follow">Follow the pointer</div><p class="row__hint">The pet walks towards your cursor. Off, it stays where it is put.</p></div>
+            <div class="row__text"><div class="row__label" id="l-follow">Follow the pointer</div></div>
             <div class="row__ctl"><button class="switch" role="switch" aria-checked="false" aria-labelledby="l-follow" type="button" id="follow"></button></div>
           </div>
           <div class="row" data-setting="display">
-            <div class="row__text"><div class="row__label" id="l-display">Display</div><p class="row__hint">Which screen the pet moves to. It always stays whole on one screen.</p></div>
+            <div class="row__text"><div class="row__label" id="l-display">Display</div><p class="row__hint">Which screen the pet moves to.</p></div>
             <div class="row__ctl"><div class="seg" role="radiogroup" aria-labelledby="l-display" id="display-seg">
               <button type="button" role="radio" aria-checked="true" data-display="cursor">Cursor</button>
               <button type="button" role="radio" aria-checked="false" data-display="window">Active window</button>
@@ -78,19 +78,19 @@
             </div></div>
           </div>
           <div class="row" data-setting="poll">
-            <div class="row__text"><div class="row__label" id="l-poll">Check for finished runs every</div><p class="row__hint" id="poll-hint">Cards appear within about a second.</p></div>
+            <div class="row__text"><div class="row__label" id="l-poll">Check for finished runs</div></div>
             <div class="row__ctl"><div class="seg" role="radiogroup" aria-labelledby="l-poll" id="poll">
-              <button type="button" role="radio" aria-checked="true" data-ms="1000" data-hint="Cards appear within about a second.">1 s</button>
-              <button type="button" role="radio" aria-checked="false" data-ms="5000" data-hint="Cards appear within about 5 seconds. Lighter on battery.">5 s</button>
-              <button type="button" role="radio" aria-checked="false" data-ms="30000" data-hint="Cards can take up to 30 seconds to appear. Lightest on your computer.">30 s</button>
+              <button type="button" role="radio" aria-checked="true" data-ms="1000">1 s</button>
+              <button type="button" role="radio" aria-checked="false" data-ms="5000">5 s</button>
+              <button type="button" role="radio" aria-checked="false" data-ms="30000">30 s</button>
             </div></div>
           </div>
           <div class="row" data-setting="login">
-            <div class="row__text"><div class="row__label" id="l-login">Launch at login</div><p class="row__hint">Start the pet when you sign in to your computer.</p></div>
+            <div class="row__text"><div class="row__label" id="l-login">Launch at login</div></div>
             <div class="row__ctl"><button class="switch" role="switch" aria-checked="false" aria-labelledby="l-login" type="button" id="login"></button></div>
           </div>
           <div class="row">
-            <div class="row__text"><div class="row__label" id="l-open">Open chats in</div><p class="row__hint">Clicking a card opens the thread in the T3 Code desktop app, never in a browser.</p></div>
+            <div class="row__text"><div class="row__label" id="l-open">Open chats in</div></div>
             <div class="row__ctl"><span class="val" aria-labelledby="l-open">T3 Code desktop</span></div>
           </div>
         </div>
@@ -100,13 +100,13 @@
         <h2>Pets</h2>
         <div class="group">
           <div class="pets" role="radiogroup" aria-label="Choose your pet" id="pet-picker"></div>
-          <p class="note" id="pets-empty" hidden><svg class="icon"><use href="#i-info"/></svg><span>No pets found. Install one with the Petdex CLI; they are read from <code>~/.petdex/pets</code> and <code>~/.codex/pets</code>. Pip is always available.</span></p>
-          <p class="note"><svg class="icon"><use href="#i-info"/></svg><span>Pets are read from <code>~/.petdex/pets</code>. Each folder needs a <code>pet.json</code> and a spritesheet. Pip is built in.</span></p>
+          <p class="note" id="pets-empty" hidden><svg class="icon"><use href="#i-info"/></svg><span>No pets found. Add one to <code>~/.petdex/pets</code>.</span></p>
+          <p class="note"><svg class="icon"><use href="#i-info"/></svg><span>Pets live in <code>~/.petdex/pets</code>. Pip is built in.</span></p>
         </div>
         <h3>Following the pointer</h3>
         <div class="group">
           <div class="row" data-setting="radius">
-            <div class="row__text"><div class="row__label"><label for="radius">Hover radius</label></div><p class="row__hint">How close the pointer must be for the pet's eyes to follow it. Needs a pet with gaze frames.</p></div>
+            <div class="row__text"><div class="row__label"><label for="radius">Hover radius</label></div><p class="row__hint">How close the pointer must be for the eyes to follow.</p></div>
             <div class="row__ctl"><input id="radius" type="range" min="80" max="400" step="10" value="220" aria-valuetext="220 pixels"></div>
           </div>
           <div class="radius-demo" aria-hidden="true"><div class="ring" id="ring"></div><div class="pet-wrap" id="radius-wrap"><img class="pet" id="radius-pet" alt=""><span class="pet-blob"></span></div><span class="tag" id="radius-tag">220 px</span></div>
@@ -114,7 +114,7 @@
         <h3>Movement</h3>
         <div class="group">
           <div class="row" data-setting="gravity">
-            <div class="row__text"><div class="row__label" id="l-gravity">Gravity</div><p class="row__hint">On, the pet walks along the bottom of the screen and can fall. Off, it floats freely, drifting and bobbing.</p></div>
+            <div class="row__text"><div class="row__label" id="l-gravity">Gravity</div><p class="row__hint">Off: the pet floats.</p></div>
             <div class="row__ctl"><button class="switch" role="switch" aria-checked="true" aria-labelledby="l-gravity" type="button" id="gravity"></button></div>
           </div>
         </div>
@@ -122,18 +122,17 @@
 
       <section class="pane" id="p-cards" role="tabpanel" aria-labelledby="t-cards" hidden>
         <h2>Cards</h2>
-        <p class="live-note"><svg class="icon"><use href="#i-info"/></svg><span>Card options are coming soon. What the stack does today is described in <code>docs/cards.md</code>.</span></p>
         <div class="group">
           <div class="row" data-setting="failed" data-unbuilt="Coming soon">
-            <div class="row__text"><div class="row__label" id="l-failed">Show failed runs</div><p class="row__hint">Off means only completed threads get a card.</p></div>
+            <div class="row__text"><div class="row__label" id="l-failed">Show failed runs</div><p class="row__hint">Off shows completed runs only.</p></div>
             <div class="row__ctl"><button class="switch" role="switch" aria-checked="true" aria-labelledby="l-failed" aria-disabled="true" disabled type="button"></button></div>
           </div>
           <div class="row" data-setting="meta" data-unbuilt="Coming soon">
-            <div class="row__text"><div class="row__label" id="l-meta">Show provider and project</div><p class="row__hint">A small line under each card, such as "Claude, web-app".</p></div>
+            <div class="row__text"><div class="row__label" id="l-meta">Show provider and project</div><p class="row__hint">Adds a line under each card.</p></div>
             <div class="row__ctl"><button class="switch" role="switch" aria-checked="true" aria-labelledby="l-meta" aria-disabled="true" disabled type="button"></button></div>
           </div>
           <div class="row" data-setting="max" data-unbuilt="Coming soon">
-            <div class="row__text"><div class="row__label" id="l-max">Cards in the stack</div><p class="row__hint">Older ones are dropped from the stack, not from T3.</p></div>
+            <div class="row__text"><div class="row__label" id="l-max">Cards in the stack</div><p class="row__hint">Oldest cards drop off first.</p></div>
             <div class="row__ctl"><div class="step" role="group" aria-labelledby="l-max"><button type="button" aria-label="Fewer cards" disabled>&minus;</button><output id="max-out" aria-live="polite">5</output><button type="button" aria-label="More cards" disabled>+</button></div></div>
           </div>
         </div>
@@ -141,11 +140,11 @@
 
       <section class="pane" id="p-keyboard" role="tabpanel" aria-labelledby="t-keyboard" hidden>
         <h2>Keyboard</h2>
-        <p class="live-note"><svg class="icon"><use href="#i-info"/></svg><span>The keys work while your pointer is over the open cards, and nowhere else: the pet never takes the keyboard from another app.</span></p>
+        <p class="live-note"><svg class="icon"><use href="#i-info"/></svg><span>The keys work while the pointer is over the cards. They can clash with other apps.</span></p>
         <div class="group" id="keys"></div>
 
         <h3>Test commands</h3>
-        <p class="row__hint" style="margin:0 0 var(--space-2)">For trying the pet without a live T3 task. These are global shortcuts, so they can clash with other apps. Off by default.</p>
+        <p class="row__hint" style="margin:0 0 var(--space-2)">Try the pet without a live T3 run.</p>
         <div class="group" id="test-keys" data-off="false">
           <div class="row">
             <div class="row__text"><div class="row__label" id="l-testkeys">Enable test shortcuts</div></div>
@@ -158,7 +157,7 @@
         <h2>Appearance</h2>
         <div class="group">
           <div class="row">
-            <div class="row__text"><div class="row__label" id="l-theme">Theme</div><p class="row__hint">Match system follows your computer's light or dark setting. The pill, cards, menu and this window all use the same theme.</p></div>
+            <div class="row__text"><div class="row__label" id="l-theme">Theme</div></div>
             <div class="row__ctl"><div class="seg" role="radiogroup" aria-labelledby="l-theme" id="theme-seg">
               <button type="button" role="radio" aria-checked="true" data-theme-set="auto">Match system</button>
               <button type="button" role="radio" aria-checked="false" data-theme-set="light">Light</button>
@@ -170,51 +169,50 @@
 
       <section class="pane" id="p-service" role="tabpanel" aria-labelledby="t-service" hidden>
         <h2>Live data</h2>
-        <p class="live-note"><svg class="icon"><use href="#i-plug-zap"/></svg><span>Live data follows T3 Code's own server, so a run shows the moment it changes and a card can stop a run or send a follow-up. It is off until you pair. Reading T3's database stays the default and covers any moment the connection is down.</span></p>
+        <p class="live-note"><svg class="icon"><use href="#i-plug-zap"/></svg><span>Live updates from T3 Code. Cards can stop a run or send a reply.</span></p>
 
         <h3>Pairing</h3>
         <div class="group">
           <div class="row" data-setting="pair-state">
-            <div class="row__text"><div class="row__label" id="l-pair">Connection</div><p class="row__hint" id="pair-hint">Not paired. Pairing needs a token you create once in a terminal.</p></div>
+            <div class="row__text"><div class="row__label" id="l-pair">Connection</div><p class="row__hint" id="pair-hint">Not paired. In T3 Code, open Settings → Sharing &amp; access. Turn on Network access and create a pairing link. Or run <code>t3 auth pairing create --token-live</code>.</p></div>
             <div class="row__ctl"><span class="pair-state" id="pair-state" data-phase="off"><svg class="icon" aria-hidden="true"><use href="#i-circle-dashed"/></svg><span id="pair-state-text">Not paired</span></span></div>
           </div>
           <div class="row pair-form" id="pair-form">
             <div class="row__text">
               <div class="row__label"><label for="pair-token" id="l-token">Pairing token</label></div>
-              <p class="row__hint">Paste the token from <code>t3 auth pairing create --token-only</code>. It is stored encrypted on this computer, never shown again and never sent to another window.</p>
+              <p class="row__hint">Paste the pairing link or its token. The token stays on this computer.</p>
             </div>
             <div class="row__ctl pair-form__ctl">
-              <input id="pair-token" type="password" autocomplete="off" spellcheck="false" aria-labelledby="l-token" placeholder="Paste token">
+              <input id="pair-token" type="password" autocomplete="off" spellcheck="false" aria-labelledby="l-token" placeholder="Paste link or token">
               <button type="button" class="btn btn--primary" id="pair-save">Pair</button>
               <button type="button" class="btn" id="pair-cancel" hidden>Cancel</button>
             </div>
           </div>
           <p class="conflict" id="pair-msg" role="alert"></p>
           <div class="row" id="pair-actions">
-            <div class="row__text"><div class="row__label">Paired connection</div><p class="row__hint">Replacing the token pairs again. Unpairing deletes the token from this computer and goes back to reading the database.</p></div>
+            <div class="row__text"><div class="row__label">Paired connection</div><p class="row__hint">Replace the token to pair again. Unpair removes it from this computer.</p></div>
             <div class="row__ctl"><button type="button" class="btn" id="pair-replace">Replace token</button><button type="button" class="btn btn--danger" id="pair-unpair">Unpair</button></div>
           </div>
         </div>
 
-        <h3>Over the connection</h3>
+        <h3>While connected</h3>
         <div class="group">
           <div class="row">
-            <div class="row__text"><div class="row__label">Stop a running thread</div><p class="row__hint">A Stop button on the live card, only while the connection is up.</p></div>
+            <div class="row__text"><div class="row__label">Stop a run</div></div>
             <div class="row__ctl"><span class="val" id="pair-cap-stop">—</span></div>
           </div>
           <div class="row">
-            <div class="row__text"><div class="row__label">Send a follow-up</div><p class="row__hint">A short field on a completed card, only while the connection is up.</p></div>
+            <div class="row__text"><div class="row__label">Send a follow-up</div></div>
             <div class="row__ctl"><span class="val" id="pair-cap-send">—</span></div>
           </div>
         </div>
-        <p class="note"><svg class="icon"><use href="#i-info"/></svg><span>To test without saving a token, start the pet with <code>T3PET_T3_TOKEN</code> set to a token. That token is used for that run and never written to disk.</span></p>
       </section>
 
       <section class="pane" id="p-about" role="tabpanel" aria-labelledby="t-about" hidden>
         <h2>About</h2>
         <div class="group">
           <div class="row"><div class="row__text"><div class="row__label">Version</div></div><div class="row__ctl"><span class="val" id="about-version">0.1.0</span></div></div>
-          <div class="row"><div class="row__text"><div class="row__label">Pet format</div><p class="row__hint">Petdex-compatible folders: <code>pet.json</code> and a spritesheet of 192 by 208 px frames.</p></div></div>
+          <div class="row"><div class="row__text"><div class="row__label">Pet format</div><p class="row__hint">Petdex folders with <code>pet.json</code> and a spritesheet.</p></div></div>
           <div class="row"><div class="row__text"><div class="row__label">Icons</div><p class="row__hint">Lucide, ISC licence.</p></div></div>
         </div>
       </section>
