@@ -23,7 +23,7 @@
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
 </svg>
 
-<main class="win" role="dialog" aria-label="T3 Pet settings">
+<div class="win">
   <div class="titlebar" id="titlebar">
     <span class="titlebar__title">T3 Pet settings</span>
     <div class="wc">
@@ -54,7 +54,7 @@
       <p class="side__empty" id="empty" role="status" hidden>No settings match</p>
     </nav>
 
-    <div class="panes">
+    <main class="panes" aria-label="T3 Pet settings">
 
       <section class="pane" id="p-general" role="tabpanel" aria-labelledby="t-general">
         <h2>General</h2>
@@ -170,9 +170,9 @@
           <div class="row"><div class="row__text"><div class="row__label">Icons</div><p class="row__hint">Lucide, ISC licence.</p></div></div>
         </div>
       </section>
-    </div>
+    </main>
   </div>
-</main>
+</div>
 <script src="../shared/keymap.js"></script>
 <script src="settings.js"></script>
 </body>
