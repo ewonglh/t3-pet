@@ -39,6 +39,15 @@ While the keys are live, the pill's n / total control takes a primary outline an
 
 Up and Down **stop at the ends**; they do not wrap. The arrows and n / total already show when you are at an end (the arrow fades), and stopping matches the click and scroll behaviour, so the keys, the buttons and the wheel all end the same way.
 
+## The right-click menu's keys (#28)
+
+The menu is a different model, and simpler: opening it is a click on the overlay (a right-click on the pet or the shell), so the window may take the keyboard the same way `lendForeground` does — the main process makes the window focusable, focuses it, and hands focus back when the menu closes. No global shortcuts are needed, because the menu only exists while the window holds the keys.
+
+- **Up / Down** move the highlight and **wrap** at the ends, like a native menu; **Home** and **End** jump. The highlighted row is real keyboard focus (roving tabindex), so a screen reader announces it.
+- **Enter** (or Space) chooses the highlighted item; **ArrowRight** opens the Switch pet submenu, **ArrowLeft** and **Escape** close just the submenu.
+- **Escape** closes the menu, as does a click outside it, choosing an item, or the window losing focus.
+- The item ids and the wrap/first-row rules live in `src/shared/menu-model.js`, tested without a DOM; the drawing is `src/renderer/menu.js`, and `src/main/menu.js` maps ids onto the same actions the tray uses.
+
 ## Scope
 
 - Keys are live only while the stack is open (`expanded`) *and* the pointer is on the pet, pill or cards. Over the bare pill (stack closed) they do nothing; nothing is on screen to move through.

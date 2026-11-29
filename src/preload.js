@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-const CHANNELS = ['display', 'cursor', 'status', 'paused', 'command', 'pet', 'cards', 'key', 'settings'];
+const CHANNELS = ['display', 'cursor', 'status', 'paused', 'command', 'pet', 'cards', 'key', 'settings', 'menu'];
 
 contextBridge.exposeInMainWorld('petAPI', {
   on(channel, cb) {
@@ -15,5 +15,10 @@ contextBridge.exposeInMainWorld('petAPI', {
   openLive: () => ipcRenderer.send('live-open'),
   openCard: (id) => ipcRenderer.send('card-open', String(id)),
   dismissCard: (id) => ipcRenderer.send('card-dismiss', String(id)),
+  // The right-click menu: ask for one, then choose an item. The main process runs it, so the menu
+  // and the tray share one implementation (src/main/menu.js).
+  menu: (x, y) => ipcRenderer.send('menu-open', { x: Math.round(x), y: Math.round(y) }),
+  menuPick: (id, petKey) => ipcRenderer.send('menu-pick', { id: String(id), petKey: petKey == null ? null : String(petKey) }),
+  menuClose: (reason) => ipcRenderer.send('menu-close', String(reason)),
   ready: () => ipcRenderer.send('ready'),
 });
