@@ -9,15 +9,15 @@ const iso = (msAgo) => new Date(Date.now() - msAgo).toISOString();
 
 test('a request frame carries the tag, payload, empty headers and an id', () => {
   const f = F.requestFrame(7, F.TAGS.subscribeShell, {});
-  assert.deepEqual(f, { _tag: 'Request', id: 7, tag: 'orchestration.subscribeShell', payload: {}, headers: [] });
+  assert.deepEqual(f, { _tag: 'Request', id: '7', tag: 'orchestration.subscribeShell', payload: {}, headers: [] });
   assert.equal(F.encode(f), JSON.stringify(f));
 });
 
 test('the keepalive and acknowledgement frames match the wire shapes', () => {
   assert.deepEqual(F.pingFrame(), { _tag: 'Ping' });
   assert.deepEqual(F.pongFrame(), { _tag: 'Pong' });
-  assert.deepEqual(F.ackFrame(3), { _tag: 'Ack', requestId: 3 });
-  assert.deepEqual(F.interruptFrame(3), { _tag: 'Interrupt', requestId: 3 });
+  assert.deepEqual(F.ackFrame(3), { _tag: 'Ack', requestId: '3' });
+  assert.deepEqual(F.interruptFrame(3), { _tag: 'Interrupt', requestId: '3' });
   assert.deepEqual(F.eofFrame(), { _tag: 'Eof' });
 });
 
@@ -31,7 +31,7 @@ test('decodeFrame ignores anything that is not a tagged JSON object', () => {
 
 test('classify sorts a Chunk, Exit, Defect and Ping; unknown tags are "other"', () => {
   assert.deepEqual(F.classify({ _tag: 'Chunk', requestId: 1, values: [{ kind: 'synchronized' }] }),
-    { type: 'chunk', requestId: 1, values: [{ kind: 'synchronized' }] });
+    { type: 'chunk', requestId: '1', values: [{ kind: 'synchronized' }] });
   assert.equal(F.classify({ _tag: 'Exit', requestId: 1, exit: { _tag: 'Success', value: { sequence: 3 } } }).type, 'exit');
   assert.equal(F.classify({ _tag: 'Defect', requestId: 1 }).type, 'defect');
   assert.equal(F.classify({ _tag: 'Ping' }).type, 'ping');
@@ -220,7 +220,7 @@ test('messageDispatchCommand fills the required fields with the defaults the des
 test('dispatchRequestFrame wraps a command as dispatchCommand', () => {
   const f = F.dispatchRequestFrame(9, { type: 'run.interrupt', commandId: 'c', threadId: 't', runId: 'r' });
   assert.equal(f._tag, 'Request');
-  assert.equal(f.id, 9);
+  assert.equal(f.id, '9');
   assert.equal(f.tag, 'orchestration.dispatchCommand');
   assert.equal(f.payload.type, 'run.interrupt');
 });
