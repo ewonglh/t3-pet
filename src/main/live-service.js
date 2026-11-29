@@ -4,8 +4,13 @@
 //
 // The source is rebuilt when the pairing changes (a new token, or unpairing), because the token is
 // read once at start. T3PET_T3_TOKEN, for a test run, is used when it is set and is never saved.
+//
+// What the user pastes is a pairing token (a one-time bootstrap credential). It is exchanged once
+// for an access token (src/status/token-exchange.js, #95), and only the access token is stored.
 'use strict';
 const { createStatusSource, createLiveStatusSource, createPairedStatusSource } = require('../status');
+const { toAccessToken: realToAccessToken } = require('../status/token-exchange');
+const { baseUrlFromEnv } = require('../status/live-source');
 const { createTokenStore } = require('./token-store');
 
 // status: 'not paired' | 'connecting' | 'connected' | 'failed'. What the settings window shows. It
@@ -25,7 +30,40 @@ function tokenFromInput(raw) {
   try { return decodeURIComponent(m[1]).trim(); } catch { return ''; }
 }
 
-function createLiveService({ userDataPath, safeStorage, log = console.log, pollMs = 1000, env = process.env }) {
+// The T3 server a pasted pairing link points at (its http(s) origin), or '' for a bare token or a
+// t3code:// link. A link from T3 Code's Sharing & access names the server that minted it, which
+// need not be the default local port. Pure.
+function serverFromInput(raw) {
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  try {
+    const u = new URL(text);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : '';
+  } catch { return ''; }
+}
+
+// What the encrypted file holds: { token, server }. An older file holds the bare token.
+function packPairing(token, server) { return JSON.stringify({ token, server }); }
+function unpackPairing(text, fallbackServer) {
+  if (!text) return { token: '', server: fallbackServer };
+  try {
+    const v = JSON.parse(text);
+    if (v && typeof v.token === 'string') return { token: v.token, server: typeof v.server === 'string' && v.server ? v.server : fallbackServer };
+  } catch { /* an older file: the bare token */ }
+  return { token: text, server: fallbackServer };
+}
+
+// The message the settings window shows when pairing fails. Never contains the token.
+function pairError(e) {
+  return e && e.kind === 'network'
+    ? 'Could not reach T3 Code. Make sure it runs.'
+    : 'T3 Code refused this token. Create a new pairing link.';
+}
+
+// toAccessToken: (value, server) => Promise<access token>; replaced in tests so nothing touches the
+// network.
+function createLiveService({ userDataPath, safeStorage, log = console.log, pollMs = 1000, env = process.env, toAccessToken }) {
+  const baseUrl = baseUrlFromEnv(env);
+  const exchange = toAccessToken || ((value, server) => realToAccessToken({ baseUrl: server, value }));
   const store = createTokenStore({
     file: require('node:path').join(userDataPath, 't3-token.bin'),
     crypto: {
@@ -35,8 +73,12 @@ function createLiveService({ userDataPath, safeStorage, log = console.log, pollM
     },
   });
 
-  const envToken = typeof env.T3PET_T3_TOKEN === 'string' ? env.T3PET_T3_TOKEN.trim() : '';
-  let token = envToken || ''; // from a test run's env var, or the encrypted store (read on first use)
+  const envRaw = typeof env.T3PET_T3_TOKEN === 'string' ? env.T3PET_T3_TOKEN : '';
+  const envToken = tokenFromInput(envRaw);
+  const envServer = serverFromInput(envRaw) || baseUrl;
+  let envAccess = ''; // the env token after its exchange (memory only)
+  let token = null; // the stored access token, read on first use
+  let server = baseUrl; // the T3 server the stored token belongs to
   let viaEnv = !!envToken;
   let phase = 'off';
   let source = null; // the FallbackStatusSource the app uses
@@ -44,14 +86,31 @@ function createLiveService({ userDataPath, safeStorage, log = console.log, pollM
   const handlers = { activity: new Set(), runCompleted: new Set(), mode: new Set(), pairing: new Set(), source: new Set() };
 
   function currentToken() {
-    if (viaEnv) return envToken;
-    if (token === null) token = store.read();
+    if (viaEnv) return envAccess;
+    if (token === null) ({ token, server } = unpackPairing(store.read() || '', baseUrl));
     return token;
   }
+  function currentServer() { currentToken(); return viaEnv ? envServer : server; }
 
   function state() {
+    if (viaEnv && !envAccess) return pairingState({ paired: true, phase: phase === 'failed' ? 'failed' : 'connecting', viaEnv });
     const t = currentToken();
     return pairingState({ paired: !!t, phase: t ? phase : 'off', viaEnv });
+  }
+
+  // A test run's T3PET_T3_TOKEN: exchanged once at start, then used for this run only.
+  async function exchangeEnvToken() {
+    try {
+      log(`[t3-live] pairing with ${envServer}`);
+      envAccess = await exchange(envToken, envServer);
+      build();
+      source.start();
+      log('[t3-live] paired for this run');
+    } catch (e) {
+      phase = 'failed';
+      log(`[t3-live] pairing failed: ${e && e.message ? e.message : 'unknown error'}`);
+    }
+    announce();
   }
 
   function announce() { for (const h of handlers.pairing) h(state()); }
@@ -62,7 +121,7 @@ function createLiveService({ userDataPath, safeStorage, log = console.log, pollM
     phase = 'off';
     const poller = createStatusSource({ intervalMs: pollMs, log });
     const t = currentToken();
-    live = t ? createLiveStatusSource({ token: t, log }) : null;
+    live = t ? createLiveStatusSource({ token: t, baseUrl: currentServer(), log }) : null;
     source = createPairedStatusSource({ poller, live, log });
     source.onActivityChange((s) => { for (const h of handlers.activity) h(s); });
     source.onRunCompleted((r) => { for (const h of handlers.runCompleted) h(r); });
@@ -77,7 +136,11 @@ function createLiveService({ userDataPath, safeStorage, log = console.log, pollM
 
   return {
     // The StatusSource the app drives.
-    start() { build(); source.start(); },
+    start() {
+      build();
+      source.start();
+      if (viaEnv && !envAccess) exchangeEnvToken();
+    },
     stop() { if (source) source.stop(); },
     source: () => source,
     setInterval: (ms) => source && source.setInterval(ms),
@@ -97,15 +160,26 @@ function createLiveService({ userDataPath, safeStorage, log = console.log, pollM
     interrupt: (args) => source.interrupt(args),
     dispatch: (args) => source.dispatch(args),
 
-    // Save a pasted token or pairing link (see tokenFromInput), encrypted, and reconnect. Returns { state, saved }; a save that could
-    // not be encrypted is reported, not pretended. The token itself is never returned.
-    pair(raw) {
+    // Pair with a pasted token or pairing link (see tokenFromInput): exchange it for an access token,
+    // save that encrypted, and reconnect. Resolves to { state, saved, error? }; a refused token or a
+    // save that could not be encrypted is reported, not pretended. No token is ever returned.
+    async pair(raw) {
       const value = tokenFromInput(raw);
       if (!value) return { state: state(), saved: false, error: 'Enter a token.' };
       if (value.length > 4000 || /\s/.test(value)) return { state: state(), saved: false, error: 'That does not look like a token.' };
-      if (!store.write(value)) return { state: state(), saved: false, error: 'Could not save the token securely on this computer.' };
+      const target = serverFromInput(raw) || baseUrl;
+      let access;
+      try {
+        log(`[t3-live] pairing with ${target}`);
+        access = await exchange(value, target);
+      } catch (e) {
+        log(`[t3-live] pairing failed: ${e && e.message ? e.message : 'unknown error'}`);
+        return { state: state(), saved: false, error: pairError(e) };
+      }
+      if (!store.write(packPairing(access, target))) return { state: state(), saved: false, error: 'Could not save the token securely on this computer.' };
       viaEnv = false;
-      token = value;
+      token = access;
+      server = target;
       build();
       source.start();
       phase = 'connecting';
@@ -116,7 +190,9 @@ function createLiveService({ userDataPath, safeStorage, log = console.log, pollM
     // Forget the token: delete the file and go back to the database poller alone.
     unpair() {
       viaEnv = false;
+      envAccess = '';
       token = '';
+      server = baseUrl;
       store.remove();
       build();
       source.start();
@@ -127,4 +203,4 @@ function createLiveService({ userDataPath, safeStorage, log = console.log, pollM
   };
 }
 
-module.exports = { createLiveService, pairingState, tokenFromInput };
+module.exports = { createLiveService, pairingState, tokenFromInput, serverFromInput, packPairing, unpackPairing, pairError };
