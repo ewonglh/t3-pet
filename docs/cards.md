@@ -5,10 +5,11 @@ Each T3 thread with a finished turn gets one card in the stack beyond the pill, 
 ## When the pill and cards show
 
 - **At rest** (not hovering): the pill, while a thread is running or waiting, or a card is unread. Its bell shows the state: an amber alert while a thread waits on you, a spinner while one is working (still, with reduced motion), otherwise the bell. The unread count sits on it either way. With nothing running and nothing unread, the pet stands alone.
-- **Hovering** the pet shows the pill, if it is not already up.
-- **The bell** opens the stack beyond the pill. Only the bell does; hovering never does. The pill sits next to the pet and does not move; the cards grow away from it (upwards when the stack is above the pet, downwards when it is below).
+- **Hovering** the pet shows the pill, if it is not already up. Hovering never opens the stack, and never closes one.
+- **The bell** opens the stack beyond the pill and closes it again. Open or closed stays as you left it: move the pointer off the pet and come back and it is still open; close it and hovering leaves it closed (#101). The pill sits next to the pet and does not move; the cards grow away from it (upwards when the stack is above the pet, downwards when it is below).
+- **An important update opens the stack on its own**: a thread that newly completes or fails, or that newly starts waiting on you, opens it with that thread's card at the front, with no hover. A working thread does not. Only what happens while the pet is running counts: the runs replayed at start-up (the last 24 hours) and a thread that was already waiting when it started never open it. Close it with the bell and it stays closed until the next such update.
 - Only the pill's Open button and the cards open T3 Code. Clicking the pet is a poke, nothing more. Open T3 Code brings the app forward as it is, without changing the thread on screen.
-- While the pet is **carried** (#60), the stack folds away and the pill comes along, staying in reach next to the pet and on screen at the edges. Its buttons ignore clicks until the pet is put down, the release included, so a drag never presses one by accident.
+- While the pet is **carried** (#60), the stack folds away and the pill comes along, staying in reach next to the pet and on screen at the edges. It comes back as it was when the pet is put down: open stays open. Its buttons ignore clicks until the pet is put down, the release included, so a drag never presses one by accident.
 
 ## The live card
 
@@ -50,7 +51,7 @@ Provider and project names from the mockups are not shown yet, because the data 
 - Clicking the front card opens its thread in T3 Code, brings T3 Code to the front, and marks the card read. (On Windows the overlay takes focus for a moment so T3 Code is allowed to come forward; see `lendForeground` in `src/main.js`.)
 - Known limit: T3 Code switches to the thread only once its window becomes the active window. A tiling window manager such as GlazeWM can stop that, so the click shows T3 Code but leaves it on the old thread. With the window manager turned off, every click opens the right thread. If you use one, let T3 Code take focus when another app asks (#55).
 - The x on the front card dismisses it. You can also **swipe the front card sideways**: past about 96px (or a quick flick) it dismisses like the x; a short drag springs back. The x stays for anyone who prefers a click. Dismissing is local: it hides the card and keeps it hidden after a restart, but it does not settle the thread in T3 Code (that needs the live connection, see `docs/live-data.md`).
-- A new run arriving while the stack is open goes to the front.
+- A new run arriving while the stack is open goes to the front, and an important update opens the stack with its card in front (see "When the pill and cards show").
 
 ## Unread count
 
