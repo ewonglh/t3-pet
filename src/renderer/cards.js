@@ -305,6 +305,14 @@
       this.host.changed();
     }
 
+    // Bring a card to the front by id (#101: an important update opens the stack on it). A null id,
+    // or one that is not in the deck, goes to the first card, which is the live one.
+    focus(id) {
+      const at = id == null ? 0 : this.cards.findIndex((c) => c.id === id);
+      this.cur = at < 0 ? 0 : at;
+      this.render();
+    }
+
     // Down (d = +1) to the older cards, Up (d = -1) back to newer. The ends stop; see V.stepIndex.
     step(d) { this.go(V.stepIndex(this.cur, d, this.cards.length)); }
 

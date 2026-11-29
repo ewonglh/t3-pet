@@ -91,6 +91,14 @@
       this.leaveTimer = 0;
       this.unread = 0;
       this.view = 'none';
+      // #101: the cards the shell already had, and when it started watching them. The first list is
+      // the baseline, so the runs replayed at start-up never open the stack. `since` is set when the
+      // first list arrives: a run that has just finished carries a completedAt after it.
+      this.seen = null;
+      this.since = 0;
+      // #101: the first status is the baseline too. A thread already waiting when the pet starts
+      // was not a new event, so it must not open the stack.
+      this.statusSeen = false;
       this.list = []; // completed cards from the main process
       this.live = null; // the live card, or null
       this.ending = null; // { live, ids, timer }: a live card waiting to turn into its completed card
@@ -203,7 +211,7 @@
       // A swipe can carry the pointer off the shell; the window must stay clickable for the
       // release, so the shell keeps the leave timer from firing and does not close mid-drag (#58).
       if (this.cardSwiping) return;
-      if (this.view === 'none') { this.overStack = false; this.updateKeys(); return; }
+      if (this.view === 'none') { this.overShell = false; this.overStack = false; this.updateKeys(); return; }
       const over = this.overShellAt(x, y);
       if (over !== this.overShell) { this.overShell = over; this.update(); }
       // The keys are live only over the open stack (pet, pill or cards), never over the bare pill.
@@ -255,8 +263,6 @@
       else if (effect === 'settle') this.cards.dismiss(this.cards.cur);
     }
 
-    hide() { this.set('hide'); }
-
     // Whether the live socket is connected (#25): Stop and the follow-up field exist only then.
     setCanCommand(on) { this.cards.setCanCommand(on); }
 
@@ -273,7 +279,22 @@
         if (list.some((c) => c.thread === thread && !h.ids.has(c.id))) this.release(thread);
       }
       this.setUnread(list.filter((c) => !c.read).length);
+      // #101: a thread that has just completed or failed opens the stack, with its card in front.
+      // The first list is only the baseline: what was there at start-up is not news.
+      const fresh = this.seen ? L.newCardId(this.seen, list, this.since) : null;
+      this.seen = new Set(list.map((c) => c.id));
+      if (!this.since) this.since = Date.now();
       this.refresh();
+      if (fresh) this.wake(fresh);
+    }
+
+    // #101: open the stack on an important update, with the card `id` at the front (null: the live
+    // card, which leads the deck). The user can still close it with the bell, and it stays closed
+    // until the next such update.
+    wake(id) {
+      this.cards.focus(id);
+      this.set('wake');
+      this.update();
     }
 
     // live: { state, title, more, thread } or null, from the status.
@@ -298,6 +319,10 @@
       }
       this.labelBell();
       this.refresh();
+      // #101: a thread that has just started waiting on you opens the stack; a working one never
+      // does. The first status is the baseline: a thread already waiting at start-up is not news.
+      if (this.statusSeen && L.liveStartedWaiting(prev, this.live)) this.wake(null);
+      this.statusSeen = true;
     }
 
     endHandoff() {
@@ -338,18 +363,24 @@
     frame() { this.updateView(); if (this.view !== 'none') this.place(); }
 
     // ---- internals ---------------------------------------------------------------------
+    // The pointer decides only the pill's hover and whether the shell takes clicks (#101). It never
+    // opens or closes the stack: see nextState. While the stack is open the pet is on hold, so it
+    // neither moves away under the pointer nor chases the cursor.
     update() {
       const over = this.overPet || this.overShell;
       if (this.pet.drag) {
-        // Being carried (#60): the stack folds away and the pill comes along, so its buttons are
-        // in reach. It is not a hover state, so leaving it does not start a leave timer.
-        this.set('hide');
-        this.overStack = false; this.updateKeys(); // and no keys, even if the shell did not change
+        // Being carried (#60): the stack folds to the pill while the pet is in the air, and comes
+        // back as it was when it is put down. The state is left alone (view() shows only the pill
+        // while carrying), so an open stack is still open afterwards. No keys while carried.
+        this.overStack = false; this.updateKeys();
       } else if (over) {
         clearTimeout(this.leaveTimer); this.leaveTimer = 0;
         this.set('enter');
-      } else if (this.state !== 'idle' && !this.leaveTimer) {
-        this.leaveTimer = setTimeout(() => { this.leaveTimer = 0; this.set('leave'); }, L.LEAVE_MS);
+      } else if (this.leaveTimer || this.state === 'hovered') {
+        // Leaving folds a hovered pill away, after a grace period so the pointer can cross the gap
+        // between the pet and the pill. An open stack stays open: the user opened it, so only the
+        // bell (or an important update's own state) changes that (#101).
+        if (!this.leaveTimer) this.leaveTimer = setTimeout(() => { this.leaveTimer = 0; this.set('leave'); }, L.LEAVE_MS);
       }
       this.host.setClickable(this.overPet || (this.view !== 'none' && this.overShell));
     }
@@ -392,9 +423,9 @@
       this.place();
     }
 
-    // The pet was put down (#60). While it was carried its state was 'hide' (idle) with the pill
-    // following it; now the pointer decides again, so a pointer still on the pet brings the pill's
-    // hover state back, and a pointer away starts the normal leave timer.
+    // The pet was put down (#60). The state was left alone while it was carried, so an open stack
+    // is still open (view() shows it again); a hovered pill comes back if the pointer is still on
+    // the pet, and the pointer away otherwise starts the normal leave timer.
     dragEnd() { this.update(); }
 
     // The bell doubles as the status light: an amber alert while a thread waits on you, a spinner

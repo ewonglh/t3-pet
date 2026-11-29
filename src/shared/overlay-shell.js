@@ -6,7 +6,13 @@
 //
 // The pill sits next to the pet and the stack grows beyond it, so the pill does not move when the
 // stack opens. When something is running or unread ("peek"), the pill shows at rest (its bell
-// shows the state). Only the bell opens the stack; hovering never does.
+// shows the state).
+//
+// Open or closed is the user's choice (#101). The bell toggles it, and that choice survives the
+// pointer leaving and coming back: a closed stack never opens on a hover, and an open one stays
+// open. The one exception is an important update (see newCardId and liveStartedWaiting): a thread
+// that newly completes, fails or starts waiting on you opens it, with that thread's card at the
+// front. A working thread never does.
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -21,16 +27,41 @@
   const CHIP = 26; // the room a single chip needs beyond the deck: a 22px chip and its 4px gap
   const GAP_CHIP = 4; // between the deck and the chips
 
-  // event: 'enter' (pointer over the pet or the shell), 'leave' (grace period over),
-  // 'toggle' (bell or chevron clicked), 'hide' (drag started, or anything that dismisses it).
+  // event: 'enter' (pointer over the pet or the shell), 'leave' (the pointer left both),
+  // 'toggle' (bell or chevron clicked), 'wake' (an important update: see newCardId and
+  // liveStartedWaiting). Open stays open and closed stays closed as the pointer comes and goes:
+  // 'leave' only folds a hovered pill away, and 'enter' never opens the stack. Only the bell
+  // toggles it, and only a wake opens it.
   function nextState(state, event) {
     switch (event) {
       case 'enter': return state === 'idle' ? 'hovered' : state;
       case 'toggle': return state === 'hovered' ? 'expanded' : state === 'expanded' ? 'hovered' : state;
-      case 'leave':
-      case 'hide': return 'idle';
+      case 'wake': return 'expanded';
+      case 'leave': return state === 'hovered' ? 'idle' : state;
       default: return state;
     }
+  }
+
+  // #101: which new card opens the stack. `list` is the cards from the main process, newest first;
+  // `prevIds` are the ids the shell already had; `since` is when it started watching. A card that
+  // was not there before and finished after `since` is a new event: a run that has just completed
+  // or failed. The replay at start-up (the last 24 hours) finished before `since`, so it never
+  // opens anything. Returns the card's id, or null.
+  function newCardId(prevIds, list, since) {
+    for (const c of list) {
+      if (!c || c.live || prevIds.has(c.id)) continue;
+      if (typeof c.completedAt === 'number' && c.completedAt > since) return c.id;
+    }
+    return null;
+  }
+
+  // #101: whether a status change means a thread newly started waiting on you. `prev` and `next`
+  // are the live card ({ state, thread }) or null. A thread that is working, and a thread that
+  // was already waiting, never open the stack; the switch to waiting does.
+  function liveStartedWaiting(prev, next) {
+    if (!next || next.state !== 'waiting') return false;
+    if (!prev) return true;
+    return prev.state !== 'waiting' || prev.thread !== next.thread;
   }
 
   // What to draw: 'none' (pet alone), 'pill', or 'deck' (pill plus stack). The pill stays up at
@@ -92,5 +123,5 @@
     return pill + gap + card + behind * step;
   }
 
-  return { STATES, GAP, MARGIN, LEAVE_MS, CHIP, GAP_CHIP, nextState, view, place, pillShift, chipSide, contains, reserveHeight };
+  return { STATES, GAP, MARGIN, LEAVE_MS, CHIP, GAP_CHIP, nextState, newCardId, liveStartedWaiting, view, place, pillShift, chipSide, contains, reserveHeight };
 });

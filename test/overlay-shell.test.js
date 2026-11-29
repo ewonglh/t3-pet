@@ -1,8 +1,10 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { nextState, view, place, pillShift, chipSide, contains, reserveHeight, CHIP, GAP_CHIP } = require('../src/shared/overlay-shell');
+const { nextState, newCardId, liveStartedWaiting, view, place, pillShift, chipSide, contains, reserveHeight, CHIP, GAP_CHIP } = require('../src/shared/overlay-shell');
 
+// #101: open or closed is the user's choice, and it survives the pointer coming and going. The bell
+// toggles it; leaving folds a hovered pill away; an important update (wake) opens it.
 test('state: hover shows the pill, the bell expands and collapses, leaving hides it', () => {
   assert.equal(nextState('idle', 'enter'), 'hovered');
   assert.equal(nextState('hovered', 'enter'), 'hovered');
@@ -10,12 +12,79 @@ test('state: hover shows the pill, the bell expands and collapses, leaving hides
   assert.equal(nextState('hovered', 'toggle'), 'expanded');
   assert.equal(nextState('expanded', 'toggle'), 'hovered');
   assert.equal(nextState('idle', 'toggle'), 'idle');
-  assert.equal(nextState('expanded', 'leave'), 'idle');
-  assert.equal(nextState('hovered', 'hide'), 'idle');
+  assert.equal(nextState('hovered', 'leave'), 'idle');
   assert.equal(nextState('hovered', 'nonsense'), 'hovered');
 });
 
+// #101 acceptance: open, leave and return: still open; closed, hover: stays closed.
+test('state: an open stack survives leaving; a closed one never opens on a hover', () => {
+  // The user opened it, the pointer leaves (after the grace period) and comes back.
+  assert.equal(nextState('expanded', 'leave'), 'expanded');
+  assert.equal(nextState('expanded', 'enter'), 'expanded');
+  // Closed: the pointer on the pet shows the pill and nothing more, however often it comes and goes.
+  assert.equal(nextState('idle', 'enter'), 'hovered');
+  assert.equal(nextState('hovered', 'enter'), 'hovered');
+  assert.equal(nextState('hovered', 'leave'), 'idle');
+  assert.equal(nextState('idle', 'leave'), 'idle');
+  // The bell closes it again, and then it is closed for good until the next update.
+  assert.equal(nextState('expanded', 'toggle'), 'hovered');
+  assert.equal(nextState('hovered', 'leave'), 'idle');
+});
 
+test('state: a wake opens the stack from any state', () => {
+  assert.equal(nextState('idle', 'wake'), 'expanded');
+  assert.equal(nextState('hovered', 'wake'), 'expanded');
+  assert.equal(nextState('expanded', 'wake'), 'expanded');
+});
+
+// #60: being carried folds it to the pill, and the state is left alone while the pet is in the air
+// (view() draws the pill), so an open stack is open again on the release. There is no 'hide' event
+// any more: the pointer no longer decides the open/closed choice.
+test('state: no event folds the stack to idle from open, so a release restores it', () => {
+  assert.equal(nextState('expanded', 'leave'), 'expanded');
+  assert.equal(nextState('expanded', 'nonsense'), 'expanded');
+  assert.equal(nextState('idle', 'enter'), 'hovered');
+});
+
+// #101: what opens the stack. A card that was not there before and finished after the shell
+// started watching is news; the replayed start-up list is not.
+test('newCardId: a newly completed or failed card is news, an old or already-seen one is not', () => {
+  const since = 1_000_000;
+  const seen = new Set(['old1']);
+  // A run that finished after the shell started watching, not in the previous list.
+  assert.equal(newCardId(seen, [{ id: 'new1', status: 'completed', completedAt: since + 5000 }], since), 'new1');
+  assert.equal(newCardId(seen, [{ id: 'new2', status: 'failed', completedAt: since + 1 }], since), 'new2');
+  // Still there, and already known: not news.
+  assert.equal(newCardId(seen, [{ id: 'old1', completedAt: since + 5000 }], since), null);
+  // A run finished before the shell started watching (the start-up replay): not news.
+  assert.equal(newCardId(seen, [{ id: 'past', completedAt: since - 1 }], since), null);
+  // A live card never opens it: it carries no completedAt, and a working thread is not news.
+  assert.equal(newCardId(seen, [{ id: 'live', live: true }], since), null);
+  // Nothing new at all.
+  assert.equal(newCardId(new Set(), [], since), null);
+});
+
+test('newCardId: the newest new card wins when more than one arrives at once', () => {
+  const since = 0;
+  const list = [
+    { id: 'a', completedAt: 20 },
+    { id: 'b', completedAt: 30 },
+    { id: 'c', completedAt: 10 },
+  ];
+  assert.equal(newCardId(new Set(), list, since), 'a'); // the list is newest first
+});
+
+// #101: a thread that starts waiting on you opens the stack; a working one never does, and neither
+// does a thread that was already waiting (a poll does not re-open a stack the user closed).
+test('liveStartedWaiting: only a fresh switch to waiting counts', () => {
+  assert.equal(liveStartedWaiting(null, { state: 'waiting', thread: 't1' }), true);
+  assert.equal(liveStartedWaiting({ state: 'working', thread: 't1' }, { state: 'waiting', thread: 't1' }), true);
+  assert.equal(liveStartedWaiting({ state: 'waiting', thread: 't1' }, { state: 'waiting', thread: 't2' }), true);
+  // A working thread, and a thread that was already waiting for you: not news.
+  assert.equal(liveStartedWaiting(null, { state: 'working', thread: 't1' }), false);
+  assert.equal(liveStartedWaiting({ state: 'waiting', thread: 't1' }, { state: 'waiting', thread: 't1' }), false);
+  assert.equal(liveStartedWaiting({ state: 'waiting', thread: 't1' }, null), false);
+});
 test('view: the pill shows at rest only when something is running or unread', () => {
   assert.equal(view('idle'), 'none');
   assert.equal(view('idle', { peek: true }), 'pill');
