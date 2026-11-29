@@ -52,9 +52,31 @@
     return { side: below ? 'below' : 'above', left, top: clamp(top, margin, Math.max(margin, h - height - margin)) };
   }
 
+  // How far the pill has to shift sideways inside the shell so that it lands where its own
+  // placement puts it. The shell is as wide as its widest row (the deck), and near a screen edge
+  // the shell is clamped, so a pill merely centred in it would slide when the stack opens (#61).
+  // Instead the pill is placed on its own, centred on the pet and clamped to the screen, exactly
+  // as when it is closed, and this is the difference from where centring would put it. Closed, the
+  // shell is the pill's own width and the shift is 0. The shift may be negative and the pill still
+  // stays inside the shell's box: both are clamped to the same margin, so the narrower pill sits
+  // inside the wider deck's box. That keeps the shell's own hit test covering the pill.
+  function pillShift({ box, w, left, width, pillWidth, margin = MARGIN }) {
+    const cx = (box.l + box.r) / 2;
+    const own = clamp(cx - pillWidth / 2, margin, Math.max(margin, w - pillWidth - margin));
+    return own - (left + (width - pillWidth) / 2);
+  }
+
   function contains(rect, x, y, pad = 0) {
     return !!rect && x >= rect.left - pad && x <= rect.right + pad && y >= rect.top - pad && y <= rect.bottom + pad;
   }
 
-  return { STATES, GAP, MARGIN, LEAVE_MS, nextState, view, place, contains };
+  // The shell's height when the stack is open, used to pick a side before it opens so it never
+  // flips mid-way: the pill, one gap, the deck (front card plus the peeking edges behind it), and
+  // the browse bar and its gap when there are two or more cards to step between (#61). The bar is
+  // its own row, never part of the pill, so the pill's width cannot change.
+  function reserveHeight({ pill = 38, gap = 4, card = 64, step = 7, behind = 3, nav = 0 } = {}) {
+    return pill + gap + card + behind * step + (nav ? gap + nav : 0);
+  }
+
+  return { STATES, GAP, MARGIN, LEAVE_MS, nextState, view, place, pillShift, contains, reserveHeight };
 });

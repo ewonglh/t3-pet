@@ -126,6 +126,7 @@
   --pet-h: calc(var(--pet-frame-h) * var(--pet-scale) * 1px);
   --pill-height: 38px;
   --pill-button: 30px;
+  --stack-nav-height: 26px;  /* the browse bar under the deck: 22px keycaps plus its border */
     --card-width: 384px;
   --card-height: 64px;
 

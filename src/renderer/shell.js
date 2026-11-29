@@ -30,6 +30,18 @@
     return b;
   }
 
+  // A keycap for the deck's browse bar (design/pet.css). Same size as an arrow hint in the
+  // mockups, so the bar reads as part of the deck rather than a second pill.
+  function keycap(label, iconId) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'keycap';
+    b.setAttribute('aria-label', label);
+    b.title = label;
+    b.appendChild(icon(iconId));
+    return b;
+  }
+
   const sep = () => {
     const s = document.createElement('span');
     s.className = 'pill__sep';
@@ -76,20 +88,26 @@
       this.badge.hidden = true;
       this.bellBtn.appendChild(this.badge);
       this.gearBtn = button('Settings', 'settings');
-      // Card arrows and "n / total": shown in the pill only while the stack is open (shell.css)
-      // and there are two or more cards, so they cost no height of their own.
-      this.nav = document.createElement('span');
-      this.nav.className = 'pill__nav';
+      this.pill.append(this.openBtn, sep(), this.bellBtn, sep(), this.gearBtn);
+
+      // Card arrows and "n / total" go in their own slim bar at the far end of the deck, never in
+      // the pill (#61): the pill keeps one width, so the bell stays exactly where it was with the
+      // stack open or closed. The bar is the column's last row, so it lands under the deck below
+      // the pet and above it when the shell flips. Hidden for fewer than two cards.
+      this.nav = document.createElement('div');
+      this.nav.className = 'stack-nav';
       this.nav.setAttribute('role', 'group');
       this.nav.setAttribute('aria-label', 'Browse completed threads');
-      this.prevBtn = button('Previous card', 'arrow-up');
+      this.prevBtn = keycap('Previous card', 'arrow-up');
+      this.keysLive = document.createElement('span');
+      this.keysLive.className = 'stack-nav__live';
+      this.keysLive.setAttribute('aria-hidden', 'true');
       this.count = document.createElement('span');
-      this.count.className = 'pill__count';
+      this.count.className = 'stack-nav__count';
       this.count.setAttribute('aria-live', 'polite');
-      this.nextBtn = button('Next card', 'arrow-down');
-      this.nav.append(sep(), this.prevBtn, this.count, this.nextBtn);
+      this.nextBtn = keycap('Next card', 'arrow-down');
+      this.nav.append(this.prevBtn, this.keysLive, this.count, this.nextBtn);
       this.nav.hidden = true;
-      this.pill.append(this.openBtn, sep(), this.bellBtn, sep(), this.gearBtn, this.nav);
 
       this.stack = document.createElement('div');
       this.stack.className = 't3-shell__stack';
@@ -113,7 +131,7 @@
         },
       });
 
-      this.el.append(this.pill, this.stack); // pill first: next to the pet (column-reverse above it)
+      this.el.append(this.pill, this.stack, this.nav); // pill first: next to the pet (column-reverse above it)
       root.appendChild(this.el);
 
       this.openBtn.addEventListener('click', () => this.host.openApp());
@@ -322,20 +340,31 @@
     place() {
       if (this.view === 'none') return;
       const box = this.pet.petBox(true);
+      const width = this.el.offsetWidth;
       const p = L.place({
         box, w: this.pet.w, h: this.pet.h,
-        width: this.el.offsetWidth, height: this.el.offsetHeight, reserve: this.reserve(),
+        width, height: this.el.offsetHeight, reserve: this.reserve(),
       });
       if (this.el.dataset.side !== p.side) { this.el.dataset.side = p.side; this.labelBell(); }
       this.el.style.transform = `translate3d(${Math.round(p.left)}px,${Math.round(p.top)}px,0)`;
+      // Keep the pill where its own placement puts it, however wide the deck makes the shell, so
+      // opening the stack never moves its buttons, even at a screen edge (#61).
+      const shift = L.pillShift({ box, w: this.pet.w, left: p.left, width, pillWidth: this.pill.offsetWidth });
+      this.pill.style.transform = shift ? `translate3d(${Math.round(shift)}px,0,0)` : '';
     }
 
-    // Height when expanded: pill, gap, and the deck (front card plus the peeking edges). The card
-    // arrows are in the pill, so they add nothing.
+    // Height when expanded: pill, gap, the deck, and the browse bar and its gap when there are two
+    // or more cards. The bar is a sibling row, not part of the pill (#61).
     reserve() {
       const css = getComputedStyle(this.el);
       const num = (name, fallback) => parseFloat(css.getPropertyValue(name)) || fallback;
-      return num('--pill-height', 38) + (parseFloat(css.rowGap) || 4) + num('--card-height', 64) + 3 * num('--stack-step-y', 7);
+      return L.reserveHeight({
+        pill: num('--pill-height', 38),
+        gap: parseFloat(css.rowGap) || 4,
+        card: num('--card-height', 64),
+        step: num('--stack-step-y', 7),
+        nav: this.nav.hidden ? 0 : num('--stack-nav-height', 26),
+      });
     }
   }
 
