@@ -49,7 +49,7 @@ Provider and project names from the mockups are not shown yet, because the data 
 - Scrolling over the open stack or pill also steps through the cards: down for older, up for newer. One mouse-wheel notch is one card; trackpad scrolling adds up to a step and is paced so a fling does not race through the deck.
 - Clicking the front card opens its thread in T3 Code, brings T3 Code to the front, and marks the card read. (On Windows the overlay takes focus for a moment so T3 Code is allowed to come forward; see `lendForeground` in `src/main.js`.)
 - Known limit: T3 Code switches to the thread only once its window becomes the active window. A tiling window manager such as GlazeWM can stop that, so the click shows T3 Code but leaves it on the old thread. With the window manager turned off, every click opens the right thread. If you use one, let T3 Code take focus when another app asks (#55).
-- The x on the front card dismisses it.
+- The x on the front card dismisses it. You can also **swipe the front card sideways**: past about 96px (or a quick flick) it dismisses like the x; a short drag springs back. The x stays for anyone who prefers a click. Dismissing is local: it hides the card and keeps it hidden after a restart, but it does not settle the thread in T3 Code (that needs the live connection, see `docs/live-data.md`).
 - A new run arriving while the stack is open goes to the front.
 
 ## Unread count

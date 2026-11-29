@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createCardStore, KEEP_MS } = require('../src/main/cards');
-const { relTime, depth, keepFront, stepIndex, keyEffect, wheelStepper, withLive } = require('../src/shared/card-view');
+const { relTime, depth, keepFront, stepIndex, keyEffect, swipeOutcome, wheelStepper, withLive } = require('../src/shared/card-view');
 
 const H = 3600 * 1000;
 const NOW = 1_800_000_000_000;
@@ -223,4 +223,23 @@ test('view: every running or waiting thread hides its older card, not only the l
   // nothing live, but a just-finished thread's old card is held back until its new one arrives
   assert.deepEqual(withLive(list, null, new Set(['r1'])).map((c) => c.id), ['r2', 'r3']);
   assert.equal(withLive(list, null, new Set()), list);
+});
+
+// Swipe to dismiss (#58): past 96px (either side), or a flick of 0.6px/ms in the direction of
+// travel, dismisses; otherwise the card snaps back.
+test('swipeOutcome: distance and flick decide dismiss or snap', () => {
+  assert.equal(swipeOutcome({ x: 0, vx: 0 }), 'snap');
+  assert.equal(swipeOutcome({ x: 40, vx: 0 }), 'snap');
+  assert.equal(swipeOutcome({ x: 95, vx: 0 }), 'snap');
+  assert.equal(swipeOutcome({ x: 96, vx: 0 }), 'dismiss');
+  assert.equal(swipeOutcome({ x: 160, vx: 0 }), 'dismiss');
+  assert.equal(swipeOutcome({ x: -160, vx: 0 }), 'dismiss');
+  // A quick flick dismisses even under the distance, but only the way it was thrown, and only if
+  // it actually moved at least half the threshold (a twitch must not dismiss).
+  assert.equal(swipeOutcome({ x: 60, vx: 0.9 }), 'dismiss');
+  assert.equal(swipeOutcome({ x: -60, vx: -0.9 }), 'dismiss');
+  assert.equal(swipeOutcome({ x: 30, vx: 0.9 }), 'snap'); // fast, but barely moved
+  assert.equal(swipeOutcome({ x: 30, vx: -0.9 }), 'snap'); // flicked back the other way
+  assert.equal(swipeOutcome({ x: 0, vx: 0.9 }), 'snap'); // no travel
+  assert.equal(swipeOutcome({ x: 60, vx: 0.3 }), 'snap'); // moved but too slow
 });

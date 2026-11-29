@@ -200,8 +200,9 @@
 .stack .card {
   position: absolute; top: 0; left: 0; transform-origin: 50% 0;
   --d: 0;
+  --swipe-x: 0px; /* sideways offset while a swipe is in progress (#58) */
   /* --stack-dir: 1 peeks downwards (default), -1 upwards (the overlay, when it sits above the pet) */
-  transform: translateY(calc(var(--d) * var(--stack-step-y) * var(--stack-dir, 1))) scale(calc(1 - var(--d) * var(--stack-step-scale)));
+  transform: translateX(var(--swipe-x)) translateY(calc(var(--d) * var(--stack-step-y) * var(--stack-dir, 1))) scale(calc(1 - var(--d) * var(--stack-step-scale)));
   opacity: calc(1 - var(--d) * var(--stack-step-fade));
   z-index: calc(10 - var(--d));
   transition: transform var(--dur-move) var(--ease-out), opacity var(--dur-fade) linear, background var(--dur-fast) linear;
@@ -224,6 +225,23 @@
 .stack .card[data-d="enter"] { --d: 0; opacity: 0; transform: translateY(calc(var(--stack-travel) * -1 * var(--stack-dir, 1))) scale(0.98); }
 /* Dismissed */
 .stack .card[data-d="leaving"] { --d: 0; opacity: 0; transform: translateY(calc(-6px * var(--stack-dir, 1))) scale(0.98); pointer-events: none; z-index: 20; }
+
+/* Swipe to dismiss (#58). While the card follows the pointer it must not also transition its
+   transform back, or it would lag; a flick past the threshold slides it fully off the way it was
+   thrown, then it is removed. The threshold is SWIPE_DISMISS_PX in src/renderer/cards.js. */
+.stack .card.is-swiping { transition: none; z-index: 21; }
+.stack .card.is-armed { opacity: 0.82; } /* past the threshold: dim a touch, "let go to dismiss" */
+.stack .card.is-springing { transition: transform var(--dur-move) var(--ease-out); }
+.stack .card[data-d="swiped"] {
+  --d: 0; opacity: 0; pointer-events: none; z-index: 22;
+  transform: translateX(calc(var(--swipe-dir, 1) * 120%)) rotate(calc(var(--swipe-dir, 1) * 4deg)) scale(0.96);
+  transition: transform var(--dur-move) var(--ease-out), opacity var(--dur-fade) linear;
+}
+/* Reduced motion: no slide, only a fade. */
+@media (prefers-reduced-motion: reduce) {
+  .stack .card[data-d="swiped"] { transform: none; transition: opacity var(--dur-fade) linear; }
+}
+:root[data-motion="reduce"] .stack .card[data-d="swiped"] { transform: none; transition: opacity var(--dur-fade) linear; }
 
 /* Browse bar: the card arrows and "n / total", a slim glass bar at the far end of the deck (it is
    never in the pill, so the bell cannot move; #61). The keycaps are the arrow hints from the

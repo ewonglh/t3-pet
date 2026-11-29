@@ -79,6 +79,20 @@
     };
   }
 
+  // A swipe's outcome from its final distance and velocity (#58). `x` is the horizontal travel in
+  // px (signed), `vx` the smoothed velocity in px/ms. Dismisses when the drag went at least
+  // `distance` px, or when it was a flick of at least `flick` px/ms the same way it travelled and
+  // the card still moved at least `minFlickTravel` px (so a twitch cannot dismiss). Otherwise it
+  // snaps back. The card's own dismiss (the x) is the non-gesture path.
+  const SWIPE_DISMISS_PX = 96;
+  const SWIPE_FLICK_PX_PER_MS = 0.6;
+  const SWIPE_FLICK_MIN_PX = 48;
+  function swipeOutcome({ x = 0, vx = 0, distance = SWIPE_DISMISS_PX, flick = SWIPE_FLICK_PX_PER_MS, minFlickTravel = SWIPE_FLICK_MIN_PX } = {}) {
+    if (Math.abs(x) >= distance) return 'dismiss';
+    if (Math.abs(x) >= minFlickTravel && Math.abs(vx) >= flick && Math.sign(vx) === Math.sign(x)) return 'dismiss';
+    return 'snap';
+  }
+
   // The deck: the live card (if any) at the front, then the completed cards. A thread that is
   // running or waiting hides its older card: the live one, and every other active thread in
   // live.threads (the ones counted in "+N more"). held: ids of cards to keep hidden for now, for a
@@ -95,5 +109,5 @@
     return [{ id: LIVE_ID, live: true, state: live.state, title: live.title || '', more: live.more || 0, subagents: live.subagents || 0, thread: live.thread || null }, ...rest];
   }
 
-  return { BEHIND, LIVE_ID, relTime, depth, keepFront, stepIndex, keyEffect, wheelStepper, withLive };
+  return { BEHIND, LIVE_ID, SWIPE_DISMISS_PX, SWIPE_FLICK_PX_PER_MS, SWIPE_FLICK_MIN_PX, relTime, depth, keepFront, stepIndex, keyEffect, swipeOutcome, wheelStepper, withLive };
 });
