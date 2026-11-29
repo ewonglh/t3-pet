@@ -63,6 +63,14 @@
             <div class="row__text"><div class="row__label" id="l-follow">Follow the pointer</div><p class="row__hint">The pet walks towards your cursor. Off, it stays where it is put.</p></div>
             <div class="row__ctl"><button class="switch" role="switch" aria-checked="false" aria-labelledby="l-follow" type="button" id="follow"></button></div>
           </div>
+          <div class="row" data-setting="display">
+            <div class="row__text"><div class="row__label" id="l-display">Display</div><p class="row__hint">Which screen the pet moves to. It always stays whole on one screen.</p></div>
+            <div class="row__ctl"><div class="seg" role="radiogroup" aria-labelledby="l-display" id="display-seg">
+              <button type="button" role="radio" aria-checked="true" data-display="cursor">Cursor</button>
+              <button type="button" role="radio" aria-checked="false" data-display="window">Active window</button>
+              <button type="button" role="radio" aria-checked="false" data-display="never">Never</button>
+            </div></div>
+          </div>
           <div class="row" data-setting="poll">
             <div class="row__text"><div class="row__label" id="l-poll">Check for finished runs every</div><p class="row__hint" id="poll-hint">Cards appear within about a second.</p></div>
             <div class="row__ctl"><div class="seg" role="radiogroup" aria-labelledby="l-poll" id="poll">
