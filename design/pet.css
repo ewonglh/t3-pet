@@ -8,6 +8,12 @@
   stroke-linecap: round; stroke-linejoin: round;
 }
 
+/* Screen-reader-only text: on screen it is nothing, to a reader it is a line. */
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+  clip-path: inset(50%); overflow: hidden; white-space: nowrap;
+}
+
 .glass {
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
@@ -257,7 +263,7 @@
 .menu__check .icon { width: 16px; height: 16px; }
 .menu__hint { flex: none; margin-left: auto; font-size: 11px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .menu__item:hover, .menu__item.is-hover { background: var(--control-surface-hover); }
-.menu__item:focus-visible, .menu__item.is-focus { outline: none; background: var(--control-surface-hover); box-shadow: inset 0 0 0 2px var(--ring); }
+.menu__item:focus-visible, .menu__item.is-focus { outline: none; background: var(--control-surface-hover); box-shadow: inset 0 0 0 2px var(--accent-glass); }
 .menu__item[aria-expanded="true"] { background: var(--control-surface-hover); }
 .menu__item:hover .icon, .menu__item.is-focus .icon, .menu__item:focus-visible .icon { color: var(--foreground); }
 .menu__sep { height: 1px; margin: 4px 6px; background: var(--border); list-style: none; }

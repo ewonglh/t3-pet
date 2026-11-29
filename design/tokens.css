@@ -61,6 +61,9 @@
   --primary: #1b4ed8;                       /* [palette] accent */
   --primary-foreground: #ffffff;
   --ring: var(--primary);
+  /* Accent that stays legible as text or a thin ring on the frosted glass over any wallpaper. Light
+     glass is pale, so the palette accent already clears 4.5:1 (5.1:1 on black glass); it is the same. */
+  --accent-glass: var(--primary);
 
   /* Status [T3] */
   --success: #10b981;                       /* emerald-500 */
@@ -131,8 +134,12 @@
   --stack-step-scale: 0.02;
   --stack-step-fade: 0.22;
   --stack-travel: 10px;     /* shuffle travel when a card leaves or enters */
+}
 
-  /* Motion. Durations split by kind so reduced motion can zero the movement but keep fades. */
+/* Motion. Durations split by kind so reduced motion can zero the movement but keep fades.
+   Declared once on :root alone (not in the :root, [data-theme="light"] block above), so a nested
+   [data-theme] subtree cannot reset a reduced duration back to full (the #30 finding). */
+:root {
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
   --dur-fast: 120ms;
@@ -160,6 +167,7 @@
   --border: #191919;                        /* [palette] border */
   --input: #1e1e1e;                         /* [palette] input */
   --primary: #346bf1;                       /* [palette] accent */
+  --accent-glass: #6a9bff;                  /* [approx] a lighter tint of the accent: 5.0:1 on dark glass over the brightest wallpaper, where #346bf1 is 2.9:1 */
   --success-foreground: #34d399;            /* emerald-400 */
   --error: #fb414a;                         /* [palette] error */
   --error-foreground: #ff6467;              /* [palette] errorForeground */
@@ -204,6 +212,7 @@
     --border: #191919;                        /* [palette] border */
     --input: #1e1e1e;                         /* [palette] input */
     --primary: #346bf1;                       /* [palette] accent */
+    --accent-glass: #6a9bff;                  /* [approx] lighter accent for text/rings on dark glass */
     --success-foreground: #34d399;            /* emerald-400 */
     --error: #fb414a;                         /* [palette] error */
     --error-foreground: #ff6467;              /* [palette] errorForeground */
@@ -229,10 +238,12 @@
   }
 }
 
-/* Derived tokens: redeclared wherever a theme is set, so a nested data-theme re-derives them */
+/* Derived tokens: redeclared wherever a theme is set, so a nested data-theme re-derives them.
+   The focus ring and the keys-active count use --accent-glass, not --ring, because the overlay sits
+   on glass over any wallpaper; the palette accent fails 3:1 there in dark (see --accent-glass). */
 :root, [data-theme="light"], [data-theme="dark"] {
   --ring: var(--primary);
-  --focus-ring: 0 0 0 2px var(--background), 0 0 0 4px var(--ring);
+  --focus-ring: 0 0 0 2px var(--background), 0 0 0 4px var(--accent-glass);
   --card-surface: color-mix(in srgb, var(--popover) var(--glass-opacity-card), transparent);
   --pill-surface: color-mix(in srgb, var(--popover) var(--glass-opacity-card), transparent);
   --pill-border: var(--card-border);
@@ -245,9 +256,12 @@
   color: var(--foreground);
 }
 
-/* Reduced motion: movement off, short fades kept. data-motion="reduce" lets a demo force it. */
+/* Reduced motion: movement off, short fades kept. data-motion="reduce" lets a demo force it;
+   data-motion="full" lets a user who reduced it at the OS level turn it back on for the pet. Both
+   win over the media query because they name the root directly, and "full" is last so an element
+   with both attributes gets full motion (a deliberate choice beats the OS default). */
 @media (prefers-reduced-motion: reduce) {
-  :root {
+  :root:not([data-motion="full"]) {
     --dur-move: 0ms;
     --dur-fast: 0ms;
     --dur-fade: 120ms;

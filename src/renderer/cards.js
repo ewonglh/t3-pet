@@ -108,17 +108,21 @@
       main.type = 'button';
       const label = live ? (waiting ? 'Needs your input' : 'Working') : failed ? 'Failed' : 'Completed';
       const st = icon(live ? (waiting ? 'circle-alert' : 'loader-circle') : failed ? 'circle-x' : 'circle-check', 'card__status');
-      st.removeAttribute('aria-hidden');
-      st.setAttribute('role', 'img');
-      st.setAttribute('aria-label', label);
+      st.setAttribute('aria-hidden', 'true'); // the status is spoken through the hidden span below
+      // Screen-reader text (#30): the status icon's aria-label sat on a span with no role, so only
+      // "2 / 4" was announced. A hidden span inside the card's button carries the status as a word;
+      // the title and snippet are already visible text inside the same button, so they are not
+      // repeated here, and the visible status word and "Open" are aria-hidden to avoid saying them
+      // twice.
+      const sr = mk('span', 'visually-hidden', label);
       const body = mk('span', 'card__body');
       const line = mk('span', 'card__line');
       // Title, then a status word (live) or red label (failed), then the snippet, flowing over up
       // to two lines. Provider and project are not in the data yet, so there is no meta line.
-      if (t.title) line.append(mk('span', 'card__title', t.title));
+      if (t.title) line.append(mk('span', 'card__title', t.title), document.createTextNode(' '));
       if (live) {
         const word = mk('span', 'is-live', waiting ? 'Needs your input' : 'Working…');
-        word.setAttribute('aria-hidden', 'true'); // the status icon already says it
+        word.setAttribute('aria-hidden', 'true'); // the hidden span already says it
         line.append(word);
         if (t.subagents) line.append(mk('span', 'is-more', `${t.subagents} subagent${t.subagents === 1 ? '' : 's'}`));
         if (t.more) line.append(mk('span', 'is-more', `+${t.more} more`));
@@ -131,9 +135,10 @@
       body.append(line);
       const end = mk('span', 'card__end');
       const open = mk('span', 'card__open', 'Open ');
+      open.setAttribute('aria-hidden', 'true'); // decorative affordance; the button's text covers it
       open.append(icon('arrow-up-right'));
       end.append(mk('span', 'card__time', live ? '' : V.relTime(t.completedAt, Date.now())), open);
-      main.append(st, body, end);
+      main.append(sr, st, body, end);
       li.replaceChildren(main);
       if (!live) { // live cards go away by themselves
         const dis = mk('button', 'card__dismiss');
