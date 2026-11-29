@@ -8,7 +8,7 @@ Each T3 thread with a finished turn gets one card in the stack beyond the pill, 
 - **Hovering** the pet shows the pill, if it is not already up.
 - **The bell** opens the stack beyond the pill. Only the bell does; hovering never does. The pill sits next to the pet and does not move; the cards grow away from it (upwards when the stack is above the pet, downwards when it is below).
 - Only the pill's Open button and the cards open T3 Code. Clicking the pet is a poke, nothing more. Open T3 Code brings the app forward as it is, without changing the thread on screen.
-- Nothing shows while the pet is being carried.
+- While the pet is **carried** (#60), the stack folds away and the pill comes along, staying in reach next to the pet and on screen at the edges. Its buttons ignore clicks until the pet is put down, the release included, so a drag never presses one by accident.
 
 ## The live card
 

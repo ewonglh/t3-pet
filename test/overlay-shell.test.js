@@ -19,9 +19,12 @@ test('state: hover shows the pill, the bell expands and collapses, leaving hides
 test('view: the pill shows at rest only when something is running or unread', () => {
   assert.equal(view('idle'), 'none');
   assert.equal(view('idle', { peek: true }), 'pill');
-  assert.equal(view('idle', { peek: true, drag: true }), 'none');
+  assert.equal(view('idle', { peek: true, drag: true }), 'pill');
   assert.equal(view('hovered', { peek: true }), 'pill');
   assert.equal(view('expanded'), 'deck');
+  assert.equal(view('expanded', { drag: true }), 'pill');
+  assert.equal(view('idle', { drag: true }), 'pill');
+  assert.equal(view('hovered', { drag: true }), 'pill');
 });
 
 const screen = { w: 1920, h: 1040 };

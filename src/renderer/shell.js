@@ -261,7 +261,9 @@
     update() {
       const over = this.overPet || this.overShell;
       if (this.pet.drag) {
-        this.set('hide'); // being carried: no pill until the pointer comes back
+        // Being carried (#60): the stack folds away and the pill comes along, so its buttons are
+        // in reach. It is not a hover state, so leaving it does not start a leave timer.
+        this.set('hide');
         this.overStack = false; this.updateKeys(); // and no keys, even if the shell did not change
       } else if (over) {
         clearTimeout(this.leaveTimer); this.leaveTimer = 0;
@@ -296,7 +298,9 @@
 
     // What shows follows from the state, whether anything is running or unread, and dragging.
     updateView() {
-      const view = L.view(this.state, { peek: this.peek(), drag: !!this.pet.drag });
+      const drag = !!this.pet.drag;
+      const view = L.view(this.state, { peek: this.peek(), drag });
+      this.el.dataset.drag = drag ? 'on' : 'off'; // CSS: the pill takes no clicks while carried
       if (view === this.view) return;
       this.view = view;
       this.el.dataset.view = view;
@@ -304,6 +308,11 @@
       this.host.setClickable(this.overPet || (view !== 'none' && this.overShell));
       this.place();
     }
+
+    // The pet was put down (#60). While it was carried its state was 'hide' (idle) with the pill
+    // following it; now the pointer decides again, so a pointer still on the pet brings the pill's
+    // hover state back, and a pointer away starts the normal leave timer.
+    dragEnd() { this.update(); }
 
     // The bell doubles as the status light: an amber alert while a thread waits on you, a spinner
     // while one is working, else the bell. Open, it is a chevron. The unread badge stays on top.

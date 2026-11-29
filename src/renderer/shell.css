@@ -26,6 +26,11 @@
 /* Above the pet the column is column-reverse, so the bar's visual order already flips; the
    keycaps still point where they did (Up to newer cards), so nothing mirrors. */
 
+/* Carried (#60): the pill follows the pet and stays visible, but takes no clicks at all, the
+   release included. pointer-events: none means no button can see a press or a click; the press
+   and release still reach the window, so putting the pet down works as usual. */
+.t3-shell[data-drag="on"] .pill { pointer-events: none; }
+
 /* The deck grows away from the pill: above the pet, the cards behind peek out upwards. */
 .t3-shell[data-side="above"] .stack { --stack-dir: -1; }
 .t3-shell[data-side="above"] .stack .card { top: auto; bottom: 0; transform-origin: 50% 100%; }
