@@ -271,8 +271,8 @@
   probe.onerror = function () { document.querySelectorAll('.pet').forEach(function (p) { p.classList.add('is-blob'); }); };
   probe.src = '../assets/pets/pip/spritesheet.png';
 
-  /* Keybinds come from settings; these are the defaults */
-  var KEYS = { prev: 'ArrowUp', next: 'ArrowDown', dismiss: 'Delete' };
+  /* Keybinds come from settings; these are the defaults, the same as src/shared/keymap.js */
+  var KEYS = { prev: 'ArrowUp', next: 'ArrowDown', open: 'Enter', dismiss: 'Delete' };
 
   var THREADS = [
     { id: 't1', provider: 'Claude', project: 'writing-notes', status: 'done',   title: 'Tell me a story',         time: '2m',  snippet: 'Every night, Mina left a saucer of milk on the windowsill for the moon. Every night…' },
@@ -422,10 +422,8 @@
       var cap = null;
       if (e.key === KEYS.next) { s.go(s.cur + 1); cap = 'next'; }
       else if (e.key === KEYS.prev) { s.go(s.cur - 1); cap = 'prev'; }
-      else if (e.key === KEYS.dismiss || e.key === 'Escape') { s.dismiss(s.cur); }
+      else if (e.key === KEYS.dismiss) { s.dismiss(s.cur); }
       else if (e.key === 'Enter' && !s.root.contains(document.activeElement) && !s.nav.contains(document.activeElement)) { s.open(); }
-      else if (e.key === 'Enter' && !s.root.contains(document.activeElement) && !s.nav.contains(document.activeElement)) { s.open(); }
-      else return;
       e.preventDefault();
       if (cap) {
         var k = s.nav.querySelector('[data-act="' + cap + '"]');
