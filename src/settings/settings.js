@@ -6,7 +6,7 @@
   'use strict';
   const api = window.settingsAPI;
   const root = document.documentElement;
-  const state = { section: 'general', theme: 'auto' };
+  const state = { section: 'general', theme: 'auto', gravity: true };
 
   const $ = (id) => document.getElementById(id);
 
@@ -181,6 +181,10 @@
       renderRadius(next.gazeRadius);
     }
     if ('theme' in next) renderThemeChoice(next.theme);
+    if ('gravity' in next) {
+      state.gravity = next.gravity !== false;
+      $('gravity').setAttribute('aria-checked', String(state.gravity));
+    }
     // The resolved palette, so the window is right on its first paint and does not wait for the
     // settings:theme push (which follows whenever the choice or the OS theme changes).
     if (next.themeResolved) paintTheme(next.themeResolved);
@@ -225,6 +229,13 @@
   }
   $('follow').addEventListener('click', () => setFollow(!state.follow));
   // Enter and Space on a role="switch" go through click, so only the click handler is needed.
+
+  // Gravity (#37), in Pets > Movement. On walks and falls; off floats. Applies at once.
+  $('gravity').addEventListener('click', () => {
+    state.gravity = !state.gravity;
+    $('gravity').setAttribute('aria-checked', String(state.gravity));
+    api.update({ gravity: state.gravity });
+  });
 
   // ---- keybinds -----------------------------------------------------------------------------
   // One group of rows per action, shared by the card keys and the test commands. A row is a label,

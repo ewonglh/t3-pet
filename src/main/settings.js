@@ -19,6 +19,8 @@ const theme = require('../shared/theme');
 // window: the settings window's last inner size in CSS px, or null for the default.
 // theme: 'auto' (Match system), 'light' or 'dark'. Applies to the pill, cards, menu and settings
 //   window. See src/shared/theme.js.
+// gravity: on (default) the pet walks a floor, falls and can be hurt; off it floats (drifts and
+//   bobs in 2D, never falls). See src/shared/float.js.
 const SECTIONS = ['general', 'pets', 'cards', 'keyboard', 'appearance', 'about'];
 const POLL_CHOICES = [1000, 5000, 30000]; // owner decision: 1 s, 5 s, 30 s, and nothing else (#20)
 const GAZE_MIN = 80;
@@ -35,6 +37,7 @@ const DEFAULTS = {
   section: 'general',
   window: null,
   theme: 'auto',
+  gravity: true,
 };
 const MAX_BYTES = 16 * 1024;
 const MIN_W = 560;
@@ -87,6 +90,7 @@ function readSettings(file) {
       section: readSection(raw.section),
       window: readWindow(raw.window),
       theme: theme.read(raw.theme),
+      gravity: raw.gravity !== false, // on unless the file says otherwise
     };
   } catch {
     return structuredClone(DEFAULTS);
@@ -109,6 +113,7 @@ function writeSettings(file, settings) {
       section: readSection(settings.section),
       window: readWindow(settings.window),
       theme: theme.read(settings.theme),
+      gravity: settings.gravity !== false,
     };
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(out, null, 2));
