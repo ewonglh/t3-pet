@@ -3,9 +3,10 @@
 // the cursor position and T3 Code's status, and owns the tray menu and the demo hotkeys.
 'use strict';
 const path = require('node:path');
-const { app, BrowserWindow, screen, ipcMain, Tray, Menu, globalShortcut, shell } = require('electron');
+const { app, BrowserWindow, screen, ipcMain, Tray, Menu, globalShortcut, shell, nativeTheme } = require('electron');
 const { spawn } = require('node:child_process');
 const { DEFAULT_KEYS, DEFAULT_TEST_KEYS, build: buildKeymap, withDefaults, label: keyLabel } = require('./shared/keymap');
+const theme = require('./shared/theme');
 const { createStatusSource } = require('./status');
 const { readEnvironmentId } = require('./status/environment');
 const { trayImage } = require('./main/icon');
@@ -436,6 +437,22 @@ function setFollowing(on) {
   if (settingsWin) settingsWin.sendState();
 }
 
+// ---- theme --------------------------------------------------------------------------------
+// Light, Dark or Match system (#19), chosen in settings (Appearance). Colours live in
+// design/tokens.css; this process resolves the choice (Match system follows Electron's
+// nativeTheme) and hands both windows a plain 'light' or 'dark', so the pill, cards, menu and the
+// settings window always agree. T3 Code's own theme is not read: its database has no theme
+// setting (checked against statev2.sqlite on 29/11/2026), and reading T3's config elsewhere is
+// outside what AGENTS.md allows, so there is no "follow T3 Code" option.
+function themeResolved() {
+  return theme.resolve(settings.theme, nativeTheme.shouldUseDarkColors);
+}
+function pushTheme() {
+  const t = themeResolved();
+  send('theme', t);
+  if (settingsWin) settingsWin.setTheme(t);
+}
+
 // ---- settings window ----------------------------------------------------------------------
 // Everything the settings window can read and change. It goes through one path, so settings.json
 // stays the single record and the tray, the overlay and the window agree on it.
@@ -452,6 +469,8 @@ function settingsState() {
     pollChoices: POLL_CHOICES,
     gazeRange: [GAZE_MIN, GAZE_MAX],
     section: settings.section,
+    theme: settings.theme,
+    themeResolved: themeResolved(),
     aboutVersion: app.getVersion(),
   };
 }
@@ -488,6 +507,7 @@ function updateSettings(patch) {
     next.test = withDefaults(patch.test, DEFAULT_TEST_KEYS);
     rebind = true;
   }
+  let retheme = false;
   // The three #20 settings take effect without a restart.
   if ('launchAtLogin' in patch && typeof patch.launchAtLogin === 'boolean') {
     next.launchAtLogin = patch.launchAtLogin;
@@ -501,8 +521,14 @@ function updateSettings(patch) {
     next.gazeRadius = Math.max(GAZE_MIN, Math.min(GAZE_MAX, Math.round(patch.gazeRadius)));
     send('settings', { gazeRadius: next.gazeRadius });
   }
+  // The theme (#19) applies at once, to both windows, without a restart.
+  if ('theme' in patch && theme.CHOICES.includes(patch.theme) && patch.theme !== next.theme) {
+    next.theme = patch.theme;
+    retheme = true;
+  }
   settings = next;
   saveSettings('settings');
+  if (retheme) pushTheme();
   if (rebind) rebindKeys(); else updateTray();
   return settingsState();
 }
@@ -629,6 +655,7 @@ ipcMain.on('ready', (e) => {
   sendDisplay('init');
   send('paused', !following);
   send('settings', { gazeRadius: settings.gazeRadius }); // hover radius the pet looks for the cursor in
+  send('theme', themeResolved());
   if (chosenPet) send('pet', chosenPet);
   pushStatus();
   sendCards();
@@ -675,6 +702,11 @@ app.whenReady().then(() => {
   screen.on('display-metrics-changed', resync);
   screen.on('display-added', resync);
   screen.on('display-removed', resync);
+
+  // Match system follows the OS: when Windows switches light or dark, both windows follow at once.
+  // nativeTheme.updated also fires on a fixed Light/Dark choice, where nothing changes; pushTheme
+  // only sends a theme that differs from what the renderers already have.
+  nativeTheme.on('updated', pushTheme);
 
   pollCursor();
 });

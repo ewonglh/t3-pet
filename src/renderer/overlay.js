@@ -82,6 +82,12 @@
   api.on('pet', (info) => { if (info) showPet(info, ++petLoad); });
   // Settings that change how the pet behaves, from the settings window via the main process (#20).
   api.on('settings', (s) => { if (s && s.gazeRadius) pet.setGazeRadius(s.gazeRadius); });
+  // The theme (#19): the main process resolves Light, Dark or Match system and sends 'light' or
+  // 'dark'. data-theme on <html> re-themes the pill, cards and menu through design/tokens.css.
+  api.on('theme', (t) => {
+    if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+    else document.documentElement.removeAttribute('data-theme');
+  });
   api.on('command', (cmd) => {
     if (cmd === 'sleep') pet.sleepNow();
     else if (cmd === 'pet') pet.pet();
