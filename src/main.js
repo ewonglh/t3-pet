@@ -3,17 +3,17 @@
 // the cursor position and T3 Code's status, and owns the tray menu and the demo hotkeys.
 'use strict';
 const path = require('node:path');
-const { app, BrowserWindow, screen, ipcMain, Tray, Menu, globalShortcut, shell, nativeTheme } = require('electron');
+const { app, BrowserWindow, screen, ipcMain, Tray, Menu, globalShortcut, shell, nativeTheme, safeStorage } = require('electron');
 const { spawn } = require('node:child_process');
 const { DEFAULT_KEYS, DEFAULT_TEST_KEYS, build: buildKeymap, withDefaults, label: keyLabel } = require('./shared/keymap');
 const theme = require('./shared/theme');
-const { createStatusSource } = require('./status');
 const { readEnvironmentId } = require('./status/environment');
 const { trayImage } = require('./main/icon');
 const { buildThreadLink } = require('./main/thread-link');
 const { resolvePet, listPets, loadDefaultPet } = require('./main/pets');
 const { readSettings, writeSettings, SECTIONS, POLL_CHOICES, GAZE_MIN, GAZE_MAX } = require('./main/settings');
 const { createSettingsWindow } = require('./main/settings-window');
+const { createLiveService } = require('./main/live-service');
 const { createCardStore } = require('./main/cards');
 const { createMenuActions } = require('./main/menu');
 const { foregroundRect } = require('./main/foreground-window');
@@ -31,7 +31,7 @@ const LABELS = { idle: 'Idle', working: 'Working', waiting: 'Waiting on you', do
 
 let win = null;
 let tray = null;
-let t3 = null;
+let t3 = null; // the live service: the database poller, plus the optional WebSocket source (#23)
 let settingsWin = null;
 let ready = false;
 let displayId = null;
@@ -41,6 +41,7 @@ let asleep = false;
 let following = false; // follow the cursor: off by default, remembered in settings.json
 let displayFollowMode = displayFollow.DEFAULT; // #62: 'cursor', 'window' or 'never'
 let live = null; // status from the DB, or null when there is none
+let livePhase = 'off'; // the live socket: 'off' | 'connecting' | 'connected' | 'failed' (#23)
 let forced = null; // status forced by a hotkey / tray
 let forcedTimer = null;
 let lastSent = '';
@@ -199,7 +200,7 @@ function pushStatus() {
 }
 
 function demoTitle() {
-  return (t3 && t3.latestTitle) || 'Add a T3 Code Screen Pet';
+  return (t3 && t3.source() && t3.source().titleFor()) || 'Add a T3 Code Screen Pet';
 }
 
 function force(state) {
@@ -222,8 +223,9 @@ function force(state) {
 function updateTray() {
   if (!tray) return;
   const s = effectiveStatus();
-  const mode = t3 ? t3.mode : 'demo';
+  const mode = t3 && t3.source() ? t3.source().mode : 'demo';
   const source = forced ? (testKeysOn ? 'Forced state (Ctrl+Alt+0 for live)' : 'Forced state (choose Live T3 status to undo)')
+    : livePhase === 'connected' ? 'Live: connected to T3 Code over the WebSocket'
     : mode === 'live' ? 'Live: reading T3 Code state'
     : mode === 'error' ? 'T3 database unreadable, retrying'
     : 'Demo mode: no T3 database found';
@@ -533,6 +535,9 @@ function settingsState() {
     themeResolved: themeResolved(),
     gravity: settings.gravity,
     display: settings.display,
+    // Live data (#23): the pairing state only, never the token.
+    pairing: t3 ? t3.state() : { paired: false, phase: 'off', viaEnv: false },
+    capabilities: { interrupt: livePhase === 'connected', dispatch: livePhase === 'connected' },
     aboutVersion: app.getVersion(),
   };
 }
@@ -759,6 +764,9 @@ app.whenReady().then(() => {
     update: updateSettings,
     pets: petTiles,
     refresh: rescanPets,
+    // Live data (#23): the token is saved encrypted by the service and never returned.
+    pair: (token) => (t3 ? t3.pair(token) : { saved: false, error: 'The status source is not ready.' }),
+    unpair: () => (t3 ? t3.unpair() : { saved: false }),
   });
   createWindow();
   tray = new Tray(trayImage());
@@ -766,11 +774,17 @@ app.whenReady().then(() => {
   tray.on('right-click', rescanPets);
   registerTestKeys();
 
-  t3 = createStatusSource({ intervalMs: settings.pollMs, log: (m) => console.log(m) });
+  t3 = createLiveService({ userDataPath: app.getPath('userData'), safeStorage, log: (m) => console.log(m), pollMs: settings.pollMs });
   t3.onActivityChange((s) => { live = s && s.state !== 'idle' ? s : null; pushStatus(); });
   t3.onRunCompleted((run) => { if (cards.add(run)) sendCards(); });
   t3.onModeChange(() => updateTray());
+  // The pairing state (#23): the socket connecting, connected or failed. The settings window shows
+  // it; nothing here ever carries the token.
+  const onPairing = () => { livePhase = t3.state().phase; updateTray(); if (settingsWin) settingsWin.sendState(); };
+  t3.onSourceChange(onPairing);
+  t3.onPairingChange(onPairing);
   t3.start();
+  livePhase = t3.state().phase;
   updateTray();
 
   const resync = () => { if (win) syncDisplay(screen.getCursorScreenPoint(), 'resize'); };

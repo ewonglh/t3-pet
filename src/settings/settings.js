@@ -186,6 +186,8 @@
       $('gravity').setAttribute('aria-checked', String(state.gravity));
     }
     if ('display' in next) renderDisplay(next.display);
+    if ('pairing' in next) renderPairing(next.pairing);
+    if ('capabilities' in next) renderCapabilities(next.capabilities);
     // The resolved palette, so the window is right on its first paint and does not wait for the
     // settings:theme push (which follows whenever the choice or the OS theme changes).
     if (next.themeResolved) paintTheme(next.themeResolved);
@@ -502,6 +504,92 @@
     update({ theme: v });
   });
   api.onTheme(paintTheme);
+
+  // ---- live data (#23) ----------------------------------------------------------------------
+  // The optional WebSocket source. This pane only ever sees the pairing state, never the token: the
+  // token is entered here, handed to the main process and forgotten (the field is cleared), and the
+  // main process answers with the state, not the token. See src/main/live-service.js.
+  const PHASE = {
+    'not paired': { text: 'Not paired', icon: 'circle-dashed', hint: 'Not paired. Pairing needs a token you create once in a terminal.' },
+    off: { text: 'Not paired', icon: 'circle-dashed', hint: 'Not paired. Pairing needs a token you create once in a terminal.' },
+    connecting: { text: 'Connecting…', icon: 'circle-dashed', hint: 'Trying to reach T3 Code. Reading the database meanwhile.' },
+    connected: { text: 'Connected', icon: 'circle-check', hint: 'Connected to T3 Code. Status is live; a card can stop a run or send a follow-up.' },
+    failed: { text: 'Connection failed', icon: 'circle-alert', hint: 'Could not connect. Check the token and that T3 Code is running. Reading the database meanwhile.' },
+  };
+
+  function renderPairing(p) {
+    if (!p) return;
+    const known = PHASE[p.phase] || PHASE.off;
+    const chip = $('pair-state');
+    chip.dataset.phase = p.phase;
+    chip.querySelector('use').setAttribute('href', `#i-${p.paired ? known.icon : 'circle-dashed'}`);
+    $('pair-state-text').textContent = p.paired ? known.text : 'Not paired';
+    $('pair-hint').textContent = p.viaEnv
+      ? 'Paired for this run from T3PET_T3_TOKEN. That token is not saved; unpairing stops it.'
+      : known.hint;
+    // The form shows when not paired; once paired, the replace and unpair buttons do.
+    $('pair-form').hidden = p.paired;
+    $('pair-actions').hidden = !p.paired;
+    state.paired = !!p.paired;
+    paintPairMessage('');
+  }
+
+  let pairBusy = false;
+  function paintPairMessage(text, ok) {
+    const msg = $('pair-msg');
+    msg.textContent = text || '';
+    msg.dataset.show = text ? 'true' : 'false';
+    msg.dataset.tone = ok ? 'ok' : 'error';
+  }
+
+  function showPairForm(open) {
+    // Cancelling a replace is only possible when a token is already paired; pairing the first
+    // time has nowhere to go back to.
+    const replacing = open && state.paired;
+    $('pair-form').hidden = !open;
+    $('pair-actions').hidden = open;
+    $('pair-cancel').hidden = !replacing;
+    if (open) { $('pair-token').value = ''; $('pair-token').focus(); }
+  }
+
+  $('pair-save').addEventListener('click', async () => {
+    if (pairBusy) return;
+    const token = $('pair-token').value.trim();
+    if (!token) { paintPairMessage('Enter a token first.'); return; }
+    $('pair-token').value = ''; // never kept in this window beyond the hand-off
+    pairBusy = true;
+    $('pair-save').disabled = true;
+    try {
+      const res = await api.pair(token);
+      if (res && res.saved) {
+        paintPairMessage('Token saved. Connecting…', true);
+        renderPairing(res.state);
+      } else {
+        paintPairMessage((res && res.error) || 'Could not save the token.');
+        showPairForm(true);
+      }
+    } finally {
+      pairBusy = false;
+      $('pair-save').disabled = false;
+    }
+  });
+  $('pair-token').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('pair-save').click(); } });
+  $('pair-replace').addEventListener('click', () => showPairForm(true));
+  $('pair-cancel').addEventListener('click', () => { showPairForm(false); paintPairMessage(''); });
+  $('pair-unpair').addEventListener('click', async () => {
+    const res = await api.unpair();
+    renderPairing(res && res.state);
+    showPairForm(false);
+    paintPairMessage('Unpaired. Reading T3\'s database again.', true);
+  });
+
+  // What the connection makes possible (#25). 'yes' when the socket is up, else 'no'.
+  function renderCapabilities(c) {
+    const yes = 'Available while connected';
+    const no = 'Needs the connection';
+    $('pair-cap-stop').textContent = c && c.interrupt ? yes : no;
+    $('pair-cap-send').textContent = c && c.dispatch ? yes : no;
+  }
 
   // ---- window controls ----------------------------------------------------------------------
   $('wc-min').addEventListener('click', () => api.minimize());
