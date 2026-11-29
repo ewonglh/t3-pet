@@ -129,6 +129,14 @@ function createSettingsWindow(hooks) {
     if (!channelFor(e.sender) || !patch || typeof patch !== 'object') return null;
     return hooks.update(patch);
   });
+  // Rescan the pet folders (#96): the Refresh button. Rescans like the tray (hooks.refresh, which
+  // is rescanPets in main.js: it rebuilds the installed list and the tray menu), then answers with
+  // the new tiles and the chosen pet, so the picker updates without reopening the window.
+  ipcMain.handle('settings:rescan-pets', (e) => {
+    if (!channelFor(e.sender) || !hooks.refresh) return null;
+    hooks.refresh();
+    return { pets: hooks.pets(), pet: hooks.settings().pet };
+  });
   // Live data pairing (#23). Only this window may pair. The token is passed straight to the main
   // process's store and never comes back: the reply is the pairing state, token-free.
   ipcMain.handle('settings:pair', (e, token) => {

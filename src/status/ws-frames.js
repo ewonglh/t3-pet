@@ -26,18 +26,22 @@ const CARD_STATUS = new Set(['completed', 'failed']);
 // ---- frames ----------------------------------------------------------------------------------
 
 // A call. `headers` is an empty array: the encoded RPC message always carries the field.
+// Effect RPC encodes request ids as strings (they are bigints on the server), and echoes them back
+// as strings, so every id the client makes or compares is a string.
+const rpcId = (v) => (v === undefined || v === null ? undefined : String(v));
+
 function requestFrame(id, tag, payload) {
-  return { _tag: 'Request', id, tag, payload: payload || {}, headers: [] };
+  return { _tag: 'Request', id: rpcId(id), tag, payload: payload || {}, headers: [] };
 }
 
 // A stream message was received: tell the server it may send the next one.
 function ackFrame(requestId) {
-  return { _tag: 'Ack', requestId };
+  return { _tag: 'Ack', requestId: rpcId(requestId) };
 }
 
 // Cancel an in-flight request, including its stream.
 function interruptFrame(requestId) {
-  return { _tag: 'Interrupt', requestId };
+  return { _tag: 'Interrupt', requestId: rpcId(requestId) };
 }
 
 const pingFrame = () => ({ _tag: 'Ping' });
@@ -99,9 +103,9 @@ function decodeFrame(text) {
 function classify(frame) {
   if (!frame || typeof frame._tag !== 'string') return { type: 'other' };
   switch (frame._tag) {
-    case 'Chunk': return { type: 'chunk', requestId: frame.requestId, values: Array.isArray(frame.values) ? frame.values : [] };
-    case 'Exit': return { type: 'exit', requestId: frame.requestId, exit: frame.exit || null };
-    case 'Defect': return { type: 'defect', requestId: frame.requestId, cause: frame.cause };
+    case 'Chunk': return { type: 'chunk', requestId: rpcId(frame.requestId), values: Array.isArray(frame.values) ? frame.values : [] };
+    case 'Exit': return { type: 'exit', requestId: rpcId(frame.requestId), exit: frame.exit || null };
+    case 'Defect': return { type: 'defect', requestId: rpcId(frame.requestId), cause: frame.cause };
     case 'Ping': return { type: 'ping' };
     case 'Pong': return { type: 'pong' };
     default: return { type: 'other', tag: frame._tag };

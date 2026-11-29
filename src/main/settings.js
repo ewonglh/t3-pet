@@ -16,7 +16,8 @@ const displayFollow = require('../shared/display-follow');
 // pollMs: how often to check T3 for finished runs. One of POLL_CHOICES; 1 s by default.
 // gazeRadius: how close (CSS px) the pointer must be for the pet to look at it, for pets with gaze
 //   frames. Wired to CFG.gazeRadius in the renderer.
-// section: the settings window's last section, so it reopens where it was left.
+// section: the settings window's last section, so it reopens where it was left. Panes: general,
+//   pets, cards, keyboard, service (shown as Connection), about.
 // window: the settings window's last inner size in CSS px, or null for the default.
 // theme: 'auto' (Match system), 'light' or 'dark'. Applies to the pill, cards, menu and settings
 //   window. See src/shared/theme.js.
@@ -24,7 +25,14 @@ const displayFollow = require('../shared/display-follow');
 //   bobs in 2D, never falls). See src/shared/float.js.
 // display: which display the pet follows: 'cursor' (default), 'window' or 'never' (#62). See
 //   src/shared/display-follow.js.
-const SECTIONS = ['general', 'pets', 'cards', 'keyboard', 'appearance', 'service', 'about'];
+const SECTIONS = ['general', 'pets', 'cards', 'keyboard', 'service', 'about'];
+// Panes this chain removed or renamed, and where an old saved section goes instead (#16). The
+// Appearance pane merged into General, and "Live data" is now "Connection" (same id, `service`).
+// The first window also saved `service` as `live`; the pane id never changed, so that maps to it.
+const SECTION_MOVED = {
+  appearance: 'general',
+  live: 'service',
+};
 const POLL_CHOICES = [1000, 5000, 30000]; // owner decision: 1 s, 5 s, 30 s, and nothing else (#20)
 const GAZE_MIN = 80;
 const GAZE_MAX = 400;
@@ -49,8 +57,12 @@ const MIN_H = 420;
 const MAX_W = 1600;
 const MAX_H = 1400;
 
+// A saved section that names a removed or renamed pane follows to its new one, so an old
+// settings.json still opens a valid pane rather than resetting to General.
 function readSection(v) {
-  return SECTIONS.includes(v) ? v : DEFAULTS.section;
+  if (SECTIONS.includes(v)) return v;
+  if (typeof v === 'string' && SECTION_MOVED[v]) return SECTION_MOVED[v];
+  return DEFAULTS.section;
 }
 
 function readPoll(v) {
@@ -130,4 +142,4 @@ function writeSettings(file, settings) {
   }
 }
 
-module.exports = { DEFAULTS, SECTIONS, POLL_CHOICES, GAZE_MIN, GAZE_MAX, MIN_W, MIN_H, MAX_W, MAX_H, readSettings, writeSettings };
+module.exports = { DEFAULTS, SECTIONS, SECTION_MOVED, POLL_CHOICES, GAZE_MIN, GAZE_MAX, MIN_W, MIN_H, MAX_W, MAX_H, readSettings, writeSettings };
