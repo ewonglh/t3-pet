@@ -31,6 +31,15 @@
   figcaption { margin-top: var(--space-2); max-width: 46ch; color: var(--muted-foreground); font-size: var(--text-sm); }
   figcaption b { color: var(--foreground); font-weight: var(--weight-semibold); }
   .stage { width: 100%; max-width: 420px; height: 420px; }
+  /* The deck and the chips that hang off its edge (#61). The overlay gets these from
+     src/renderer/shell.css; this mockup loads only pet.css, so it repeats the placement here.
+     The 26px right margin keeps the chips inside the 420px stage, which is narrower than the
+     overlay window (there the chips sit in the window's own margin). */
+  .t3-shell__deck { position: relative; margin-right: 26px; }
+  .edge { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 4px;
+    top: calc(var(--card-height) / 2); transform: translateY(-50%); }
+  .edge[data-side="right"] { left: calc(100% + var(--space-1)); }
+  .edge[data-side="left"] { right: calc(100% + var(--space-1)); }
   .stage.short { height: 150px; }
   .stage.short .desk { padding-top: 0; justify-content: center; }
   .states { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 420px)); gap: var(--space-4) var(--space-5); }
