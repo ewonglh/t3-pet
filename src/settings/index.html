@@ -48,11 +48,10 @@
       </div>
       <div class="side__tabs" id="side" role="tablist" aria-orientation="vertical" aria-label="Settings sections">
         <button class="nav-item" type="button" role="tab" id="t-general" aria-controls="p-general" aria-selected="true" tabindex="0"><svg class="icon" aria-hidden="true"><use href="#i-settings-2"/></svg><span>General</span></button>
-        <button class="nav-item" type="button" role="tab" id="t-pets" aria-controls="p-pets" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-paw-print"/></svg><span>Pets</span></button>
+        <button class="nav-item" type="button" role="tab" id="t-pets" aria-controls="p-pets" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-paw-print"/></svg><span>Pet</span></button>
         <button class="nav-item" type="button" role="tab" id="t-cards" aria-controls="p-cards" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg><span>Cards</span></button>
         <button class="nav-item" type="button" role="tab" id="t-keyboard" aria-controls="p-keyboard" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg><span>Keyboard</span></button>
-        <button class="nav-item" type="button" role="tab" id="t-appearance" aria-controls="p-appearance" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-palette"/></svg><span>Appearance</span></button>
-        <button class="nav-item" type="button" role="tab" id="t-service" aria-controls="p-service" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg><span>Live data</span></button>
+        <button class="nav-item" type="button" role="tab" id="t-service" aria-controls="p-service" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg><span>Connection</span></button>
         <span class="side__spacer"></span>
         <button class="nav-item" type="button" role="tab" id="t-about" aria-controls="p-about" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>About</span></button>
       </div>
@@ -64,6 +63,29 @@
 
       <section class="pane" id="p-general" role="tabpanel" aria-labelledby="t-general">
         <h2>General</h2>
+        <div class="group">
+          <div class="row" data-setting="login">
+            <div class="row__text"><div class="row__label" id="l-login">Launch at login</div></div>
+            <div class="row__ctl"><button class="switch" role="switch" aria-checked="false" aria-labelledby="l-login" type="button" id="login"></button></div>
+          </div>
+          <div class="row">
+            <div class="row__text"><div class="row__label" id="l-theme">Theme</div></div>
+            <div class="row__ctl"><div class="seg" role="radiogroup" aria-labelledby="l-theme" id="theme-seg">
+              <button type="button" role="radio" aria-checked="true" data-theme-set="auto">Match system</button>
+              <button type="button" role="radio" aria-checked="false" data-theme-set="light">Light</button>
+              <button type="button" role="radio" aria-checked="false" data-theme-set="dark">Dark</button>
+            </div></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="pane" id="p-pets" role="tabpanel" aria-labelledby="t-pets" hidden>
+        <h2>Pet</h2>
+        <div class="group">
+          <div class="pets" role="radiogroup" aria-label="Choose your pet" id="pet-picker"></div>
+          <p class="note" id="pets-empty" hidden><svg class="icon"><use href="#i-info"/></svg><span>No pets found. Add one to <code>~/.petdex/pets</code>.</span></p>
+          <p class="note"><svg class="icon"><use href="#i-info"/></svg><span>Pets live in <code>~/.petdex/pets</code>. Pip is built in.</span></p>
+        </div>
         <div class="group">
           <div class="row" data-setting="follow">
             <div class="row__text"><div class="row__label" id="l-follow">Follow the pointer</div></div>
@@ -77,6 +99,21 @@
               <button type="button" role="radio" aria-checked="false" data-display="never">Never</button>
             </div></div>
           </div>
+          <div class="row" data-setting="gravity">
+            <div class="row__text"><div class="row__label" id="l-gravity">Gravity</div><p class="row__hint">Off: the pet floats.</p></div>
+            <div class="row__ctl"><button class="switch" role="switch" aria-checked="true" aria-labelledby="l-gravity" type="button" id="gravity"></button></div>
+          </div>
+          <div class="row" data-setting="radius">
+            <div class="row__text"><div class="row__label"><label for="radius">Hover radius</label></div><p class="row__hint">How close the pointer must be for the eyes to follow.</p></div>
+            <div class="row__ctl"><input id="radius" type="range" min="80" max="400" step="10" value="220" aria-valuetext="220 pixels"></div>
+          </div>
+          <div class="radius-demo" aria-hidden="true"><div class="ring" id="ring"></div><div class="pet-wrap" id="radius-wrap"><img class="pet" id="radius-pet" alt=""><span class="pet-blob"></span></div><span class="tag" id="radius-tag">220 px</span></div>
+        </div>
+      </section>
+
+      <section class="pane" id="p-cards" role="tabpanel" aria-labelledby="t-cards" hidden>
+        <h2>Cards</h2>
+        <div class="group">
           <div class="row" data-setting="poll">
             <div class="row__text"><div class="row__label" id="l-poll">Check for finished runs</div></div>
             <div class="row__ctl"><div class="seg" role="radiogroup" aria-labelledby="l-poll" id="poll">
@@ -85,43 +122,11 @@
               <button type="button" role="radio" aria-checked="false" data-ms="30000">30 s</button>
             </div></div>
           </div>
-          <div class="row" data-setting="login">
-            <div class="row__text"><div class="row__label" id="l-login">Launch at login</div></div>
-            <div class="row__ctl"><button class="switch" role="switch" aria-checked="false" aria-labelledby="l-login" type="button" id="login"></button></div>
-          </div>
           <div class="row">
             <div class="row__text"><div class="row__label" id="l-open">Open chats in</div></div>
             <div class="row__ctl"><span class="val" aria-labelledby="l-open">T3 Code desktop</span></div>
           </div>
         </div>
-      </section>
-
-      <section class="pane" id="p-pets" role="tabpanel" aria-labelledby="t-pets" hidden>
-        <h2>Pets</h2>
-        <div class="group">
-          <div class="pets" role="radiogroup" aria-label="Choose your pet" id="pet-picker"></div>
-          <p class="note" id="pets-empty" hidden><svg class="icon"><use href="#i-info"/></svg><span>No pets found. Add one to <code>~/.petdex/pets</code>.</span></p>
-          <p class="note"><svg class="icon"><use href="#i-info"/></svg><span>Pets live in <code>~/.petdex/pets</code>. Pip is built in.</span></p>
-        </div>
-        <h3>Following the pointer</h3>
-        <div class="group">
-          <div class="row" data-setting="radius">
-            <div class="row__text"><div class="row__label"><label for="radius">Hover radius</label></div><p class="row__hint">How close the pointer must be for the eyes to follow.</p></div>
-            <div class="row__ctl"><input id="radius" type="range" min="80" max="400" step="10" value="220" aria-valuetext="220 pixels"></div>
-          </div>
-          <div class="radius-demo" aria-hidden="true"><div class="ring" id="ring"></div><div class="pet-wrap" id="radius-wrap"><img class="pet" id="radius-pet" alt=""><span class="pet-blob"></span></div><span class="tag" id="radius-tag">220 px</span></div>
-        </div>
-        <h3>Movement</h3>
-        <div class="group">
-          <div class="row" data-setting="gravity">
-            <div class="row__text"><div class="row__label" id="l-gravity">Gravity</div><p class="row__hint">Off: the pet floats.</p></div>
-            <div class="row__ctl"><button class="switch" role="switch" aria-checked="true" aria-labelledby="l-gravity" type="button" id="gravity"></button></div>
-          </div>
-        </div>
-      </section>
-
-      <section class="pane" id="p-cards" role="tabpanel" aria-labelledby="t-cards" hidden>
-        <h2>Cards</h2>
         <div class="group">
           <div class="row" data-setting="failed" data-unbuilt="Coming soon">
             <div class="row__text"><div class="row__label" id="l-failed">Show failed runs</div><p class="row__hint">Off shows completed runs only.</p></div>
@@ -153,22 +158,8 @@
         </div>
       </section>
 
-      <section class="pane" id="p-appearance" role="tabpanel" aria-labelledby="t-appearance" hidden>
-        <h2>Appearance</h2>
-        <div class="group">
-          <div class="row">
-            <div class="row__text"><div class="row__label" id="l-theme">Theme</div></div>
-            <div class="row__ctl"><div class="seg" role="radiogroup" aria-labelledby="l-theme" id="theme-seg">
-              <button type="button" role="radio" aria-checked="true" data-theme-set="auto">Match system</button>
-              <button type="button" role="radio" aria-checked="false" data-theme-set="light">Light</button>
-              <button type="button" role="radio" aria-checked="false" data-theme-set="dark">Dark</button>
-            </div></div>
-          </div>
-        </div>
-      </section>
-
       <section class="pane" id="p-service" role="tabpanel" aria-labelledby="t-service" hidden>
-        <h2>Live data</h2>
+        <h2>Connection</h2>
         <p class="live-note"><svg class="icon"><use href="#i-plug-zap"/></svg><span>Live updates from T3 Code. Cards can stop a run or send a reply.</span></p>
 
         <h3>Pairing</h3>
