@@ -30,12 +30,12 @@
     return b;
   }
 
-  // A keycap for the deck's browse bar (design/pet.css). Same size as an arrow hint in the
-  // mockups, so the bar reads as part of the deck rather than a second pill.
-  function keycap(label, iconId) {
+  // A round chip for the deck's edge (design/pet.css): an arrow hint, so the chips read as part of
+  // the deck rather than a second pill.
+  function chip(label, iconId) {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'keycap';
+    b.className = 'edge-chip';
     b.setAttribute('aria-label', label);
     b.title = label;
     b.appendChild(icon(iconId));
@@ -75,7 +75,8 @@
 
   const HANDOFF_MS = 2500; // how long a finished live card waits for its completed card
 
-  // host: { setClickable(on), openApp(), openMenu(), openCard(id), dismissCard(id), openLive() }.
+  // host: { setClickable(on), openApp(), openMenu(), openCard(id), dismissCard(id), openLive(),
+  //         stopCard(token), sendFollowUp(token, text) }.
   // pet: the PetController.
   class Shell {
     constructor(root, pet, host) {
@@ -119,24 +120,24 @@
       this.gearBtn = button('Settings', 'settings');
       this.pill.append(this.openBtn, sep(), this.bellBtn, sep(), this.gearBtn);
 
-      // Card arrows and "n / total" go in their own slim bar at the far end of the deck, never in
-      // the pill (#61): the pill keeps one width, so the bell stays exactly where it was with the
-      // stack open or closed. The bar is the column's last row, so it lands under the deck below
-      // the pet and above it when the shell flips. Hidden for fewer than two cards.
-      this.nav = document.createElement('div');
-      this.nav.className = 'stack-nav';
-      this.nav.setAttribute('role', 'group');
-      this.nav.setAttribute('aria-label', 'Browse completed threads');
-      this.prevBtn = keycap('Previous card', 'arrow-up');
+      // Card arrows and "n / total" hang off the front card's edge in two round chips, never in the
+      // pill (#61): the pill keeps one width, so the bell stays exactly where it was with the stack
+      // open or closed. The chips are vertically centred on the front card's right edge, or its
+      // left when the screen edge leaves no room there (chipSide). Hidden for fewer than two cards.
+      this.chips = document.createElement('div');
+      this.chips.className = 'edge';
+      this.chips.setAttribute('role', 'group');
+      this.chips.setAttribute('aria-label', 'Browse completed threads');
+      this.prevBtn = chip('Previous card', 'arrow-up');
       this.keysLive = document.createElement('span');
-      this.keysLive.className = 'stack-nav__live';
+      this.keysLive.className = 'edge__live';
       this.keysLive.setAttribute('aria-hidden', 'true');
       this.count = document.createElement('span');
-      this.count.className = 'stack-nav__count';
+      this.count.className = 'edge__count';
       this.count.setAttribute('aria-live', 'polite');
-      this.nextBtn = keycap('Next card', 'arrow-down');
-      this.nav.append(this.prevBtn, this.keysLive, this.count, this.nextBtn);
-      this.nav.hidden = true;
+      this.nextBtn = chip('Next card', 'arrow-down');
+      this.chips.append(this.prevBtn, this.keysLive, this.count, this.nextBtn);
+      this.chips.hidden = true;
 
       this.stack = document.createElement('div');
       this.stack.className = 't3-shell__stack';
@@ -151,6 +152,8 @@
           else if (this.cards.front && this.cards.front.thread) this.host.openLive();
         },
         dismiss: (id) => this.host.dismissCard(id),
+        stop: (token) => this.host.stopCard(token),
+        send: (token, text) => this.host.sendFollowUp(token, text),
         changed: () => {
           const empty = this.cards.length === 0;
           this.empty.hidden = !empty;
@@ -160,12 +163,13 @@
         },
       });
 
-      // The deck is one animated row: the stack and the browse bar in a single flex column, so the
-      // whole row fades and lifts as one (#49). It is display: none while closed, so it takes no
-      // layout; shell.css animates it in and out with transform and opacity only.
+      // The deck is one animated row (#49) that holds the cards and the chips that hang off the
+      // deck's edge (#61): display: none while closed, so it takes no layout, and shell.css fades
+      // and lifts it in and out with transform and opacity only. `.stack` is the cards' box (its
+      // width is the card width); `.edge` is positioned just beyond it, vertically centred.
       this.deck = document.createElement('div');
       this.deck.className = 't3-shell__deck';
-      this.deck.append(this.stack, this.nav);
+      this.deck.append(this.stack, this.chips);
 
       this.el.append(this.pill, this.deck); // pill first: next to the pet (column-reverse above it)
       root.appendChild(this.el);
@@ -193,7 +197,7 @@
 
     pointer(x, y) {
       if (this.view === 'none') { this.overStack = false; this.updateKeys(); return; }
-      const over = L.contains(this.el.getBoundingClientRect(), x, y, 4);
+      const over = this.overShellAt(x, y);
       if (over !== this.overShell) { this.overShell = over; this.update(); }
       // The keys are live only over the open stack (pet, pill or cards), never over the bare pill.
       const overStack = this.state === 'expanded' && (this.overShell || this.overPet);
@@ -224,6 +228,13 @@
     }
 
     hide() { this.set('hide'); }
+
+    // Whether the live socket is connected (#25): Stop and the follow-up field exist only then.
+    setCanCommand(on) { this.cards.setCanCommand(on); }
+
+    // A command's outcome (#25), from the main process: clear Stop's busy state, or put a failed
+    // reply field back with its error.
+    commandResult(res) { this.cards.commandResult(res); }
 
     // list: cards from the main process, newest first. The badge counts the unread ones.
     setCards(list) {
@@ -338,9 +349,9 @@
     }
 
     // What shows follows from the state, whether anything is running or unread, and dragging.
-    // The deck (stack and browse bar) is one row; shell.css fades and lifts it in and out with
-    // transform and opacity only (#49). The pill itself is not animated: it appears at once, so
-    // hovering is immediate and its buttons never move.
+    // The deck (the cards, with the chips beside them) is one row; shell.css fades and lifts it in
+    // and out with transform and opacity only (#49). The pill itself is not animated: it appears at
+    // once, so hovering is immediate and its buttons never move.
     updateView() {
       const drag = !!this.pet.drag;
       const view = L.view(this.state, { peek: this.peek(), drag });
@@ -384,7 +395,7 @@
       const n = this.cards.length;
       const cur = this.cards.cur;
       const front = this.cards.front;
-      this.nav.hidden = n < 2;
+      this.chips.hidden = n < 2;
       this.count.textContent = `${cur + 1} / ${n}`;
       const what = front && (front.live ? (front.state === 'waiting' ? 'needs your input' : 'working') : front.status);
       if (front) this.count.setAttribute('aria-label', `Card ${cur + 1} of ${n}: ${front.title || 'untitled'}, ${what}`);
@@ -406,11 +417,25 @@
       // opening the stack never moves its buttons, even at a screen edge (#61).
       const shift = L.pillShift({ box, w: this.pet.w, left: p.left, width, pillWidth: this.pill.offsetWidth });
       this.pill.style.transform = shift ? `translate3d(${Math.round(shift)}px,0,0)` : '';
+      // The chips hang off the deck's right edge, or its left when the screen edge leaves no room,
+      // so they stay on screen near either edge (#61). They sit outside the deck's box, so they add
+      // nothing to the shell's size and the placement above stands; only their side is chosen here.
+      // `foot` is the group's own width plus its gap to the deck: a two-digit count is wider than a
+      // chip, and the group then needs that much more room than a bare chip would.
+      const foot = this.chips.hidden ? L.CHIP : this.chips.offsetWidth + L.GAP_CHIP;
+      const side = L.chipSide({ left: p.left, width, w: this.pet.w, chip: foot });
+      if (this.chips.dataset.side !== side) this.chips.dataset.side = side;
     }
 
-    // Height when expanded: the pill, the gap, then the deck (front card, the peeking edges, and,
-    // inside the deck with its own gap, the browse bar when there are two or more cards). The deck
-    // is one row, so its gap to the pill is counted once.
+    // The pointer is over the shell when it is over the shell's box or, while the stack is open,
+    // over the chips, which hang outside that box (#61).
+    overShellAt(x, y) {
+      if (L.contains(this.el.getBoundingClientRect(), x, y, 4)) return true;
+      return this.view === 'deck' && !this.chips.hidden && L.contains(this.chips.getBoundingClientRect(), x, y, 4);
+    }
+
+    // Height when expanded: the pill, one gap, then the deck (front card plus the peeking edges
+    // behind it). The chips sit beside the front card, inside its height, so they add nothing (#61).
     reserve() {
       const css = getComputedStyle(this.el);
       const num = (name, fallback) => parseFloat(css.getPropertyValue(name)) || fallback;
@@ -420,7 +445,6 @@
         gap,
         card: num('--card-height', 64),
         step: num('--stack-step-y', 7),
-        nav: this.nav.hidden ? 0 : gap + num('--stack-nav-height', 26),
       });
     }
   }

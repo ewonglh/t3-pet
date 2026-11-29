@@ -233,3 +233,38 @@ x can call `thread.settle` after marking the card dismissed.
 5. **Read-only boundary holds.** None of the above writes anything under `~/.t3`. The settled filter
    is a SELECT. Settling a thread in T3 Code only happens through the server's own command, never by
    editing the database.
+
+## As built: the optional live source (#23)
+
+`src/status/` now implements this spike:
+
+- **`ws-frames.js`** — the frame shapes above, the ticket reader, and `ShellModel`, which turns the
+  `subscribeShell` snapshot and deltas into the pet's status. Pure functions and a model; no socket.
+- **`live-source.js`** — `LiveStatusSource`, a second `StatusSource` built on `subscribeShell`. It
+  mints a ticket, opens `/ws?orchestrationProtocol=2&wsTicket=…`, subscribes, and reconnects with
+  backoff (1 s doubling to 30 s; a refused token backs straight off to 30 s). A 401, a `426`, a
+  dropped socket or a failed `Exit` all leave it "not connected".
+- **`fallback-source.js`** — `createFallbackSource` runs the database poller and the live source
+  together. The poller is the default; the live status wins while the socket is connected, and the
+  polled status is what the pet shows whenever the live one is not (no token, refused, dropped,
+  reconnecting). A live "idle" never overrides a polled "working", so a gap in the socket's state
+  does not make a running thread look idle.
+- **Token** — `src/main/token-store.js` stores the pairing token with Electron's `safeStorage`
+  (DPAPI on Windows) in `t3-token.bin` in the app's userData folder, never in `settings.json`, never
+  in `~/.t3`, never logged, and never sent to a renderer. `T3PET_T3_TOKEN`, for a test run, is used
+  when set and never written.
+- **Pairing UI** — Settings > Live data: paste a token, see connected / connecting / failed, replace
+  or unpair. The window sees only the state, never the token.
+
+## As built: stop and follow-up (#25)
+
+Both are `orchestration.dispatchCommand` calls over the same connection #23 opens. The command
+builders are pure functions in `ws-frames.js` (`interruptCommand`, `messageDispatchCommand`, tested
+against the recorded shapes); `LiveStatusSource.interrupt` / `.dispatch` wrap them in a Request and
+resolve on the `Exit`. The card gets a Stop button (`run.interrupt`, for the thread's active run) and
+a follow-up field (`message.dispatch`); both exist only while the socket is connected. The renderer
+sends the card's opaque thread token, never an id.
+
+The two `message.dispatch` actor fields the spike could not confirm (`createdBy`, `creationSource`)
+default to `user` and `desktop` in `messageDispatchCommand` and can be overridden once a real server
+shows the right values.
