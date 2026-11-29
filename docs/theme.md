@@ -1,7 +1,7 @@
 # Theme
 
 Light, Dark or Match system (decided on #18: no custom or imported T3 themes). Chosen in Settings >
-Appearance. It applies to the pill, the cards, the right-click menu and the settings window, all at
+General. It applies to the pill, the cards, the right-click menu and the settings window, all at
 once and without a restart.
 
 ## Where it lives

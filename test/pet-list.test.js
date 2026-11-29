@@ -105,6 +105,24 @@ test('settings: the window remembers its last section, and only known ones count
   } finally { rm(d); }
 });
 
+test('settings: an old saved section that names a removed or renamed pane opens its new one', () => {
+  const d = tmp();
+  const file = path.join(d, 'settings.json');
+  try {
+    // Appearance merged into General; Live data is now Connection (both were saved before #16).
+    for (const [old, now] of [['appearance', 'general'], ['live', 'service']]) {
+      fs.writeFileSync(file, JSON.stringify({ section: old }));
+      assert.equal(readSettings(file).section, now, `"${old}" opens "${now}"`);
+      assert.ok(SECTIONS.includes(readSettings(file).section), 'the migrated section is a real pane');
+    }
+    // A section this layout kept reads as itself, unchanged.
+    for (const kept of ['general', 'pets', 'cards', 'keyboard', 'service', 'about']) {
+      fs.writeFileSync(file, JSON.stringify({ section: kept }));
+      assert.equal(readSettings(file).section, kept);
+    }
+  } finally { rm(d); }
+});
+
 test('settings: the window size is kept only when it is a sane pair of integers', () => {
   const d = tmp();
   const file = path.join(d, 'settings.json');

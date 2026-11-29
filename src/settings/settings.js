@@ -56,7 +56,7 @@
       index.push({ el: row, tab, title: l.textContent.trim(), hint: hint ? hint.textContent : '', section: sec });
     });
   });
-  index.push({ el: $('pet-picker') || $('p-pets'), tab: $('t-pets'), title: 'Choose your pet', hint: 'pip pets folder', section: 'Pets' });
+  index.push({ el: $('pet-picker') || $('p-pets'), tab: $('t-pets'), title: 'Choose your pet', hint: 'pip pets folder', section: 'Pet' });
 
   function esc(x) { const d = document.createElement('div'); d.textContent = x; return d.innerHTML; }
   function mark(text, words) {
@@ -193,7 +193,7 @@
     if (next.themeResolved) paintTheme(next.themeResolved);
   }
 
-  // ---- general: polling interval and launch at login ------------------------------------------
+  // ---- cards: polling interval (launch at login and theme live in General) --------------------
   // The three intervals the owner chose. The buttons are already in the HTML (1 s, 5 s, 30 s); the
   // main process sends which one applies, so this only reflects the saved choice and sends a new one.
   function renderPoll(ms) {
@@ -245,7 +245,7 @@
   $('follow').addEventListener('click', () => setFollow(!state.follow));
   // Enter and Space on a role="switch" go through click, so only the click handler is needed.
 
-  // Gravity (#37), in Pets > Movement. On walks and falls; off floats. Applies at once.
+  // Gravity (#37), in the Pet pane. On walks and falls; off floats. Applies at once.
   $('gravity').addEventListener('click', () => {
     state.gravity = !state.gravity;
     $('gravity').setAttribute('aria-checked', String(state.gravity));
