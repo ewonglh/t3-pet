@@ -69,6 +69,17 @@ class PollingStatusSource extends StatusSource {
     this.killChild();
   }
 
+  // Change how often to check, while running: the next tick is rescheduled from now, so choosing a
+  // faster interval does not wait out the old one. The child poller reads its cadence from stdin.
+  setInterval(ms) {
+    if (!Number.isFinite(ms) || ms <= 0) return;
+    this.intervalMs = ms;
+    if (this.child) {
+      try { this.child.stdin.write(`${JSON.stringify({ intervalMs: ms })}\n`); } catch {}
+    }
+    if (!this.stopped) this.schedule(ms);
+  }
+
   setMode(mode) {
     if (mode === this.mode) return;
     this.mode = mode;

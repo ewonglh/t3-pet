@@ -26,7 +26,8 @@
 //   onModeChange(handler)      handler('starting' | 'live' | 'demo' | 'error')
 //     live = reading T3 normally, demo = no T3 data found, error = data found but unreadable.
 //
-// Also: start(), stop(), and the read-only properties `mode` and `latestTitle`.
+// Also: start(), stop(), setInterval(ms) to change the polling cadence while running, and the
+// read-only properties `mode` and `latestTitle`.
 'use strict';
 const { EventEmitter } = require('node:events');
 
@@ -39,6 +40,7 @@ class StatusSource extends EventEmitter {
 
   start() { throw new Error('StatusSource.start() not implemented'); }
   stop() { throw new Error('StatusSource.stop() not implemented'); }
+  setInterval(ms) { throw new Error('StatusSource.setInterval() not implemented'); }
 
   onActivityChange(handler) { return this.subscribe('activity', handler); }
   onRunCompleted(handler) { return this.subscribe('run-completed', handler); }

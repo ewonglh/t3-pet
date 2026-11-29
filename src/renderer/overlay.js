@@ -54,6 +54,8 @@
     });
   }
   api.on('pet', (info) => { if (info) showPet(info, ++petLoad); });
+  // Settings that change how the pet behaves, from the settings window via the main process (#20).
+  api.on('settings', (s) => { if (s && s.gazeRadius) pet.setGazeRadius(s.gazeRadius); });
   api.on('command', (cmd) => {
     if (cmd === 'sleep') pet.sleepNow();
     else if (cmd === 'pet') pet.pet();

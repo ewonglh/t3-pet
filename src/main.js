@@ -11,7 +11,7 @@ const { readEnvironmentId } = require('./status/environment');
 const { trayImage } = require('./main/icon');
 const { buildThreadLink } = require('./main/thread-link');
 const { resolvePet, listPets, loadDefaultPet } = require('./main/pets');
-const { readSettings, writeSettings, SECTIONS } = require('./main/settings');
+const { readSettings, writeSettings, SECTIONS, POLL_CHOICES, GAZE_MIN, GAZE_MAX } = require('./main/settings');
 const { createSettingsWindow } = require('./main/settings-window');
 const { createCardStore } = require('./main/cards');
 
@@ -439,9 +439,25 @@ function settingsState() {
     keys: settings.keys,
     testKeys: testKeysOn,
     test: settings.test,
+    launchAtLogin: settings.launchAtLogin,
+    pollMs: settings.pollMs,
+    gazeRadius: settings.gazeRadius,
+    pollChoices: POLL_CHOICES,
+    gazeRange: [GAZE_MIN, GAZE_MAX],
     section: settings.section,
     aboutVersion: app.getVersion(),
   };
+}
+
+// Login item: it is a Windows setting, kept in settings.json so the window shows what was asked
+// for, and applied with the OS each time. The app registers itself, started with --hidden so it
+// comes up in the tray rather than with the settings window open.
+function applyLoginItem(on) {
+  try {
+    app.setLoginItemSettings({ openAtLogin: !!on, args: ['--hidden'] });
+  } catch (err) {
+    console.log(`[t3-pet] could not change the login item: ${err.message}`);
+  }
 }
 
 // Merge a patch from the settings window over the current settings and save. Unknown keys are
@@ -464,6 +480,19 @@ function updateSettings(patch) {
   if ('test' in patch && patch.test && typeof patch.test === 'object') {
     next.test = withDefaults(patch.test, DEFAULT_TEST_KEYS);
     rebind = true;
+  }
+  // The three #20 settings take effect without a restart.
+  if ('launchAtLogin' in patch && typeof patch.launchAtLogin === 'boolean') {
+    next.launchAtLogin = patch.launchAtLogin;
+    applyLoginItem(next.launchAtLogin);
+  }
+  if ('pollMs' in patch && POLL_CHOICES.includes(patch.pollMs) && patch.pollMs !== next.pollMs) {
+    next.pollMs = patch.pollMs;
+    if (t3) t3.setInterval(next.pollMs);
+  }
+  if ('gazeRadius' in patch && Number.isFinite(patch.gazeRadius)) {
+    next.gazeRadius = Math.max(GAZE_MIN, Math.min(GAZE_MAX, Math.round(patch.gazeRadius)));
+    send('settings', { gazeRadius: next.gazeRadius });
   }
   settings = next;
   saveSettings('settings');
@@ -528,6 +557,7 @@ ipcMain.on('ready', (e) => {
   lastCursor = { x: NaN, y: NaN };
   sendDisplay('init');
   send('paused', !following);
+  send('settings', { gazeRadius: settings.gazeRadius }); // hover radius the pet looks for the cursor in
   if (chosenPet) send('pet', chosenPet);
   pushStatus();
   sendCards();
@@ -543,6 +573,7 @@ app.whenReady().then(() => {
   settings = readSettings(settingsFile());
   following = settings.follow;
   testKeysOn = settings.testKeys || TEST_KEYS_ENV; // the env var still turns them on for one run
+  if (settings.launchAtLogin) applyLoginItem(true); // keep Windows in step with the saved choice
   const spec = process.env.T3PET_PET || settings.pet;
   chosenPet = loadPet(spec);
   chosenKey = chosenPet && /^[\w.-]+$/.test(spec) ? spec : null; // a folder path is not in the menu
@@ -562,7 +593,7 @@ app.whenReady().then(() => {
   tray.on('right-click', rescanPets);
   registerTestKeys();
 
-  t3 = createStatusSource({ log: (m) => console.log(m) });
+  t3 = createStatusSource({ intervalMs: settings.pollMs, log: (m) => console.log(m) });
   t3.onActivityChange((s) => { live = s && s.state !== 'idle' ? s : null; pushStatus(); });
   t3.onRunCompleted((run) => { if (cards.add(run)) sendCards(); });
   t3.onModeChange(() => updateTray());

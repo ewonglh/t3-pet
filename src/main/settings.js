@@ -10,15 +10,25 @@ const { DEFAULT_KEYS, DEFAULT_TEST_KEYS, withDefaults } = require('../shared/key
 // keys: card action -> accelerator (see src/shared/keymap.js); missing actions keep their default.
 // testKeys: whether the opt-in shortcuts that force a status are on (T3PET_TEST_KEYS=1 also turns
 //   them on for a run), and `test` holds their bindings.
+// launchAtLogin: start the pet when the user signs in. Applied through app.setLoginItemSettings.
+// pollMs: how often to check T3 for finished runs. One of POLL_CHOICES; 1 s by default.
+// gazeRadius: how close (CSS px) the pointer must be for the pet to look at it, for pets with gaze
+//   frames. Wired to CFG.gazeRadius in the renderer.
 // section: the settings window's last section, so it reopens where it was left.
 // window: the settings window's last inner size in CSS px, or null for the default.
 const SECTIONS = ['general', 'pets', 'cards', 'keyboard', 'appearance', 'about'];
+const POLL_CHOICES = [1000, 5000, 30000]; // owner decision: 1 s, 5 s, 30 s, and nothing else (#20)
+const GAZE_MIN = 80;
+const GAZE_MAX = 400;
 const DEFAULTS = {
   pet: null,
   follow: false,
   keys: { ...DEFAULT_KEYS },
   testKeys: false,
   test: { ...DEFAULT_TEST_KEYS },
+  launchAtLogin: false,
+  pollMs: 1000,
+  gazeRadius: 220,
   section: 'general',
   window: null,
 };
@@ -30,6 +40,15 @@ const MAX_H = 1400;
 
 function readSection(v) {
   return SECTIONS.includes(v) ? v : DEFAULTS.section;
+}
+
+function readPoll(v) {
+  return POLL_CHOICES.includes(v) ? v : DEFAULTS.pollMs;
+}
+
+function readGaze(v) {
+  if (!Number.isInteger(v)) return DEFAULTS.gazeRadius;
+  return Math.max(GAZE_MIN, Math.min(GAZE_MAX, v));
 }
 
 // Only an integer inside the allowed range counts; anything else means "use the default size".
@@ -58,6 +77,9 @@ function readSettings(file) {
       keys: readKeys(raw.keys, DEFAULT_KEYS),
       testKeys: raw.testKeys === true,
       test: readKeys(raw.test, DEFAULT_TEST_KEYS),
+      launchAtLogin: raw.launchAtLogin === true,
+      pollMs: readPoll(raw.pollMs),
+      gazeRadius: readGaze(raw.gazeRadius),
       section: readSection(raw.section),
       window: readWindow(raw.window),
     };
@@ -76,6 +98,9 @@ function writeSettings(file, settings) {
       keys: readKeys(settings.keys, DEFAULT_KEYS),
       testKeys: settings.testKeys === true,
       test: readKeys(settings.test, DEFAULT_TEST_KEYS),
+      launchAtLogin: settings.launchAtLogin === true,
+      pollMs: readPoll(settings.pollMs),
+      gazeRadius: readGaze(settings.gazeRadius),
       section: readSection(settings.section),
       window: readWindow(settings.window),
     };
@@ -88,4 +113,4 @@ function writeSettings(file, settings) {
   }
 }
 
-module.exports = { DEFAULTS, SECTIONS, MIN_W, MIN_H, MAX_W, MAX_H, readSettings, writeSettings };
+module.exports = { DEFAULTS, SECTIONS, POLL_CHOICES, GAZE_MIN, GAZE_MAX, MIN_W, MIN_H, MAX_W, MAX_H, readSettings, writeSettings };

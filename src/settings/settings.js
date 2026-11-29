@@ -171,7 +171,39 @@
     if (next.keys) keys.render(next.keys);
     const off = next.testKeys === false;
     if ('testKeys' in next) { setTestKeys(!off); if (next.test) testKeys.render(next.test); }
+    if ('launchAtLogin' in next) {
+      state.login = next.launchAtLogin === true;
+      $('login').setAttribute('aria-checked', String(state.login));
+    }
+    if (Number.isFinite(next.pollMs)) renderPoll(next.pollMs);
+    if ('gazeRadius' in next) {
+      state.gaze = next.gazeRadius;
+      renderRadius(next.gazeRadius);
+    }
   }
+
+  // ---- general: polling interval and launch at login ------------------------------------------
+  // The three intervals the owner chose. The buttons are already in the HTML (1 s, 5 s, 30 s); the
+  // main process sends which one applies, so this only reflects the saved choice and sends a new one.
+  function renderPoll(ms) {
+    const box = $('poll');
+    state.pollMs = ms;
+    const items = [...box.querySelectorAll('[role="radio"]')];
+    items.forEach((b) => b.setAttribute('aria-checked', String(Number(b.dataset.ms) === ms)));
+    const chosen = items.find((b) => Number(b.dataset.ms) === ms);
+    if (chosen && chosen.dataset.hint) $('poll-hint').textContent = chosen.dataset.hint;
+    pollRadios.sync();
+  }
+  const pollRadios = radios($('poll'), (b) => {
+    if (b.dataset.hint) $('poll-hint').textContent = b.dataset.hint;
+    api.update({ pollMs: Number(b.dataset.ms) });
+  });
+
+  $('login').addEventListener('click', () => {
+    state.login = !state.login;
+    $('login').setAttribute('aria-checked', String(state.login));
+    api.update({ launchAtLogin: state.login });
+  });
 
   function update(patch) {
     const next = api.update(patch);
@@ -389,17 +421,33 @@
     r.items.forEach((t, i) => { t.tabIndex = i === chosenIndex ? 0 : -1; });
   }
 
-  // The hover-radius preview, shown but disabled until the radius becomes a setting.
-  (function () {
+  // The hover-radius setting: a range with a live preview. Dragging moves the ring at once and saves
+  // on release (and on every step for the arrow keys), so the overlay follows without a round trip
+  // per pixel. The value is CFG.gazeRadius: CSS px at 3x, the unit the pet's gaze already uses.
+  function renderRadius(px) {
+    state.gaze = px;
+    const r = $('radius');
+    r.value = String(px);
+    paintRadius();
+  }
+  function paintRadius() {
     const r = $('radius'), ring = $('ring'), tag = $('radius-tag');
-    function setR() {
-      const v = +r.value;
-      ring.style.width = ring.style.height = Math.min(v, 330) * 0.78 + 'px';
-      tag.textContent = v + ' px';
-      r.setAttribute('aria-valuetext', v + ' pixels');
-    }
-    r.addEventListener('input', setR);
-    setR();
+    const v = +r.value;
+    ring.style.width = ring.style.height = Math.min(v, 330) * 0.78 + 'px';
+    tag.textContent = v + ' px';
+    r.setAttribute('aria-valuetext', v + ' pixels');
+  }
+  (function () {
+    const r = $('radius');
+    let saveTimer = 0;
+    const save = () => { clearTimeout(saveTimer); api.update({ gazeRadius: +r.value }); };
+    r.addEventListener('input', () => {
+      paintRadius();
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(save, 150);
+    });
+    r.addEventListener('change', save);
+    paintRadius();
   })();
 
   // ---- theme --------------------------------------------------------------------------------
@@ -429,6 +477,7 @@
   // ---- start --------------------------------------------------------------------------------
   disableUnbuilt();
   setTestKeys(false); // matches the HTML; the saved value arrives with the first state
+  renderPoll(state.pollMs || 1000);
   api.get().then((next) => {
     if (!next) return;
     apply(next);
