@@ -76,6 +76,12 @@
    and release still reach the window, so putting the pet down works as usual. */
 .t3-shell[data-drag="on"] .pill { pointer-events: none; }
 
+/* Card being swiped (#58): the card can slide out past the deck's edge and under a chip. The chips
+   take no pointer while a swipe is in flight, so the swipe's own pointerup goes to the card, not to
+   a chip's click, and a card dragged over a chip cannot be mistaken for the chip. shell.js sets
+   data-swiping while a card is dragged. */
+.t3-shell[data-swiping="on"] .edge { pointer-events: none; }
+
 /* The deck grows away from the pill: above the pet, the cards behind peek out upwards. */
 .t3-shell[data-side="above"] .stack { --stack-dir: -1; }
 .t3-shell[data-side="above"] .stack .card { top: auto; bottom: 0; transform-origin: 50% 100%; }
