@@ -74,10 +74,11 @@
 
   // The shell's height when the stack is open, used to pick a side before it opens so it never
   // flips mid-way: the pill, one gap, the deck (front card plus the peeking edges behind it), and
-  // the browse bar and its gap when there are two or more cards to step between (#61). The bar is
-  // its own row, never part of the pill, so the pill's width cannot change.
+  // the browse bar when there are two or more cards to step between (#61). `nav` is the bar with
+  // its gap inside the deck, or 0 when it is hidden. The deck is one row, so its gap to the pill
+  // is counted once.
   function reserveHeight({ pill = 38, gap = 4, card = 64, step = 7, behind = 3, nav = 0 } = {}) {
-    return pill + gap + card + behind * step + (nav ? gap + nav : 0);
+    return pill + gap + card + behind * step + nav;
   }
 
   return { STATES, GAP, MARGIN, LEAVE_MS, nextState, view, place, pillShift, contains, reserveHeight };

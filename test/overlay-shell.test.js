@@ -71,21 +71,21 @@ test('contains: rect hit test with padding', () => {
 
 // #61: the browse bar is a row of its own under the deck, so reserving for it grows the shell
 // downwards rather than widening the pill. The pill's own height is untouched.
-test('reserveHeight: adds the browse bar and its gap only when there is a bar', () => {
+test('reserveHeight: adds the browse bar (with its gap) only when there is a bar', () => {
   const base = reserveHeight({ pill: 38, gap: 4, card: 64, step: 7 });
   assert.equal(base, 38 + 4 + 64 + 21);
   assert.equal(reserveHeight({ pill: 38, gap: 4, card: 64, step: 7, nav: 0 }), base);
-  assert.equal(reserveHeight({ pill: 38, gap: 4, card: 64, step: 7, nav: 26 }), base + 4 + 26);
+  assert.equal(reserveHeight({ pill: 38, gap: 4, card: 64, step: 7, nav: 30 }), base + 30);
   // Defaults match the tokens, so a caller with no measurements still gets the real height.
   assert.equal(reserveHeight(), base);
-  assert.equal(reserveHeight({ nav: 26 }), base + 30);
+  assert.equal(reserveHeight({ nav: 30 }), base + 30);
 });
 
 test('reserveHeight: the same pill height and gap with the bar as without, so the pill cannot move', () => {
-  const open = reserveHeight({ nav: 26 });
+  const open = reserveHeight({ nav: 30 });
   const closed = reserveHeight();
   // The extra height is all below the pill: the pill and deck rows keep their sizes.
-  assert.equal(open - closed, 4 + 26);
+  assert.equal(open - closed, 30);
 });
 
 // #61: the bell must be at the same screen x with the stack open and closed, including next to a

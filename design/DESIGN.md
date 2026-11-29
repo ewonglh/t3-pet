@@ -41,7 +41,22 @@ Two deliberate departures, both for legibility on glass: `--muted-foreground` is
 
 ## Motion
 
-Tokens: `--dur-move` 240ms, `--dur-fade` 160ms, `--dur-fast` 120ms, `--ease-out` `cubic-bezier(.2,.8,.2,1)`. Cards animate only `transform` and `opacity`. Enter: from 10px above at 98%. Exit: fade and lift 6px. Shuffle: the same transitions as depth changes. Reduced motion (OS setting, or `data-motion="reduce"` on the root): movement durations go to 0ms and only 120ms fades remain. The pill and badge have no entrance animation.
+Decided in #49, built in `src/renderer/shell.css`, `design/pet.css` and the token durations. Tokens: `--dur-move` 240ms, `--dur-fade` 160ms, `--dur-fast` 120ms, `--ease-out` `cubic-bezier(.2,.8,.2,1)`. Only `transform` and `opacity` are animated, and every transition is a plain CSS transition or animation, so a change halfway through retargets from wherever it is rather than jumping to the end (interruptible).
+
+What moves:
+
+- **Cards:** the existing behaviour. Enter from 10px above at 98%, exit fades and lifts 6px, shuffle is the same transition as a depth change.
+- **Deck (stack plus browse bar):** one row that fades in and lifts in. Open: `opacity` 0 to 1 over `--dur-fade`, lifted `transform` 6px to none over `--dur-move` with `--ease-out`, an entry animation so the first frame has a start state (a transition cannot, since the row is `display: none` closed). Close: the reverse as a transition, and `transition-behavior: allow-discrete` on `display` keeps the row visible through the fade before it leaves the layout. The lift is away from the pill (`--stack-dir`).
+- **Pill show and hide:** instant. `display: none` to `flex` in one frame, with no fade. Hovering the pet must feel immediate, and the pointer must reach the pill's buttons the moment it is up; a fade would put a moving, partly transparent target under the pointer.
+- **Bell status icon:** cross-fades. The bell holds two stacked icons; a status change puts the new glyph on the hidden one, brings it forward and sends the other back, both over `--dur-fade`. The working spinner is the only animated one (`card-spin`).
+- **Badge:** scales in from 60% and fades, and fades out, the same entry-animation/exit-transition pair as the deck. A count change while it is up replays a small 1.18 scale pop (`badge-pop`).
+- **Side flip:** instant. The pill and deck snap to the other side of the pet when there is no room; the placement already picks the side on the expanded height, so a flip cannot happen *because* of a transition, only when the pet itself moves. Animating a flip would need a crossfade or a height change that fights the per-frame placement.
+
+**Following the pet each frame.** `Shell.place()` writes the shell's `transform` every frame while it shows, so the shell is never animated by `left`/`top`; only its children's `transform` and `opacity` move. That is why placement and pointer hit-testing keep working mid-transition: the outer transform is still written each frame, and the fading deck is inside it.
+
+Reduced motion (OS setting, or `data-motion="reduce"` on the root): movement durations go to 0ms and only 120ms fades remain. The deck still fades but does not lift or scale; the bell still cross-fades (a fade); the badge still fades (its scale-in and pop are dropped); the pill and the side flip are unchanged (already instant).
+
+Not animated, by choice: the empty note replacing the stack (it is inside the deck, so it enters with it), and the reading of a new card (its own enter/leave animation already covers it).
 
 ## Accessibility
 
