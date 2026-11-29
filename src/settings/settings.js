@@ -56,7 +56,7 @@
       index.push({ el: row, tab, title: l.textContent.trim(), hint: hint ? hint.textContent : '', section: sec });
     });
   });
-  index.push({ el: $('pet-picker') || $('p-pets'), tab: $('t-pets'), title: 'Choose your pet', hint: 'pip pets folder', section: 'Pets' });
+  index.push({ el: $('pet-picker') || $('p-pets'), tab: $('t-pets'), title: 'Choose your pet', hint: 'pip pets folder', section: 'Pet' });
 
   function esc(x) { const d = document.createElement('div'); d.textContent = x; return d.innerHTML; }
   function mark(text, words) {
@@ -193,7 +193,7 @@
     if (next.themeResolved) paintTheme(next.themeResolved);
   }
 
-  // ---- general: polling interval and launch at login ------------------------------------------
+  // ---- cards: polling interval (launch at login and theme live in General) --------------------
   // The three intervals the owner chose. The buttons are already in the HTML (1 s, 5 s, 30 s); the
   // main process sends which one applies, so this only reflects the saved choice and sends a new one.
   function renderPoll(ms) {
@@ -201,12 +201,9 @@
     state.pollMs = ms;
     const items = [...box.querySelectorAll('[role="radio"]')];
     items.forEach((b) => b.setAttribute('aria-checked', String(Number(b.dataset.ms) === ms)));
-    const chosen = items.find((b) => Number(b.dataset.ms) === ms);
-    if (chosen && chosen.dataset.hint) $('poll-hint').textContent = chosen.dataset.hint;
     pollRadios.sync();
   }
   const pollRadios = radios($('poll'), (b) => {
-    if (b.dataset.hint) $('poll-hint').textContent = b.dataset.hint;
     api.update({ pollMs: Number(b.dataset.ms) });
   });
 
@@ -248,7 +245,7 @@
   $('follow').addEventListener('click', () => setFollow(!state.follow));
   // Enter and Space on a role="switch" go through click, so only the click handler is needed.
 
-  // Gravity (#37), in Pets > Movement. On walks and falls; off floats. Applies at once.
+  // Gravity (#37), in the Pet pane. On walks and falls; off floats. Applies at once.
   $('gravity').addEventListener('click', () => {
     state.gravity = !state.gravity;
     $('gravity').setAttribute('aria-checked', String(state.gravity));
@@ -330,7 +327,7 @@
         r.listening = false;
         const clash = findClash(r.action, accel);
         if (clash) {
-          r.msg.textContent = `${K.label(accel)} is already used for "${clash.label}". Pick another key.`;
+          r.msg.textContent = `${K.label(accel)} is taken by "${clash.label}". Pick another key.`;
           r.msg.dataset.show = 'true';
           r.btn.dataset.conflict = 'true';
           show(r);
@@ -427,13 +424,31 @@
     }
   }
 
-  function renderPets(pets, current) {
+  // The pet list (#96): a search field filters the tiles by name as you type, and a Refresh button
+  // rescans the pet folders through the main process (rescanPets) without reopening the window. The
+  // full list is kept here; paintPets() draws whatever the current search matches, so the chosen
+  // tile and the selection survive a filter or a rescan.
+  const petFilter = window.T3PetFilter;
+  const petQ = $('pet-q'), petQClear = $('pet-q-clear'), petRefresh = $('pet-refresh');
+
+  function updatePetSearchChrome() {
+    const searching = !!petQ.value.trim();
+    petQClear.hidden = !searching;
+  }
+
+  function paintPets() {
+    const all = state.pets || [];
+    const shown = petFilter.filterPets(all, petQ.value);
     const box = $('pet-picker');
     box.innerHTML = '';
-    $('pets-empty').hidden = pets.length > 0;
-    if (!pets.length) return;
-    const chosen = current || null;
-    pets.forEach((p) => {
+    updatePetSearchChrome();
+    // "No pets found" is only when there are none at all; "No pets match" when a search hides them.
+    $('pets-empty').hidden = all.length > 0;
+    $('pets-nomatch').hidden = !(all.length > 0 && shown.length === 0);
+    if (!shown.length) { box.hidden = true; return; }
+    box.hidden = false;
+    const chosen = state.pet || null;
+    shown.forEach((p) => {
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'pet-tile'; b.setAttribute('role', 'radio');
       b.setAttribute('aria-checked', String((p.key || null) === chosen));
@@ -446,13 +461,42 @@
     });
     const r = radios(box, (t) => {
       const i = Array.prototype.indexOf.call(box.children, t);
-      const pet = pets[i];
+      const pet = shown[i];
       if (pet) update({ pet: pet.key || null });
     });
-    // One Tab stop: the chosen tile, or the first one.
-    const chosenIndex = Math.max(0, pets.findIndex((p) => (p.key || null) === chosen));
+    // One Tab stop: the chosen tile if it is shown, else the first one.
+    const chosenIndex = Math.max(0, shown.findIndex((p) => (p.key || null) === chosen));
     r.items.forEach((t, i) => { t.tabIndex = i === chosenIndex ? 0 : -1; });
   }
+
+  // The state carries the full list and the chosen key; remember both and repaint through the filter.
+  function renderPets(pets, current) {
+    state.pets = Array.isArray(pets) ? pets : [];
+    state.pet = current || null;
+    paintPets();
+  }
+
+  petQ.addEventListener('input', paintPets);
+  petQ.addEventListener('keydown', (e) => { if (e.key === 'Escape' && petQ.value) { e.preventDefault(); petQ.value = ''; paintPets(); } });
+  petQClear.addEventListener('click', () => { petQ.value = ''; paintPets(); petQ.focus(); });
+
+  // Refresh rescans ~/.petdex/pets and ~/.codex/pets via the main process and keeps the selection.
+  petRefresh.addEventListener('click', async () => {
+    if (petRefresh.disabled) return;
+    petRefresh.disabled = true;
+    petRefresh.setAttribute('aria-busy', 'true');
+    try {
+      const res = await api.rescanPets();
+      if (res && Array.isArray(res.pets)) {
+        renderPets(res.pets, res.pet);
+        const current = res.pets.find((p) => (p.key || null) === (res.pet || null)) || res.pets[0];
+        showRadiusPet(current);
+      }
+    } finally {
+      petRefresh.disabled = false;
+      petRefresh.removeAttribute('aria-busy');
+    }
+  });
 
   // The hover-radius setting: a range with a live preview. Dragging moves the ring at once and saves
   // on release (and on every step for the arrow keys), so the overlay follows without a round trip
@@ -510,11 +554,11 @@
   // token is entered here, handed to the main process and forgotten (the field is cleared), and the
   // main process answers with the state, not the token. See src/main/live-service.js.
   const PHASE = {
-    'not paired': { text: 'Not paired', icon: 'circle-dashed', hint: 'Not paired. Pairing needs a token you create once in a terminal.' },
-    off: { text: 'Not paired', icon: 'circle-dashed', hint: 'Not paired. Pairing needs a token you create once in a terminal.' },
-    connecting: { text: 'Connecting…', icon: 'circle-dashed', hint: 'Trying to reach T3 Code. Reading the database meanwhile.' },
-    connected: { text: 'Connected', icon: 'circle-check', hint: 'Connected to T3 Code. Status is live; a card can stop a run or send a follow-up.' },
-    failed: { text: 'Connection failed', icon: 'circle-alert', hint: 'Could not connect. Check the token and that T3 Code is running. Reading the database meanwhile.' },
+    'not paired': { text: 'Not paired', icon: 'circle-dashed', hint: 'Not paired. In T3 Code, open Settings → Sharing & access. Turn on Network access and create a pairing link. Or run t3 auth pairing create --token-live.' },
+    off: { text: 'Not paired', icon: 'circle-dashed', hint: 'Not paired. In T3 Code, open Settings → Sharing & access. Turn on Network access and create a pairing link. Or run t3 auth pairing create --token-live.' },
+    connecting: { text: 'Connecting…', icon: 'circle-dashed', hint: 'Trying to reach T3 Code.' },
+    connected: { text: 'Connected', icon: 'circle-check', hint: 'Connected. Cards update live.' },
+    failed: { text: 'Connection failed', icon: 'circle-alert', hint: 'Could not connect. Check the token. Make sure T3 Code runs.' },
   };
 
   function renderPairing(p) {
@@ -525,7 +569,7 @@
     chip.querySelector('use').setAttribute('href', `#i-${p.paired ? known.icon : 'circle-dashed'}`);
     $('pair-state-text').textContent = p.paired ? known.text : 'Not paired';
     $('pair-hint').textContent = p.viaEnv
-      ? 'Paired for this run from T3PET_T3_TOKEN. That token is not saved; unpairing stops it.'
+      ? 'Paired for this run only.'
       : known.hint;
     // The form shows when not paired; once paired, the replace and unpair buttons do.
     $('pair-form').hidden = p.paired;
@@ -580,7 +624,7 @@
     const res = await api.unpair();
     renderPairing(res && res.state);
     showPairForm(false);
-    paintPairMessage('Unpaired. Reading T3\'s database again.', true);
+    paintPairMessage('Unpaired.', true);
   });
 
   // What the connection makes possible (#25). 'yes' when the socket is up, else 'no'.
