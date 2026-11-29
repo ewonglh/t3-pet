@@ -81,6 +81,11 @@ function createLiveService({ userDataPath, safeStorage, log = console.log, pollM
     state,
     // The live source, once built: #25 sends commands through it.
     live: () => live,
+    // Whether the socket is up and can take commands (#25): both cards gates the buttons on this.
+    canCommand: () => !!(source && source.connected),
+    // Stop a run / send a follow-up (#25): only while connected, through the live source.
+    interrupt: (args) => source.interrupt(args),
+    dispatch: (args) => source.dispatch(args),
 
     // Save a pasted token, encrypted, and reconnect. Returns { state, saved }; a save that could
     // not be encrypted is reported, not pretended. The token itself is never returned.

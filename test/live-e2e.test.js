@@ -94,3 +94,39 @@ test('a dropped connection reconnects and picks the shell up again', async () =>
     await server.stop();
   }
 });
+
+test('Stop and a follow-up go over the socket as dispatchCommand requests', async () => {
+  const commands = [];
+  const server = await startFakeServer({
+    onSocket: (api) => {
+      const shellThread = { threadId: 'a', title: 'Work', status: 'running', activeRunId: 'r1' };
+      api.onFrame = (frame) => {
+        if (!frame || frame._tag !== 'Request') return;
+        if (frame.tag === F.TAGS.subscribeShell) {
+          api.send({ _tag: 'Chunk', requestId: frame.id, values: [{ kind: 'snapshot', snapshot: { snapshotSequence: 1, threads: [shellThread], archivedThreads: [] } }, { kind: 'synchronized' }] });
+        } else if (frame.tag === F.TAGS.dispatchCommand) {
+          commands.push(frame.payload);
+          api.send({ _tag: 'Exit', requestId: frame.id, exit: { _tag: 'Success', value: { sequence: 42 } } });
+        }
+      };
+    },
+  });
+  const src = new LiveStatusSource({ token: 'anything', baseUrl: server.url, log: () => {} });
+  try {
+    src.start();
+    await waitFor(() => src.ready);
+    const res = await src.interrupt({ threadId: 'a' });
+    assert.deepEqual(res, { sequence: 42 });
+    const sendRes = await src.dispatch({ threadId: 'a', text: 'keep going' });
+    assert.deepEqual(sendRes, { sequence: 42 });
+    assert.equal(commands.length, 2);
+    assert.equal(commands[0].type, 'run.interrupt');
+    assert.equal(commands[0].runId, 'r1');
+    assert.equal(commands[1].type, 'message.dispatch');
+    assert.equal(commands[1].text, 'keep going');
+    assert.deepEqual(commands[1].attachments, []);
+  } finally {
+    src.stop();
+    await server.stop();
+  }
+});

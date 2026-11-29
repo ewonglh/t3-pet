@@ -75,6 +75,15 @@ class FallbackStatusSource extends StatusSource {
 
   setInterval(ms) { this.poller.setInterval(ms); }
 
+  // Commands over the socket (#25). Both refuse when not connected, so the main process can call
+  // them only where the buttons are shown; they never fall back to the poller, which cannot write.
+  interrupt(args) {
+    return this.live && this.connected ? this.live.interrupt(args) : Promise.reject(new Error('not connected'));
+  }
+  dispatch(args) {
+    return this.live && this.connected ? this.live.dispatch(args) : Promise.reject(new Error('not connected'));
+  }
+
   // The live source wins while connected, except for an idle that the poller contradicts.
   currentActivity() {
     return this.connected ? preferLive(this.liveActivity, this.pollActivity) : this.pollActivity;

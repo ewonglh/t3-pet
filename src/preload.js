@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-const CHANNELS = ['display', 'cursor', 'status', 'paused', 'command', 'pet', 'cards', 'key', 'settings', 'menu', 'theme'];
+const CHANNELS = ['display', 'cursor', 'status', 'paused', 'command', 'pet', 'cards', 'key', 'settings', 'menu', 'theme', 'command-result'];
 
 contextBridge.exposeInMainWorld('petAPI', {
   on(channel, cb) {
@@ -15,6 +15,10 @@ contextBridge.exposeInMainWorld('petAPI', {
   openLive: () => ipcRenderer.send('live-open'),
   openCard: (id) => ipcRenderer.send('card-open', String(id)),
   dismissCard: (id) => ipcRenderer.send('card-dismiss', String(id)),
+  // Stop a running thread (#25): the live card's Stop, by the card's opaque thread token.
+  stopCard: (token) => ipcRenderer.send('card-stop', String(token)),
+  // A follow-up on a completed card (#25): the card's thread token and the text.
+  sendFollowUp: (token, text) => ipcRenderer.send('card-send', { token: String(token), text: String(text || '') }),
   // The right-click menu: ask for one, then choose an item. The main process runs it, so the menu
   // and the tray share one implementation (src/main/menu.js).
   menu: (x, y) => ipcRenderer.send('menu-open', { x: Math.round(x), y: Math.round(y) }),

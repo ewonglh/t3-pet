@@ -39,7 +39,8 @@
 
   const HANDOFF_MS = 2500; // how long a finished live card waits for its completed card
 
-  // host: { setClickable(on), openApp(), openMenu(), openCard(id), dismissCard(id), openLive() }.
+  // host: { setClickable(on), openApp(), openMenu(), openCard(id), dismissCard(id), openLive(),
+  //         stopCard(token), sendFollowUp(token, text) }.
   // pet: the PetController.
   class Shell {
     constructor(root, pet, host) {
@@ -104,6 +105,8 @@
           else if (this.cards.front && this.cards.front.thread) this.host.openLive();
         },
         dismiss: (id) => this.host.dismissCard(id),
+        stop: (token) => this.host.stopCard(token),
+        send: (token, text) => this.host.sendFollowUp(token, text),
         changed: () => {
           const empty = this.cards.length === 0;
           this.empty.hidden = !empty;
@@ -170,6 +173,13 @@
     }
 
     hide() { this.set('hide'); }
+
+    // Whether the live socket is connected (#25): Stop and the follow-up field exist only then.
+    setCanCommand(on) { this.cards.setCanCommand(on); }
+
+    // A command's outcome (#25), from the main process: clear Stop's busy state, or put a failed
+    // reply field back with its error.
+    commandResult(res) { this.cards.commandResult(res); }
 
     // list: cards from the main process, newest first. The badge counts the unread ones.
     setCards(list) {

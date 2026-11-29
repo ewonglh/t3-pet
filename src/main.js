@@ -165,11 +165,17 @@ function effectiveStatus() {
 // The renderer never gets thread ids. Where it has to tell threads apart (a live card turning into
 // that thread's completed card), it gets a token that only this process can map back.
 const threadTokens = new Map();
+const tokenThreads = new Map(); // token -> threadId, for #25's Stop and follow-up
 function tokenFor(threadId) {
   if (!threadId) return null;
-  if (!threadTokens.has(threadId)) threadTokens.set(threadId, `t${threadTokens.size + 1}`);
+  if (!threadTokens.has(threadId)) {
+    const token = `t${threadTokens.size + 1}`;
+    threadTokens.set(threadId, token);
+    tokenThreads.set(token, threadId);
+  }
   return threadTokens.get(threadId);
 }
+function threadForToken(token) { return tokenThreads.get(String(token)) || null; }
 
 // The live card: the thread working or waiting on you. `threads` holds a token for every thread
 // running or waiting, so the renderer can hide their older completed cards. A forced working or
@@ -182,11 +188,15 @@ function liveCard() {
   return { state: l.state, title: l.title || '', thread: tokenFor(l.threadId), more: l.more || 0, subagents: l.subagents || 0, threads };
 }
 
-// What the renderer sees of the status: no thread ids.
+// What the renderer sees of the status: no thread ids. `canCommand` (#25) is true only while the
+// live socket is connected, which is when the Stop button and the follow-up field may show.
+function canCommand() {
+  return !!(t3 && t3.canCommand && t3.canCommand());
+}
 function statusView() {
   const s = effectiveStatus();
   const key = s.threadId ? String(s.key).split(s.threadId).join(tokenFor(s.threadId)) : s.key; // keys can embed the id
-  return { state: s.state, title: s.title, key, live: liveCard() };
+  return { state: s.state, title: s.title, key, live: liveCard(), canCommand: canCommand() };
 }
 
 function pushStatus() {
@@ -396,6 +406,30 @@ function openCard(runId) {
 function dismissCard(runId) {
   if (cards && cards.dismiss(runId)) sendCards();
 }
+// Stop the run on a thread (#25): the live card's Stop. The run to stop is whatever the shell says
+// is active for that thread; the live source refuses if the connection is down, so nothing is sent.
+// The result echoes the opaque token back, so the renderer knows which card it belongs to.
+function stopThread(token) {
+  const threadId = threadForToken(token);
+  if (!threadId) return;
+  if (!canCommand()) { send('command-result', { kind: 'stop', token, ok: false, error: 'Not connected to T3 Code.' }); return; }
+  t3.interrupt({ threadId }).then(
+    () => send('command-result', { kind: 'stop', token, ok: true }),
+    (err) => send('command-result', { kind: 'stop', token, ok: false, error: err.message }),
+  );
+}
+// Send a follow-up to a completed card's thread (#25). The token is the card's thread token.
+function sendFollowUp(token, text) {
+  const threadId = threadForToken(token);
+  const body = typeof text === 'string' ? text.trim() : '';
+  if (!threadId || !body) return;
+  if (!canCommand()) { send('command-result', { kind: 'send', token, ok: false, error: 'Not connected to T3 Code.' }); return; }
+  if (body.length > 20000) { send('command-result', { kind: 'send', token, ok: false, error: 'The message is too long.' }); return; }
+  t3.dispatch({ threadId, text: body }).then(
+    () => send('command-result', { kind: 'send', token, ok: true }),
+    (err) => send('command-result', { kind: 'send', token, ok: false, error: err.message }),
+  );
+}
 // The menu's Mark all read (#28): clear every unread mark at once, then redraw the badges.
 function markAllRead() {
   if (cards && cards.markAllRead()) sendCards();
@@ -537,7 +571,7 @@ function settingsState() {
     display: settings.display,
     // Live data (#23): the pairing state only, never the token.
     pairing: t3 ? t3.state() : { paired: false, phase: 'off', viaEnv: false },
-    capabilities: { interrupt: livePhase === 'connected', dispatch: livePhase === 'connected' },
+    capabilities: { interrupt: canCommand(), dispatch: canCommand() },
     aboutVersion: app.getVersion(),
   };
 }
@@ -680,6 +714,20 @@ function closeOverlayMenu(reason) {
 ipcMain.on('live-open', (e) => {
   if (win && e.sender === win.webContents) openLive();
 });
+// Stop a run (#25): the renderer sends the live card's opaque thread token; this process maps it
+// back to the thread and its current active run, and only works while the socket is connected. The
+// renderer never sees a thread or run id.
+ipcMain.on('card-stop', (e, token) => {
+  if (!win || e.sender !== win.webContents || typeof token !== 'string') return;
+  stopThread(token);
+});
+// A follow-up on a completed card (#25): the renderer sends the card's thread token and the text;
+// this process maps the token back and dispatches through the live source. Nothing is sent unless
+// the socket is connected.
+ipcMain.on('card-send', (e, msg) => {
+  if (!win || e.sender !== win.webContents || !msg || typeof msg.token !== 'string') return;
+  sendFollowUp(msg.token, msg.text);
+});
 ipcMain.on('card-open', (e, runId) => {
   if (win && e.sender === win.webContents && typeof runId === 'string') openCard(runId);
 });
@@ -779,8 +827,9 @@ app.whenReady().then(() => {
   t3.onRunCompleted((run) => { if (cards.add(run)) sendCards(); });
   t3.onModeChange(() => updateTray());
   // The pairing state (#23): the socket connecting, connected or failed. The settings window shows
-  // it; nothing here ever carries the token.
-  const onPairing = () => { livePhase = t3.state().phase; updateTray(); if (settingsWin) settingsWin.sendState(); };
+  // it; the overlay needs it too, because Stop and the follow-up field exist only while connected
+  // (#25). Nothing here ever carries the token.
+  const onPairing = () => { livePhase = t3.state().phase; pushStatus(); updateTray(); if (settingsWin) settingsWin.sendState(); };
   t3.onSourceChange(onPairing);
   t3.onPairingChange(onPairing);
   t3.start();
