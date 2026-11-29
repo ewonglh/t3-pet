@@ -69,8 +69,8 @@ started them, so that thread stays working while any of them runs and its card s
 
 Threads you have settled in T3 Code get no card, so the stack is recent work you have not cleared
 away rather than a log of every run. It holds the 20 most recent threads, and draws the newest four:
-one in front with three peeking out behind, stepped through with the arrows, the wheel or the keys.
-Clicking a card opens that thread in T3 Code.
+one in front with three peeking out behind, stepped through with the two chips on the front card's
+edge, the wheel or the keys. Clicking a card opens that thread in T3 Code.
 
 Dismiss the front card with its x, or swipe it sideways: past about 96 px, or a quick flick, the
 card goes, and a short drag springs back. Dismissing hides the card and keeps it hidden, but it does
@@ -88,8 +88,8 @@ Switch pet opens a submenu of Pip and every pet you have installed.
 
 While the pointer is over the open stack, Up and Down step through the cards and stop at the ends,
 Enter opens the front card and Delete dismisses it, exactly like clicking. The keys exist only while
-the pointer is over the pet, pill or cards, so every other app keeps them. The n / total control
-outlines in the primary colour while they are live. All four are rebindable in Settings > Keyboard.
+the pointer is over the pet, pill or cards, so every other app keeps them. The edge chips and their
+n / total count take an accent outline while they are live. All four are rebindable in Settings > Keyboard.
 
 ### Gaze
 
