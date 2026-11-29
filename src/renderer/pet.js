@@ -4,7 +4,7 @@
 // Coordinates are CSS px relative to the container; the host feeds it cursor positions.
 (function () {
   'use strict';
-  const A = window.T3Anims, G = window.T3SheetGrid, P = window.T3PetRows, Z = window.T3Gaze;
+  const A = window.T3Anims, G = window.T3SheetGrid, P = window.T3PetRows, Z = window.T3Gaze, F = window.T3Float;
 
   // Ground shadow canvas, in art pixels (drawn at 3x, like the 192 px sheet frame at 1:1).
   const SH_W = 44, SH_H = 8;
@@ -71,6 +71,7 @@
       this.w = 800; this.h = 600;
       this.x = 400; this.alt = 0; this.vx = 0; this.vy = 0;
       this.mode = 'ground';
+      this.gravity = true; // #37: on (default) walks, falls and can be hurt; off floats (see float.js)
       this.cursor = { x: 0, y: 0, has: false, movedAt: performance.now() };
       this.status = { state: 'idle', title: '', key: '', since: 0 };
       this.paused = false;
@@ -99,7 +100,7 @@
         this.x = clamp(tx, 40, w - 40);
         this.alt = Math.min(h * 0.55, 420);
         this.vy = 0; this.vx = 0;
-        this.mode = 'fall'; this.timers.fall = 0;
+        this.mode = this.gravity ? 'fall' : 'float'; this.timers.fall = 0;
         this.softLanding = true; // his own entrance never hurts
         this.wakeUp(false);
       } else {
@@ -127,6 +128,26 @@
       this.kick();
     }
 
+    // Gravity on or off (#37), from the settings window via the main process. On is today's
+    // behaviour. Off, the pet floats: it drifts and bobs in two dimensions and never falls or is
+    // hurt, and the same sheet rows are used. Switching on drops it gently from where it floats;
+    // switching off lifts it from the floor into the float band. Takes effect at once.
+    setGravity(on) {
+      on = !!on;
+      if (on === this.gravity) return;
+      this.gravity = on;
+      if (!on) {
+        // Leave any fall or landing, and start floating from the height it is at now.
+        if (this.mode === 'fall' || this.mode === 'ground') { this.mode = 'float'; this.vy = 0; }
+        this.chasing = false; this.running = false;
+        if (this.asleep) this.wakeUp(false);
+      } else {
+        // Back to gravity: drop from where it is (never as a hurt fall).
+        if (this.mode === 'float') { this.mode = 'fall'; this.vy = 0; this.vx = 0; this.softLanding = true; }
+      }
+      this.kick();
+    }
+
     pointerDown() {
       if (!this.hover || this.mode === 'drag') return false;
       const feetY = this.groundY() - this.alt;
@@ -146,10 +167,13 @@
       this.drag = null;
       const quick = performance.now() - d.at < 400;
       if (!d.moved && quick) {
-        this.mode = d.palt > 1 ? 'fall' : 'ground';
+        this.mode = !this.gravity ? 'float' : d.palt > 1 ? 'fall' : 'ground';
         this.x = d.px; this.alt = d.palt; this.vy = 0;
         // A click is a poke (gentle ones are pets). Opening T3 Code is the pill's and the cards' job.
         this.poke();
+      } else if (!this.gravity) {
+        // Released from a drag with gravity off: carry on floating from where it was let go.
+        this.mode = 'float'; this.vy = 0; this.vx = 0;
       } else {
         this.mode = 'fall'; this.timers.fall = 0;
         this.vx = clamp(d.vx * 0.6, -1400, 1400);
@@ -197,7 +221,7 @@
     }
 
     sleepNow() {
-      if (this.mode !== 'ground') return;
+      if (this.mode !== 'ground' && this.mode !== 'float') return;
       this.asleep = true; this.sleepSince = performance.now();
       this.chasing = false; this.vx = 0;
       this.host.setAsleep && this.host.setAsleep(true);
@@ -323,6 +347,29 @@
         return;
       }
 
+      // Floating (gravity off, #37): drift and bob in two dimensions. Same sheet rows as gravity
+      // on, so the screens look the same; the difference is only that it moves in 2D and never
+      // falls, lands or gets hurt. Gaze still works (the sprite is the same).
+      if (this.mode === 'float') {
+        // Sleep when idle and left alone, as on the ground; any cursor move wakes it (pointer()).
+        if (!this.asleep && this.status.state === 'idle' && now - c.movedAt > CFG.sleepAfter && !this.busyAnim() && !this.paused) {
+          this.asleep = true; this.sleepSince = now;
+          this.host.setAsleep && this.host.setAsleep(true);
+        }
+        const p = F.point(now, this.seed, this.w, this.h);
+        // A pet asleep or held (pill open) still bobs; only its travel stops. Easing towards the
+        // drift point keeps a window resize or the switch to floating from jumping it.
+        const still = this.paused || this.asleep || this.hold || this.hover;
+        const goalX = still ? this.x : p.x;
+        const goalAlt = still ? this.alt : Math.max(0, p.alt);
+        const e = 1 - Math.exp(-dt * 2.5);
+        this.x += (goalX - this.x) * e;
+        this.alt += (goalAlt - this.alt) * e;
+        this.vx = 0; this.vy = 0; this.chasing = false; this.running = false;
+        this.phase = 0; // no footsteps
+        return;
+      }
+
       // on the ground: sleep / wake
       const st = this.status.state;
       const idleFor = now - c.movedAt;
@@ -398,8 +445,11 @@
     gazeFrame(animName) {
       if (animName !== 'idle' || !this.sheet || !this.sheet.hasGaze) return -1;
       const c = this.cursor;
-      if (!c.has || this.asleep || this.mode !== 'ground') return -1;
-      if (this.moving() || this.busyAnim()) return -1;
+      const inAir = this.mode === 'fall' || this.mode === 'drag';
+      if (!c.has || this.asleep || inAir) return -1;
+      // Floating (gravity off) keeps looking while it drifts: the eyes are the point. On the
+      // ground only a still pet looks, as before.
+      if (this.mode !== 'float' && (this.moving() || this.busyAnim())) return -1;
       const k = this.u() / 3, b = this.petBox(true);
       const sx = (b.l + b.r) / 2, sy = (b.t + b.b) / 2;
       const r = CFG.gazeRadius * k;
@@ -417,7 +467,7 @@
 
       // pet: the current frame of the sheet, feet on the ground
       const ground = this.groundY();
-      const lift = f.offsetY * u;
+      const lift = (f.offsetY + (this.mode === 'float' ? F.bob(now, this.seed) : 0)) * u;
       if (this.sheet) {
         const sh = this.sheet, s = u / 3, box = sh.box;
         const row = sh.usableRow(P.rowFor(name, ctx));
@@ -444,6 +494,7 @@
     }
 
     moving() {
+      if (this.mode === 'float') return true; // always drifting or bobbing
       return this.mode !== 'ground' || this.chasing || Math.abs(this.vx) > 0.5;
     }
 

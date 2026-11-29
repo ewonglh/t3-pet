@@ -471,6 +471,7 @@ function settingsState() {
     section: settings.section,
     theme: settings.theme,
     themeResolved: themeResolved(),
+    gravity: settings.gravity,
     aboutVersion: app.getVersion(),
   };
 }
@@ -525,6 +526,11 @@ function updateSettings(patch) {
   if ('theme' in patch && theme.CHOICES.includes(patch.theme) && patch.theme !== next.theme) {
     next.theme = patch.theme;
     retheme = true;
+  }
+  // Gravity (#37) applies at once, without a restart: the renderer switches to floating or back.
+  if ('gravity' in patch && typeof patch.gravity === 'boolean' && patch.gravity !== next.gravity) {
+    next.gravity = patch.gravity;
+    send('settings', { gravity: next.gravity });
   }
   settings = next;
   saveSettings('settings');
@@ -654,7 +660,7 @@ ipcMain.on('ready', (e) => {
   lastCursor = { x: NaN, y: NaN };
   sendDisplay('init');
   send('paused', !following);
-  send('settings', { gazeRadius: settings.gazeRadius }); // hover radius the pet looks for the cursor in
+  send('settings', { gazeRadius: settings.gazeRadius, gravity: settings.gravity }); // hover radius and gravity
   send('theme', themeResolved());
   if (chosenPet) send('pet', chosenPet);
   pushStatus();
