@@ -10,6 +10,7 @@ A desktop pet for T3 Code on Windows, forked from [kausthubh-coder/t3-pet](https
 
 - Node 24 or later (uses the built-in `node:sqlite`).
 - `npm install`, then `npm start`. There is no build step. Keep it that way unless an issue says otherwise.
+- Packaging: `npm run dist` builds the Windows installer with electron-builder (see `docs/release.md`); `npm run dist:dir` builds the unpacked app in `dist/win-unpacked` for a check. `npm run icon` regenerates `build/icon.ico` from Pip's sheet.
 - Force states without a live T3: tray menu State submenu. The global hotkeys `Control+Alt+0` to `5` (live, idle, working, waiting, done, error) are off by default because they clash with other tools; set `T3PET_TEST_KEYS=1` to turn them on. `preview.html` previews animations.
 - Choose a pet: install one with the Petdex CLI, then pick it in the tray menu under Pet (the choice is remembered in `settings.json` in the app data folder, along with the tray's Follow cursor setting, which is off by default). `T3PET_PET` (a folder name from `~/.petdex/pets` or `~/.codex/pets`, or a full folder path) overrides the saved choice at start-up, for example `$env:T3PET_PET='boba'; npm start`. With no pet, or an invalid one, Pip (`assets/pets/pip/`, our own pet) is used.
 
@@ -22,7 +23,7 @@ A desktop pet for T3 Code on Windows, forked from [kausthubh-coder/t3-pet](https
 - `assets/pets/pip/`: Pip, the built-in pet (a Petdex-format folder, loaded like any other pet).
 - `src/main/pets.js`: lists, loads and validates pet folders, and loads Pip. `src/main/settings.js`: the remembered settings (pet choice, follow cursor). `src/main/cards.js`: completed-thread cards and their read and dismissed marks. `src/renderer/spritesheet.js`: draws its frames.
 - `design/`: design tokens and mockups. `design/tokens.css` is the source of truth for colours, radii, blur and spacing.
-- `docs/`: spec, decisions, data-source notes, animations, pets (where to get them, licensing), cards (what shows, caps, read marks).
+- `docs/`: spec, decisions, data-source notes, animations, pets (where to get them, licensing), cards (what shows, caps, read marks), release (tagging and the installer).
 
 ## Tracker
 

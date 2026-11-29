@@ -8,6 +8,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { StatusSource } = require('./status-source');
 const { computeStatus, finishedRuns, latestTitle } = require('./queries');
+const { unpackedPath } = require('./unpacked');
 
 function defaultDbPath() {
   return process.env.T3_STATE_DB || path.join(os.homedir(), '.t3', 'userdata', 'statev2.sqlite');
@@ -138,7 +139,9 @@ class PollingStatusSource extends StatusSource {
   ensureChild() {
     if (this.child) return;
     const node = process.env.T3PET_NODE || 'node';
-    const script = path.join(__dirname, 'poll-child.js');
+    // The system node cannot read inside app.asar; electron-builder unpacks the poller (and the
+    // queries it requires) beside the archive, and this points at that copy in a packaged build.
+    const script = unpackedPath(path.join(__dirname, 'poll-child.js'));
     let child;
     try {
       child = spawn(node, ['--no-warnings', script, this.dbPath], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
