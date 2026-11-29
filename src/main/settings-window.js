@@ -1,0 +1,138 @@
+// The settings window: its own BrowserWindow, loaded from src/settings/, in the frosted-glass style
+// of design/settings.html. Opened from the pill's gear and from the tray (both through the one
+// `open-menu` channel, so a right-click menu built elsewhere can call the same thing). It remembers
+// its size and last section in settings.json (see ./settings.js).
+//
+// It is a normal, framed-in-content window: the mockup's title bar is drawn by the renderer, close,
+// minimise and maximise go back over IPC. Sandboxed and context-isolated like the overlay, with its
+// own preload (src/settings-preload.js). Opened from the tray it shows without taking focus, so the
+// overlay keeps the keyboard; opened from the pill it takes focus, because the user just clicked.
+'use strict';
+const path = require('node:path');
+const { BrowserWindow, ipcMain } = require('electron');
+const { MIN_W, MIN_H } = require('./settings');
+
+const DEFAULT_SIZE = { width: 860, height: 640 };
+const BG = { light: '#fcfcfc', dark: '#0a0a0a' }; // --background from design/tokens.css
+
+// hooks: { settings() -> the saved settings, state() -> what the window draws,
+//          update(patch) -> applies and saves, then returns the new state,
+//          pets() -> pet tiles, refresh() -> rescans pets and the tray menu }
+function createSettingsWindow(hooks) {
+  let win = null;
+  let saveTimer = null;
+
+  function rememberSize() {
+    if (!win || win.isDestroyed() || win.isMinimized() || win.isMaximized()) return;
+    // getContentSize is the page size in CSS px; the window is frameless, so getSize would include
+    // any shadow border and the saved size would drift on each open.
+    const [width, height] = win.getContentSize();
+    hooks.update({ window: { width, height } });
+  }
+
+  function sendState() {
+    if (win && !win.isDestroyed()) win.webContents.send('settings:state', hooks.state());
+  }
+
+  function open({ focus = true } = {}) {
+    if (win && !win.isDestroyed()) {
+      if (win.isMinimized()) win.restore();
+      win.showInactive();
+      win.moveTop();
+      // From the pill the user just clicked, so take the keyboard; from the tray leave it with
+      // whatever they were typing in. Showing any window can take focus (Windows, and tiling window
+      // managers especially), so focus is only taken on that explicit request, and a later focus
+      // event is given back when it comes from the tray.
+      if (focus) { win.focus(); } else win.blur();
+      sendState();
+      return;
+    }
+    const saved = hooks.settings();
+    const size = { ...DEFAULT_SIZE, ...(saved.window || {}) };
+    hooks.refresh(); // new pets installed since start-up appear in the picker
+    win = new BrowserWindow({
+      show: false,
+      // Created unfocusable and made focusable once shown, so opening it cannot pull the keyboard
+      // out of another app. See the ready-to-show handler.
+      focusable: focus,
+      resizable: true,
+      minimizable: true,
+      maximizable: true,
+      fullscreenable: false,
+      frame: false,
+      backgroundColor: BG.dark, // no flash of the wrong colour; the renderer re-themes to light if needed
+      title: 'T3 Pet settings',
+      autoHideMenuBar: true,
+      useContentSize: true, // width/height below are the page size, the same numbers we save
+      width: Math.max(MIN_W, size.width),
+      height: Math.max(MIN_H, size.height),
+      minWidth: MIN_W,
+      minHeight: MIN_H,
+      webPreferences: {
+        preload: path.join(__dirname, '..', 'settings-preload.js'),
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+        spellcheck: false,
+      },
+    });
+    win.loadFile(path.join(__dirname, '..', 'settings', 'index.html'));
+    win.once('ready-to-show', () => {
+      if (!win || win.isDestroyed()) return;
+      win.showInactive();
+      win.moveTop();
+      if (focus) win.focus();
+      // Once it is up, the window can be clicked and typed in like any other. Doing this before
+      // showing would let the window manager give it the keyboard as it appears.
+      win.setFocusable(true);
+    });
+    // A settings window never outlives the pet: closing it is not quitting.
+    win.on('close', () => clearTimeout(saveTimer));
+    win.on('closed', () => {
+      clearTimeout(saveTimer);
+      win = null;
+    });
+    win.webContents.on('render-process-gone', () => {
+      if (win && !win.isDestroyed()) win.reload();
+    });
+    // Remember the size after a resize, not on every frame of a drag. A window manager that tiles
+    // or snaps windows (GlazeWM, FancyZones) may pick the size instead; then that is what is saved,
+    // which is the size the user is looking at.
+    win.on('resize', () => { clearTimeout(saveTimer); saveTimer = setTimeout(rememberSize, 400); });
+  }
+
+  function close() {
+    if (win && !win.isDestroyed()) win.close();
+  }
+
+  function channelFor(sender) {
+    return !!win && !win.isDestroyed() && sender === win.webContents;
+  }
+
+  ipcMain.handle('settings:get', (e) => {
+    if (!channelFor(e.sender)) return null;
+    return { ...hooks.state(), pets: hooks.pets() };
+  });
+  ipcMain.handle('settings:update', (e, patch) => {
+    if (!channelFor(e.sender) || !patch || typeof patch !== 'object') return null;
+    return hooks.update(patch);
+  });
+  ipcMain.on('settings:close', (e) => { if (channelFor(e.sender)) { rememberSize(); close(); } });
+  ipcMain.on('settings:minimize', (e) => { if (channelFor(e.sender)) win.minimize(); });
+  ipcMain.on('settings:maximize', (e) => {
+    if (!channelFor(e.sender)) return;
+    if (win.isMaximized()) win.unmaximize(); else win.maximize();
+  });
+  ipcMain.on('settings:theme', (e, theme) => {
+    if (!channelFor(e.sender)) return;
+    win.setBackgroundColor(theme === 'dark' ? BG.dark : BG.light);
+  });
+
+  return {
+    open,
+    close,
+    sendState,
+  };
+}
+
+module.exports = { createSettingsWindow };

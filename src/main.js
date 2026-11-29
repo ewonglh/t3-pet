@@ -11,7 +11,8 @@ const { readEnvironmentId } = require('./status/environment');
 const { trayImage } = require('./main/icon');
 const { buildThreadLink } = require('./main/thread-link');
 const { resolvePet, listPets, loadDefaultPet } = require('./main/pets');
-const { readSettings, writeSettings } = require('./main/settings');
+const { readSettings, writeSettings, SECTIONS } = require('./main/settings');
+const { createSettingsWindow } = require('./main/settings-window');
 const { createCardStore } = require('./main/cards');
 
 if (!app.requestSingleInstanceLock()) {
@@ -27,6 +28,7 @@ const LABELS = { idle: 'Idle', working: 'Working', waiting: 'Waiting on you', do
 let win = null;
 let tray = null;
 let t3 = null;
+let settingsWin = null;
 let ready = false;
 let displayId = null;
 let workArea = null;
@@ -195,6 +197,7 @@ function updateTray() {
     { label: head.length > 60 ? head.slice(0, 59) + '…' : head, enabled: false },
     { label: source, enabled: false },
     { type: 'separator' },
+    { label: 'Settings', click: () => openSettingsWindow({ focus: false }) },
     { label: 'Follow cursor', type: 'checkbox', checked: following, click: (i) => setFollowing(i.checked) },
     { label: 'Pet it', click: () => send('command', 'pet') },
     { label: 'Go to sleep', click: () => send('command', 'sleep') },
@@ -402,6 +405,51 @@ function setFollowing(on) {
   saveSettings('follow cursor choice');
   send('paused', !following);
   updateTray();
+  if (settingsWin) settingsWin.sendState();
+}
+
+// ---- settings window ----------------------------------------------------------------------
+// Everything the settings window can read and change. It goes through one path, so settings.json
+// stays the single record and the tray, the overlay and the window agree on it.
+function settingsState() {
+  return { pet: chosenKey, follow: following, section: settings.section, aboutVersion: app.getVersion() };
+}
+
+// Merge a patch from the settings window over the current settings and save. Unknown keys are
+// dropped by writeSettings; the return value is what the window draws next.
+function updateSettings(patch) {
+  const next = { ...settings };
+  if ('pet' in patch) {
+    if (patch.pet === null || typeof patch.pet === 'string') choosePet(patch.pet);
+    next.pet = chosenKey;
+  }
+  if ('follow' in patch && typeof patch.follow === 'boolean') { following = patch.follow; next.follow = following; send('paused', !following); }
+  if (typeof patch.section === 'string' && SECTIONS.includes(patch.section)) next.section = patch.section;
+  if ('window' in patch) next.window = patch.window;
+  settings = next;
+  saveSettings('settings');
+  updateTray();
+  return settingsState();
+}
+
+// A pet tile's picture: Pip, and installed pets for their spritesheet frame, read through the same
+// loader the overlay uses. Failure gives no picture, and the tile falls back to a plain block.
+function petTiles() {
+  const tiles = [{ key: null, name: 'Pip (built-in)', dataUrl: petPicture(loadDefaultPet()) }];
+  for (const p of installedPets) tiles.push({ key: p.key, name: p.name, dataUrl: petPicture(resolvePet(p.key)) });
+  return tiles;
+}
+function petPicture(pet) {
+  if (!pet || !pet.ok) return null;
+  return `data:${pet.mime};base64,${pet.bytes.toString('base64')}`;
+}
+
+// The pill's gear and the tray both come here. From the tray the window shows without taking focus,
+// so the overlay is not interrupted; from the pill it takes focus, because the user just clicked.
+// Before the window exists (until app.whenReady), the tray's own menu is the fallback.
+function openSettingsWindow({ focus = true } = {}) {
+  if (settingsWin) settingsWin.open({ focus });
+  else if (tray) tray.popUpContextMenu();
 }
 
 // ---- ipc ----------------------------------------------------------------------------------
@@ -417,11 +465,11 @@ ipcMain.on('card-dismiss', (e, runId) => {
 ipcMain.on('open-app', (e) => {
   if (win && e.sender === win.webContents) openApp();
 });
-// The pill's gear opens the tray menu until the settings window exists (v0.4.0).
+// The pill's gear opens the settings window. Keep this channel name: a right-click menu built
+// elsewhere calls the same thing. From the tray the window opens without taking focus.
 ipcMain.on('open-menu', (e) => {
-  if (!win || e.sender !== win.webContents || !tray) return;
-  rescanPets();
-  tray.popUpContextMenu();
+  if (!win || e.sender !== win.webContents) return;
+  openSettingsWindow({ focus: true });
 });
 ipcMain.on('clickable', (e, on) => {
   if (win && e.sender === win.webContents) win.setIgnoreMouseEvents(!on, { forward: true });
@@ -461,6 +509,13 @@ app.whenReady().then(() => {
   chosenPet = chosenPet ? { ...chosenPet, fallback: loadPip() } : loadPip();
   installedPets = listPets();
   cards = createCardStore({ file: path.join(app.getPath('userData'), 'cards.json') });
+  settingsWin = createSettingsWindow({
+    settings: () => settings,
+    state: settingsState,
+    update: updateSettings,
+    pets: petTiles,
+    refresh: rescanPets,
+  });
   createWindow();
   tray = new Tray(trayImage());
   tray.on('click', () => { rescanPets(); tray.popUpContextMenu(); });

@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { listPets } = require('../src/main/pets');
-const { readSettings, writeSettings } = require('../src/main/settings');
+const { readSettings, writeSettings, SECTIONS } = require('../src/main/settings');
 
 function fakePng(w, h) {
   const b = Buffer.alloc(33);
@@ -48,21 +48,23 @@ test('an earlier folder hides the same pet in a later one; missing roots are fin
   } finally { rm(a); rm(b); }
 });
 
+const empty = { pet: null, follow: false, section: 'general', window: null };
+
 test('settings: round trip, defaults, and bad files', () => {
   const d = tmp();
   const file = path.join(d, 'settings.json');
   try {
-    assert.deepEqual(readSettings(file), { pet: null, follow: false });
+    assert.deepEqual(readSettings(file), empty);
     assert.equal(writeSettings(file, { pet: 'boba', follow: false }), true);
-    assert.deepEqual(readSettings(file), { pet: 'boba', follow: false });
+    assert.deepEqual(readSettings(file), { ...empty, pet: 'boba' });
     assert.equal(writeSettings(file, { pet: null, follow: false }), true);
-    assert.deepEqual(readSettings(file), { pet: null, follow: false });
+    assert.deepEqual(readSettings(file), empty);
     fs.writeFileSync(file, '{not json');
-    assert.deepEqual(readSettings(file), { pet: null, follow: false });
+    assert.deepEqual(readSettings(file), empty);
     fs.writeFileSync(file, JSON.stringify({ pet: '../../etc' }));
-    assert.deepEqual(readSettings(file), { pet: null, follow: false });
+    assert.deepEqual(readSettings(file), empty);
     fs.writeFileSync(file, JSON.stringify({ pet: 42 }));
-    assert.deepEqual(readSettings(file), { pet: null, follow: false });
+    assert.deepEqual(readSettings(file), empty);
     assert.equal(writeSettings(path.join(d, 'missing', 'settings.json'), { pet: 'x' }), false);
   } finally { rm(d); }
 });
@@ -73,12 +75,54 @@ test('settings: follow cursor is off until turned on, and remembered', () => {
   try {
     assert.equal(readSettings(file).follow, false); // first run: no file
     assert.equal(writeSettings(file, { pet: 'boba', follow: true }), true);
-    assert.deepEqual(readSettings(file), { pet: 'boba', follow: true }); // on, after a restart
+    assert.deepEqual(readSettings(file), { ...empty, pet: 'boba', follow: true }); // on, after a restart
     assert.equal(writeSettings(file, { pet: 'boba', follow: false }), true);
     assert.equal(readSettings(file).follow, false); // off, after a restart
     fs.writeFileSync(file, JSON.stringify({ pet: 'boba' })); // a file from before the setting existed
-    assert.deepEqual(readSettings(file), { pet: 'boba', follow: false });
+    assert.deepEqual(readSettings(file), { ...empty, pet: 'boba' });
     fs.writeFileSync(file, JSON.stringify({ follow: 'yes' }));
     assert.equal(readSettings(file).follow, false); // only true turns it on
+  } finally { rm(d); }
+});
+
+test('settings: the window remembers its last section, and only known ones count', () => {
+  const d = tmp();
+  const file = path.join(d, 'settings.json');
+  try {
+    assert.equal(readSettings(file).section, 'general', 'first run opens General');
+    for (const section of SECTIONS) {
+      assert.equal(writeSettings(file, { section }), true);
+      assert.equal(readSettings(file).section, section);
+    }
+    fs.writeFileSync(file, JSON.stringify({ section: 'nope' }));
+    assert.equal(readSettings(file).section, 'general');
+    fs.writeFileSync(file, JSON.stringify({ section: 3 }));
+    assert.equal(readSettings(file).section, 'general');
+    assert.equal(writeSettings(file, { section: 'keyboard' }), true);
+    assert.equal(readSettings(file).section, 'keyboard', 'a known section is written');
+    assert.equal(writeSettings(file, { section: 'bogus' }), true);
+    assert.equal(readSettings(file).section, 'general', 'an unknown section is not written');
+  } finally { rm(d); }
+});
+
+test('settings: the window size is kept only when it is a sane pair of integers', () => {
+  const d = tmp();
+  const file = path.join(d, 'settings.json');
+  try {
+    assert.equal(readSettings(file).window, null, 'first run: the default size');
+    assert.equal(writeSettings(file, { window: { width: 1024, height: 700 } }), true);
+    assert.deepEqual(readSettings(file).window, { width: 1024, height: 700 });
+    fs.writeFileSync(file, JSON.stringify({ window: { width: 100, height: 700 } })); // below the minimum
+    assert.equal(readSettings(file).window, null);
+    fs.writeFileSync(file, JSON.stringify({ window: { width: 1024.5, height: 700 } })); // not an integer
+    assert.equal(readSettings(file).window, null);
+    fs.writeFileSync(file, JSON.stringify({ window: { width: 1024 } })); // half a size
+    assert.equal(readSettings(file).window, null);
+    fs.writeFileSync(file, JSON.stringify({ window: 'big' }));
+    assert.equal(readSettings(file).window, null);
+    fs.writeFileSync(file, JSON.stringify({ window: { width: 99999, height: 99999 } })); // absurd
+    assert.equal(readSettings(file).window, null);
+    assert.equal(writeSettings(file, { window: { width: 1, height: 1 } }), true);
+    assert.equal(readSettings(file).window, null, 'an out-of-range write falls back to the default');
   } finally { rm(d); }
 });
