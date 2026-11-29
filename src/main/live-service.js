@@ -15,6 +15,16 @@ function pairingState({ paired, phase, viaEnv }) {
   return { paired: !!paired, phase: p, viaEnv: !!viaEnv };
 }
 
+// The text the settings window sends: a bare token, or a pairing link that carries token= in the
+// fragment (#token=) or the query (?token=). Returns the trimmed token; '' when nothing usable is
+// there. Pure, so it can be tested without Electron. Never logs anything.
+function tokenFromInput(raw) {
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  const m = /[?#]token=([^&#\s]*)/.exec(text);
+  if (!m) return text;
+  try { return decodeURIComponent(m[1]).trim(); } catch { return ''; }
+}
+
 function createLiveService({ userDataPath, safeStorage, log = console.log, pollMs = 1000, env = process.env }) {
   const store = createTokenStore({
     file: require('node:path').join(userDataPath, 't3-token.bin'),
@@ -87,10 +97,10 @@ function createLiveService({ userDataPath, safeStorage, log = console.log, pollM
     interrupt: (args) => source.interrupt(args),
     dispatch: (args) => source.dispatch(args),
 
-    // Save a pasted token, encrypted, and reconnect. Returns { state, saved }; a save that could
+    // Save a pasted token or pairing link (see tokenFromInput), encrypted, and reconnect. Returns { state, saved }; a save that could
     // not be encrypted is reported, not pretended. The token itself is never returned.
     pair(raw) {
-      const value = typeof raw === 'string' ? raw.trim() : '';
+      const value = tokenFromInput(raw);
       if (!value) return { state: state(), saved: false, error: 'Enter a token.' };
       if (value.length > 4000 || /\s/.test(value)) return { state: state(), saved: false, error: 'That does not look like a token.' };
       if (!store.write(value)) return { state: state(), saved: false, error: 'Could not save the token securely on this computer.' };
@@ -117,4 +127,4 @@ function createLiveService({ userDataPath, safeStorage, log = console.log, pollM
   };
 }
 
-module.exports = { createLiveService, pairingState };
+module.exports = { createLiveService, pairingState, tokenFromInput };
