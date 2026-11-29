@@ -4,6 +4,8 @@
 const fs = require('node:fs');
 const { PET_KEY } = require('./pets');
 const { DEFAULT_KEYS, DEFAULT_TEST_KEYS, withDefaults } = require('../shared/keymap');
+const theme = require('../shared/theme');
+const displayFollow = require('../shared/display-follow');
 
 // pet: folder name of the chosen pet, or null for Pip, the built-in pet.
 // follow: whether the pet follows the cursor. Off until the user turns it on.
@@ -16,6 +18,12 @@ const { DEFAULT_KEYS, DEFAULT_TEST_KEYS, withDefaults } = require('../shared/key
 //   frames. Wired to CFG.gazeRadius in the renderer.
 // section: the settings window's last section, so it reopens where it was left.
 // window: the settings window's last inner size in CSS px, or null for the default.
+// theme: 'auto' (Match system), 'light' or 'dark'. Applies to the pill, cards, menu and settings
+//   window. See src/shared/theme.js.
+// gravity: on (default) the pet walks a floor, falls and can be hurt; off it floats (drifts and
+//   bobs in 2D, never falls). See src/shared/float.js.
+// display: which display the pet follows: 'cursor' (default), 'window' or 'never' (#62). See
+//   src/shared/display-follow.js.
 const SECTIONS = ['general', 'pets', 'cards', 'keyboard', 'appearance', 'about'];
 const POLL_CHOICES = [1000, 5000, 30000]; // owner decision: 1 s, 5 s, 30 s, and nothing else (#20)
 const GAZE_MIN = 80;
@@ -31,6 +39,9 @@ const DEFAULTS = {
   gazeRadius: 220,
   section: 'general',
   window: null,
+  theme: 'auto',
+  gravity: true,
+  display: 'cursor',
 };
 const MAX_BYTES = 16 * 1024;
 const MIN_W = 560;
@@ -82,6 +93,9 @@ function readSettings(file) {
       gazeRadius: readGaze(raw.gazeRadius),
       section: readSection(raw.section),
       window: readWindow(raw.window),
+      theme: theme.read(raw.theme),
+      gravity: raw.gravity !== false, // on unless the file says otherwise
+      display: displayFollow.read(raw.display),
     };
   } catch {
     return structuredClone(DEFAULTS);
@@ -103,6 +117,9 @@ function writeSettings(file, settings) {
       gazeRadius: readGaze(settings.gazeRadius),
       section: readSection(settings.section),
       window: readWindow(settings.window),
+      theme: theme.read(settings.theme),
+      gravity: settings.gravity !== false,
+      display: displayFollow.read(settings.display),
     };
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(out, null, 2));

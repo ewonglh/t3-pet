@@ -1,6 +1,9 @@
 /* The settings window, adapted from design/settings.html: a frameless window (the renderer draws its
    own title bar) with a T3-style left sidebar. Every colour, radius, blur and space is a token
-   from design/tokens.css; nothing is hard-coded here except the white on the red close button. */
+   from design/tokens.css. The only non-token colours are deliberate: white on the red close button
+   and on the switch knob (a knob is white in both themes), the switch knob's drop shadow, and the
+   white ring in the hover-radius demo (it sits on a fixed wallpaper gradient, not on a themed
+   surface). */
 html { background: var(--background); }
 body { margin: 0; height: 100vh; overflow: hidden; color: var(--foreground);
   font: var(--weight-regular) var(--text-base)/1.45 var(--font-sans); background: var(--background); }
@@ -43,7 +46,7 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-even
 .side__search .icon { width: 16px; height: 16px; color: color-mix(in srgb, var(--sidebar-muted-foreground) 80%, transparent); }
 .side__search input { all: unset; flex: 1; min-width: 0; font: inherit; color: var(--sidebar-foreground); }
 .side__search input::placeholder { color: var(--sidebar-muted-foreground); }
-.side__search kbd { font: var(--weight-medium) 11px/1 var(--font-sans); padding: 2px 5px; border-radius: var(--radius-sm); border: 1px solid var(--sidebar-border); color: var(--sidebar-muted-foreground); }
+.side__search kbd { font: var(--weight-medium) var(--text-xs)/1 var(--font-sans); padding: 2px 5px; border-radius: var(--radius-sm); border: 1px solid var(--sidebar-border); color: var(--sidebar-muted-foreground); }
 .side__clear { all: unset; display: grid; place-items: center; width: 20px; height: 20px; border-radius: var(--radius-sm); cursor: pointer; color: var(--sidebar-muted-foreground); }
 .side__clear:hover { background: var(--sidebar-row-active); color: var(--sidebar-foreground); }
 .side__clear:focus-visible { box-shadow: var(--focus-ring); }
@@ -65,7 +68,7 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-even
 .side__results .nav-item { height: auto; min-height: 40px; align-items: flex-start; }
 .nav-item__text { min-width: 0; display: flex; flex-direction: column; }
 .nav-item__title { font-weight: var(--weight-medium); color: var(--sidebar-foreground); }
-.nav-item__sec { font-size: 11px; color: var(--sidebar-muted-foreground); }
+.nav-item__sec { font-size: var(--text-xs); color: var(--sidebar-muted-foreground); }
 .side__empty { margin: 0; padding: var(--space-5) var(--space-2); text-align: center; font-size: var(--text-sm); color: var(--sidebar-muted-foreground); }
 mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: inherit; border-radius: 2px; }
 .row.is-hit, .group.is-hit { box-shadow: inset 0 0 0 2px var(--primary); background: var(--chip-active); border-radius: var(--radius-md); }
