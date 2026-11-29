@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-const CHANNELS = ['display', 'cursor', 'status', 'paused', 'command', 'pet', 'cards'];
+const CHANNELS = ['display', 'cursor', 'status', 'paused', 'command', 'pet', 'cards', 'key'];
 
 contextBridge.exposeInMainWorld('petAPI', {
   on(channel, cb) {
@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('petAPI', {
     ipcRenderer.on(channel, (_e, data) => cb(data));
   },
   setClickable: (on) => ipcRenderer.send('clickable', !!on),
+  setKeysActive: (on) => ipcRenderer.send('keys-active', !!on),
   setAsleep: (asleep) => ipcRenderer.send('asleep', !!asleep),
   openApp: () => ipcRenderer.send('open-app'),
   openMenu: () => ipcRenderer.send('open-menu'),

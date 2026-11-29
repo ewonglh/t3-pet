@@ -5,6 +5,7 @@
 const path = require('node:path');
 const { app, BrowserWindow, screen, ipcMain, Tray, Menu, globalShortcut, shell } = require('electron');
 const { spawn } = require('node:child_process');
+const { DEFAULT_KEYS, build: buildKeymap } = require('./shared/keymap');
 const { createStatusSource } = require('./status');
 const { readEnvironmentId } = require('./status/environment');
 const { trayImage } = require('./main/icon');
@@ -232,6 +233,33 @@ function registerHotkeys() {
   }
 }
 
+// ---- keyboard -----------------------------------------------------------------------------
+// The overlay is never focused (focusable: false) and its window is click-through, so it cannot
+// receive key events. Instead the card keys are global shortcuts that exist only while the
+// renderer says the pointer is over the pet, pill or cards ("keys active"); releasing them on
+// leave is what keeps other apps' keys working. See docs/keyboard.md for why this and not focus on
+// hover. The opt-in demo hotkeys (Control+Alt+0..5) are separate and can be on at the same time;
+// globalShortcut.unregisterAll would drop them, so this unregisters only its own keys.
+let keysActive = false;
+const cardKeys = []; // the accelerators bound while the keys are active
+function setKeysActive(on) {
+  on = !!on;
+  if (on === keysActive) return;
+  keysActive = on;
+  for (const key of cardKeys.splice(0)) globalShortcut.unregister(key);
+  if (!on) return;
+  for (const [key, action] of buildKeymap(DEFAULT_KEYS)) {
+    let ok = false;
+    try {
+      ok = globalShortcut.register(key, () => send('key', action));
+    } catch (err) {
+      console.log(`[t3-pet] could not use the ${key} key for ${action}: ${err.message}`);
+    }
+    if (ok) cardKeys.push(key);
+    else console.log(`[t3-pet] could not register the ${key} key for ${action} (in use by another app?)`);
+  }
+}
+
 // ---- open thread --------------------------------------------------------------------------
 // Opens a thread in the T3 Code desktop app. Thread ids come from our own status or card list,
 // never from the renderer (it sends a run id, which is looked up here). Forced (hotkey) statuses
@@ -397,6 +425,10 @@ ipcMain.on('open-menu', (e) => {
 });
 ipcMain.on('clickable', (e, on) => {
   if (win && e.sender === win.webContents) win.setIgnoreMouseEvents(!on, { forward: true });
+});
+// The renderer says whether the pointer is on the pet, pill or cards: the card keys live only then.
+ipcMain.on('keys-active', (e, on) => {
+  if (win && e.sender === win.webContents) setKeysActive(on);
 });
 ipcMain.on('asleep', (_e, v) => {
   asleep = !!v;
