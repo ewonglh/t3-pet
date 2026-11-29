@@ -7,6 +7,8 @@ t3-pet shows Pip, a small robot, by default. It can also show any pet in the Pet
 1. Install one with the Petdex CLI, or copy a Codex pet folder you already have into one of the folders below. Pets are looked up in `~/.petdex/pets` and `~/.codex/pets` (one folder per pet, with `pet.json` and a `spritesheet.webp` or `.png`).
 2. Open the tray menu, then Pet, and choose it. The choice is remembered.
 
+In Settings > Pet you can also pick a pet, search the list by name, and press **Refresh** to rescan `~/.petdex/pets` and `~/.codex/pets` after installing one, without reopening the window.
+
 You can also point `T3PET_PET` at a folder name or a full folder path. See `AGENTS.md`.
 
 ## Licensing

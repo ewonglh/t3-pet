@@ -424,13 +424,31 @@
     }
   }
 
-  function renderPets(pets, current) {
+  // The pet list (#96): a search field filters the tiles by name as you type, and a Refresh button
+  // rescans the pet folders through the main process (rescanPets) without reopening the window. The
+  // full list is kept here; paintPets() draws whatever the current search matches, so the chosen
+  // tile and the selection survive a filter or a rescan.
+  const petFilter = window.T3PetFilter;
+  const petQ = $('pet-q'), petQClear = $('pet-q-clear'), petRefresh = $('pet-refresh');
+
+  function updatePetSearchChrome() {
+    const searching = !!petQ.value.trim();
+    petQClear.hidden = !searching;
+  }
+
+  function paintPets() {
+    const all = state.pets || [];
+    const shown = petFilter.filterPets(all, petQ.value);
     const box = $('pet-picker');
     box.innerHTML = '';
-    $('pets-empty').hidden = pets.length > 0;
-    if (!pets.length) return;
-    const chosen = current || null;
-    pets.forEach((p) => {
+    updatePetSearchChrome();
+    // "No pets found" is only when there are none at all; "No pets match" when a search hides them.
+    $('pets-empty').hidden = all.length > 0;
+    $('pets-nomatch').hidden = !(all.length > 0 && shown.length === 0);
+    if (!shown.length) { box.hidden = true; return; }
+    box.hidden = false;
+    const chosen = state.pet || null;
+    shown.forEach((p) => {
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'pet-tile'; b.setAttribute('role', 'radio');
       b.setAttribute('aria-checked', String((p.key || null) === chosen));
@@ -443,13 +461,42 @@
     });
     const r = radios(box, (t) => {
       const i = Array.prototype.indexOf.call(box.children, t);
-      const pet = pets[i];
+      const pet = shown[i];
       if (pet) update({ pet: pet.key || null });
     });
-    // One Tab stop: the chosen tile, or the first one.
-    const chosenIndex = Math.max(0, pets.findIndex((p) => (p.key || null) === chosen));
+    // One Tab stop: the chosen tile if it is shown, else the first one.
+    const chosenIndex = Math.max(0, shown.findIndex((p) => (p.key || null) === chosen));
     r.items.forEach((t, i) => { t.tabIndex = i === chosenIndex ? 0 : -1; });
   }
+
+  // The state carries the full list and the chosen key; remember both and repaint through the filter.
+  function renderPets(pets, current) {
+    state.pets = Array.isArray(pets) ? pets : [];
+    state.pet = current || null;
+    paintPets();
+  }
+
+  petQ.addEventListener('input', paintPets);
+  petQ.addEventListener('keydown', (e) => { if (e.key === 'Escape' && petQ.value) { e.preventDefault(); petQ.value = ''; paintPets(); } });
+  petQClear.addEventListener('click', () => { petQ.value = ''; paintPets(); petQ.focus(); });
+
+  // Refresh rescans ~/.petdex/pets and ~/.codex/pets via the main process and keeps the selection.
+  petRefresh.addEventListener('click', async () => {
+    if (petRefresh.disabled) return;
+    petRefresh.disabled = true;
+    petRefresh.setAttribute('aria-busy', 'true');
+    try {
+      const res = await api.rescanPets();
+      if (res && Array.isArray(res.pets)) {
+        renderPets(res.pets, res.pet);
+        const current = res.pets.find((p) => (p.key || null) === (res.pet || null)) || res.pets[0];
+        showRadiusPet(current);
+      }
+    } finally {
+      petRefresh.disabled = false;
+      petRefresh.removeAttribute('aria-busy');
+    }
+  });
 
   // The hover-radius setting: a range with a live preview. Dragging moves the ring at once and saves
   // on release (and on every step for the arrow keys), so the overlay follows without a round trip
