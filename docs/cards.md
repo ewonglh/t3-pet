@@ -44,7 +44,7 @@ Provider and project names from the mockups are not shown yet, because the data 
 ## Using the stack
 
 - The newest card is at the front. Up to three more peek out behind it.
-- Once the bell is pressed, up and down arrows and "n / total" appear in a slim glass bar at the **far end of the deck** (below it under the pet, above it when the shell flips). They never join the pill, so the pill keeps its width and the bell stays put (#61). They show only when there are two or more cards. Clicking a card's peeking edge brings that card to the front.
+- Once the bell is pressed, up and down arrows and "n / total" appear in two small round **chips on the front card's edge** (the deck's right edge, or its left when the screen leaves no room there), centred on the card. They never join the pill, so the pill keeps its width and the bell stays put (#61). They show only when there are two or more cards. Clicking a card's peeking edge brings that card to the front.
 - Up and Down (the keys, the arrows and the wheel all the same) step to newer and older cards and **stop at the ends**; they do not wrap. The arrow that cannot go further fades. The keys are live only while the pointer is over the open stack; see `docs/keyboard.md`.
 - Scrolling over the open stack or pill also steps through the cards: down for older, up for newer. One mouse-wheel notch is one card; trackpad scrolling adds up to a step and is paced so a fling does not race through the deck.
 - Clicking the front card opens its thread in T3 Code, brings T3 Code to the front, and marks the card read. (On Windows the overlay takes focus for a moment so T3 Code is allowed to come forward; see `lendForeground` in `src/main.js`.)

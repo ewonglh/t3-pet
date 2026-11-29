@@ -26,7 +26,7 @@ Trade-off accepted: while the keys are live they are true global shortcuts, so i
 
 ## What the overlay shows
 
-While the keys are live, the deck's browse bar (the arrows and n / total under the cards, #61) takes a primary outline and the count turns primary (`data-keys="on"` on `.t3-shell`, `src/renderer/shell.css`). The arrows already name their direction, so the cue is about *when* the keys answer, not which key to press. It is a quiet outline in the same primary used for focus rings, and it does not add a tab stop or change the bar's size.
+While the keys are live, the deck's edge chips (the arrows and n / total on the front card's edge, #61) take an accent outline, a small dot appears beside them, and the count turns accent (`data-keys="on"` on `.t3-shell`, `src/renderer/shell.css`). The arrows already name their direction, so the cue is about *when* the keys answer, not which key to press. It is a quiet accent halo, and it does not add a tab stop or change the chips' size.
 
 ## Keys
 
@@ -60,4 +60,4 @@ The menu is a different model, and simpler: opening it is a click on the overlay
 
 - Rebinding, conflict detection and the Settings > Keyboard pane: #17. The defaults and the lookup they will edit are already in `src/shared/keymap.js`.
 - Settling the thread in T3 Code (not only hiding the card): #54. The settle key dismisses the card locally for now, like the x.
-- The gaze code (`src/renderer/pet.js`, `src/shared/gaze.js`) is untouched by the card keys. The pill's layout changed in #61 (the arrows moved to the deck's browse bar), but its buttons and their hit areas did not.
+- The gaze code (`src/renderer/pet.js`, `src/shared/gaze.js`) is untouched by the card keys. The pill's layout changed in #61 (the arrows moved out to chips on the deck's edge), but its buttons and their hit areas did not.

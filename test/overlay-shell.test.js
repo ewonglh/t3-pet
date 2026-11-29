@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { nextState, view, place, pillShift, contains, reserveHeight } = require('../src/shared/overlay-shell');
+const { nextState, view, place, pillShift, chipSide, contains, reserveHeight, CHIP, GAP_CHIP } = require('../src/shared/overlay-shell');
 
 test('state: hover shows the pill, the bell expands and collapses, leaving hides it', () => {
   assert.equal(nextState('idle', 'enter'), 'hovered');
@@ -66,23 +66,56 @@ test('contains: rect hit test with padding', () => {
   assert.ok(!contains(null, 0, 0));
 });
 
-// #61: the browse bar is a row of its own under the deck, so reserving for it grows the shell
-// downwards rather than widening the pill. The pill's own height is untouched.
-test('reserveHeight: adds the browse bar and its gap only when there is a bar', () => {
+// #61: the chips sit beside the front card, inside its height, so they add nothing to the height
+// reserved for the pill and the deck (a single card is no taller than two). `behind` still counts
+// the peeking edges.
+test('reserveHeight: the edge chips add no height; only the pill, gap and deck count', () => {
   const base = reserveHeight({ pill: 38, gap: 4, card: 64, step: 7 });
   assert.equal(base, 38 + 4 + 64 + 21);
-  assert.equal(reserveHeight({ pill: 38, gap: 4, card: 64, step: 7, nav: 0 }), base);
-  assert.equal(reserveHeight({ pill: 38, gap: 4, card: 64, step: 7, nav: 26 }), base + 4 + 26);
   // Defaults match the tokens, so a caller with no measurements still gets the real height.
   assert.equal(reserveHeight(), base);
-  assert.equal(reserveHeight({ nav: 26 }), base + 30);
+  // No nav argument any more: a call cannot quietly re-add a second row.
+  assert.equal(reserveHeight({ nav: 26 }), base);
 });
 
-test('reserveHeight: the same pill height and gap with the bar as without, so the pill cannot move', () => {
-  const open = reserveHeight({ nav: 26 });
-  const closed = reserveHeight();
-  // The extra height is all below the pill: the pill and deck rows keep their sizes.
-  assert.equal(open - closed, 4 + 26);
+// #61: the chips hang off the deck's right edge when the screen has the room, and flip to the left
+// edge when it does not, so they stay on screen near either edge.
+test('chipSide: right when there is room, left near the right edge, back to right near the left', () => {
+  // A 384px deck centred mid-screen: room on both sides, so the mockup's right edge wins.
+  assert.equal(chipSide({ left: 768, width: 384, w: 1920 }), 'right');
+  // The deck clamped to the right margin: no room for a chip on the right, so it flips left.
+  assert.equal(chipSide({ left: 1920 - 384 - 8, width: 384, w: 1920 }), 'left');
+  // Clamped to the left margin: the left has no room either; the roomier right wins.
+  assert.equal(chipSide({ left: 8, width: 384, w: 1920 }), 'right');
+});
+
+test('chipSide: the exact fit on the right is still right; one pixel short flips left', () => {
+  // left + width + CHIP must be <= w - MARGIN for the right edge to fit.
+  const fits = 1920 - 8 - CHIP - 384;
+  assert.equal(chipSide({ left: fits, width: 384, w: 1920 }), 'right');
+  assert.equal(chipSide({ left: fits + 1, width: 384, w: 1920 }), 'left');
+});
+
+test('chipSide: the chips never need to widen the shell, so the deck placement is unchanged', () => {
+  // Whatever the side, the shell is still placed for the deck's width: the chips are outside its
+  // box, in the window margin the placement already leaves. A chip on the right of a clamped deck
+  // sits in that 8px margin only when the deck is not clamped; the test above pins the flip.
+  const box = { l: 1880, r: 1920, t: 920, b: 1030 };
+  const p = place({ box, w: 1920, h: 1040, width: 384, height: 127, reserve: 127 });
+  assert.equal(chipSide({ left: p.left, width: 384, w: 1920 }), 'left');
+  assert.ok(p.left - CHIP >= 8, 'the chips still fit on screen to the left');
+});
+
+// #61: a two-digit count ("12 / 12") is wider than a chip, so the group's foot grows and a deck
+// that fitted its chips can need the left edge instead.
+test('chipSide: the caller can pass the group\'s real foot, wider than a single chip', () => {
+  const fitsChip = 1920 - 8 - CHIP - 384;   // room for a 26px foot on the right
+  const fitsWide = 1920 - 8 - 44 - 384;     // room for a 40px count plus its gap on the right
+  assert.equal(chipSide({ left: fitsChip, width: 384, w: 1920 }), 'right');
+  assert.equal(chipSide({ left: fitsChip, width: 384, w: 1920, chip: 44 }), 'left');
+  assert.equal(chipSide({ left: fitsWide, width: 384, w: 1920, chip: 44 }), 'right');
+  // GAP_CHIP is the gap the caller adds to the group's width; CHIP is a chip plus that gap.
+  assert.equal(CHIP, 22 + GAP_CHIP);
 });
 
 // #61: the bell must be at the same screen x with the stack open and closed, including next to a
@@ -93,7 +126,7 @@ const PILL = 118, DECK = 384;
 // the nudge from where centring the pill in the shell would put it.
 function pillLeft(cx, width) {
   const box = { l: cx - 30, r: cx + 30, t: 900, b: 1030 };
-  const p = place({ box, w: 1920, h: 1040, width, height: width === PILL ? 38 : 157, reserve: 157 });
+  const p = place({ box, w: 1920, h: 1040, width, height: width === PILL ? 38 : 127, reserve: 127 });
   return p.left + (width - PILL) / 2 + pillShift({ box, w: 1920, left: p.left, width, pillWidth: PILL });
 }
 
@@ -105,7 +138,7 @@ test('pillShift: the pill does not move when the deck widens, mid-screen or at e
 
 test('pillShift: a closed shell is the pill width, so nothing shifts', () => {
   const box = { l: 870, r: 930, t: 900, b: 1030 };
-  const p = place({ box, w: 1920, h: 1040, width: PILL, height: 38, reserve: 157 });
+  const p = place({ box, w: 1920, h: 1040, width: PILL, height: 38, reserve: 127 });
   assert.equal(pillShift({ box, w: 1920, left: p.left, width: PILL, pillWidth: PILL }), 0);
   assert.equal(pillLeft(60, PILL), 8); // clamped to the margin, no shift needed
 });
@@ -113,7 +146,7 @@ test('pillShift: a closed shell is the pill width, so nothing shifts', () => {
 test('pillShift: the shifted pill stays inside the shell box, so the shell hit test still covers it', () => {
   for (const cx of [60, 300, 900, 1860]) {
     const box = { l: cx - 30, r: cx + 30, t: 900, b: 1030 };
-    const p = place({ box, w: 1920, h: 1040, width: DECK, height: 157, reserve: 157 });
+    const p = place({ box, w: 1920, h: 1040, width: DECK, height: 127, reserve: 127 });
     const left = pillLeft(cx, DECK);
     assert.ok(left >= p.left, 'pill starts at or right of the shell');
     assert.ok(left + PILL <= p.left + DECK, 'pill ends at or left of the shell edge');

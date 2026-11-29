@@ -92,7 +92,7 @@
 @media (prefers-reduced-motion: reduce) { .pill__btn[data-live="working"] .icon { animation: none; } }
 :root[data-motion="reduce"] .pill__btn[data-live="working"] .icon { animation: none; }
 .pill__btn[aria-expanded="true"] { background: var(--chip-active); }
-.pill__btn:focus-visible, .stack-nav :focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.pill__btn:focus-visible, .edge :focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 /* ---------- Cards ---------- */
 .card {
@@ -196,45 +196,49 @@
 /* Dismissed */
 .stack .card[data-d="leaving"] { --d: 0; opacity: 0; transform: translateY(calc(-6px * var(--stack-dir, 1))) scale(0.98); pointer-events: none; z-index: 20; }
 
-/* Browse bar: the card arrows and "n / total", a slim glass bar at the far end of the deck (it is
-   never in the pill, so the bell cannot move; #61). The keycaps are the arrow hints from the
-   first mockups. Height is fixed by --stack-nav-height so the shell can reserve it. */
-.stack-nav {
-  display: inline-flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2);
-  height: var(--stack-nav-height); padding: 0 4px; border-radius: var(--radius-pill);
-  background: var(--pill-surface); color: var(--pill-foreground); border: 1px solid var(--pill-border);
+/* Edge chips: the card arrows and "n / total" hang off the front card's edge in two small round
+   chips (owner's choice; #61, design/pill-nav.html option "chips"). They are never in the pill, so
+   the bell cannot move. Each is 22px, with the count between them; all three are centred on the
+   card by shell.css, which also flips the group to the left edge when the right has no room. */
+.edge-chip {
+  display: grid; place-items: center; width: var(--chip-size); height: var(--chip-size); padding: 0; cursor: pointer;
+  border-radius: 50%; border: 1px solid var(--pill-border); background: var(--pill-surface);
+  color: var(--pill-foreground); box-shadow: var(--pill-shadow);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
-  font: var(--weight-medium) var(--text-sm)/1 var(--font-sans); font-variant-numeric: tabular-nums;
-  transition: border-color var(--dur-fade) linear, box-shadow var(--dur-fade) linear;
+  transition: background var(--dur-fast) linear, border-color var(--dur-fade) linear, transform var(--dur-fast) linear;
 }
-.stack-nav[hidden] { display: none; }
-.stack-nav__count { min-width: 38px; text-align: center; color: var(--pill-foreground); }
-.keycap {
-  display: grid; place-items: center; width: 24px; height: 22px; padding: 0; cursor: pointer;
-  border-radius: 6px; border: 1px solid var(--pill-divider); background: var(--control-surface); color: inherit;
-  box-shadow: 0 1px 0 var(--pill-divider);
-  transition: background var(--dur-fast) linear, transform var(--dur-fast) linear;
+.edge-chip:hover { background: var(--pill-hover); }
+.edge-chip:active, .edge-chip.is-pressed { background: var(--pill-hover); transform: translateY(1px); }
+.edge-chip:disabled { opacity: 0.35; cursor: default; }
+.edge-chip .icon { width: 13px; height: 13px; }
+/* One line, always: "12 / 12" is wider than a chip and would wrap at the count's narrow column,
+   which would make the group taller than the card and push the top chip off it. The group is as
+   wide as its widest child, so the count sets the width and both chips centre on it. */
+.edge__count {
+  color: var(--pill-foreground); font: var(--weight-semibold) 10px/1 var(--font-sans);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-.keycap:hover { background: var(--pill-hover); }
-.keycap:active, .keycap.is-pressed { background: var(--pill-hover); transform: translateY(1px); }
-.keycap:disabled { opacity: 0.35; cursor: default; }
-.keycap .icon { width: 14px; height: 14px; }
 
 .card__meta .is-failed, .card__line .is-failed { color: var(--error-foreground); font-weight: var(--weight-semibold); }
 .card__line .is-failed { font-size: 12.5px; margin-inline-end: var(--space-2); }
 
 /* ---------- Keys-active cue: the overlay has focus while the pointer is over the stack ----------
-   A border, a soft halo and the dot only, so the bar does not change size when the keys come live
-   (the shell is re-placed every frame and must not be nudged). --accent-glass, not --ring: the bar
-   sits on glass over any wallpaper. */
-.stack-nav__live { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-glass); margin-left: 4px; opacity: 0; transition: opacity var(--dur-fade) linear; }
-[data-keys="on"] .stack-nav { border-color: var(--accent-glass); box-shadow: 0 0 0 3px var(--chip-active); }
-[data-keys="on"] .stack-nav__live { opacity: 1; }
-[data-keys="on"] .stack-nav__count { color: var(--accent-glass); }
-[data-keys="on"] .stack-nav .keycap { border-color: color-mix(in srgb, var(--accent-glass) 55%, var(--pill-divider)); }
-@media (prefers-reduced-motion: reduce) { .stack-nav, .stack-nav__live { transition: none; } }
-:root[data-motion="reduce"] .stack-nav, :root[data-motion="reduce"] .stack-nav__live { transition: none; }
+   A border, a soft halo and the dot only, so the chips do not change size when the keys come live
+   (the shell is re-placed every frame and must not be nudged). The dot is out of flow, on the
+   deck's side of the chips, so it adds no height. --accent-glass, not --ring: the chips sit on glass
+   over any wallpaper, where the palette accent fails 3:1 in dark. */
+.edge__live {
+  position: absolute; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%;
+  background: var(--accent-glass); opacity: 0; transition: opacity var(--dur-fade) linear; pointer-events: none;
+}
+.edge[data-side="right"] .edge__live { right: calc(100% + 2px); }
+.edge[data-side="left"] .edge__live { left: calc(100% + 2px); }
+[data-keys="on"] .edge-chip { border-color: var(--accent-glass); box-shadow: 0 0 0 2px var(--chip-active); }
+[data-keys="on"] .edge__live { opacity: 1; }
+[data-keys="on"] .edge__count { color: var(--accent-glass); }
+@media (prefers-reduced-motion: reduce) { .edge__live { transition: none; } }
+:root[data-motion="reduce"] .edge__live { transition: none; }
 
 /* ---------- Context menu ---------- */
 .menu {
