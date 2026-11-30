@@ -9,38 +9,32 @@
 }
 /* Motion (#49). The shell itself is placed each frame with a transform, so `display: none` is its
    only on/off, and it is display: none only once it has finished fading out (data-phase, see
-   src/renderer/presence.js). The pill fades and scales (#150, below). The deck (the cards, and the chips beside them) is one row
-   and moves with transform and opacity only; it is display: none closed, so it takes no layout.
-   Entry is an animation (a transition has no start state for an element whose display just became
-   block; @starting-style is avoided because it hangs the reverse transition in Electron's
-   Chromium). Exit is a transition plus allow-discrete, so it stays visible through the fade. */
+   src/renderer/presence.js). The pill fades and scales (#150, below). The deck (the cards, and the
+   chips beside them) is one row and moves with transform and opacity only; it is display: none
+   closed, so it takes no layout, and it fades the same way (data-phase, #102). */
 .t3-shell[data-phase="gone"] { display: none; }
 /* A hiding shell (#150) stays painted while it fades but takes no pointer from the moment it starts. */
 .t3-shell[data-phase="out"] { pointer-events: none; }
 .t3-shell__deck {
-  display: none; width: var(--card-width); flex-direction: column; align-items: center; gap: var(--space-1);
-  opacity: 0; transform: translateY(calc(6px * var(--stack-dir, 1)));
-  transition: opacity var(--dur-fade) linear, transform var(--dur-move) var(--ease-out),
-              display var(--dur-fade) allow-discrete;
+  display: flex; width: var(--card-width); flex-direction: column; align-items: center; gap: var(--space-1);
+  opacity: 1; transform: none;
+  transition: opacity var(--dur-fade) linear, transform var(--dur-move) var(--ease-out);
 }
-.t3-shell[data-view="deck"] .t3-shell__deck {
-  display: flex; opacity: 1; transform: none;
-  animation: deck-in var(--dur-move) var(--ease-out);
-}
-@keyframes deck-in {
-  from { opacity: 0; transform: translateY(calc(6px * var(--stack-dir, 1))) scale(0.99); }
-  to { opacity: 1; transform: none; }
+/* Open and close (#102): data-phase comes from src/renderer/presence.js, like the pill and the bar.
+   gone is display: none; out (closing) is still laid out and painted while it fades and lifts, takes
+   no pointer, and is inert. Opening mid-close goes back to in, and the transition retargets from
+   where the deck is: there is no entry keyframe to restart from zero. Closing is quicker and eases
+   in (--dur-fade, --ease-in). */
+.t3-shell__deck[data-phase="gone"] { display: none; }
+.t3-shell__deck[data-phase="out"] {
+  opacity: 0; transform: translateY(calc(6px * var(--stack-dir, 1))) scale(0.99); pointer-events: none;
+  transition: opacity var(--dur-fade) var(--ease-in), transform var(--dur-fade) var(--ease-in);
 }
 /* Reduced motion: no lift, no scale, only the short fade. */
 @media (prefers-reduced-motion: reduce) {
-  .t3-shell__deck { transform: none; transition: opacity var(--dur-fade) linear, display var(--dur-fade) allow-discrete; }
-  .t3-shell[data-view="deck"] .t3-shell__deck { animation: deck-fade-in var(--dur-fade) linear; }
+  :root:not([data-motion="full"]) .t3-shell__deck[data-phase="out"] { transform: none; }
 }
-:root[data-motion="reduce"] .t3-shell__deck {
-  transform: none; transition: opacity var(--dur-fade) linear, display var(--dur-fade) allow-discrete;
-}
-:root[data-motion="reduce"] .t3-shell[data-view="deck"] .t3-shell__deck { animation: deck-fade-in var(--dur-fade) linear; }
-@keyframes deck-fade-in { from { opacity: 0; } to { opacity: 1; } }
+:root[data-motion="reduce"] .t3-shell__deck[data-phase="out"] { transform: none; }
 /* Pill show and hide (#150). The wrapper fades and scales from the edge nearest the pet (the top when
    the shell is below it, the bottom above it), 160ms (--dur-fade): ease-out in, ease-in out. data-phase
    comes from src/renderer/presence.js; a transition retargets from the current value, so hovering on
