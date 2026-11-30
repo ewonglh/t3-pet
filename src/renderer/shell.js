@@ -406,9 +406,10 @@
     // The pet calls this after each frame it draws, so the shell follows it while it settles.
     frame() {
       this.updateView();
-      // A fading pill still follows the pet until it is gone (#150).
+      // A fading pill still follows the pet until it is gone (#150), and the dot that takes over
+      // follows it from its first frame, so neither lags while the other fades.
       if (this.presence.rendered) this.place();
-      else if (this.dotOn) this.placeDot();
+      if (this.dotOn) this.placeDot();
     }
 
     // ---- internals ---------------------------------------------------------------------
