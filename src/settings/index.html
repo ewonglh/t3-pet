@@ -169,6 +169,17 @@
         <p class="live-note"><svg class="icon"><use href="#i-info"/></svg><span>The keys work while the pointer is over the cards. They can clash with other apps.</span></p>
         <div class="group" id="keys"></div>
 
+        <h3>Messaging a running thread</h3>
+        <div class="group">
+          <div class="row" data-setting="follow-up">
+            <div class="row__text"><div class="row__label" id="l-followup">Follow-up behaviour</div><p class="row__hint">What Enter does in a running thread's message field. Queue sends it when the run ends; Steer sends it into the run now. Ctrl+Enter does the other.</p></div>
+            <div class="row__ctl"><div class="seg" role="radiogroup" aria-labelledby="l-followup" id="followup-seg">
+              <button type="button" role="radio" aria-checked="true" data-followup="queue">Queue</button>
+              <button type="button" role="radio" aria-checked="false" data-followup="steer">Steer</button>
+            </div></div>
+          </div>
+        </div>
+
         <h3>Test commands</h3>
         <p class="row__hint" style="margin:0 0 var(--space-2)">Try the pet without a live T3 run.</p>
         <div class="group" id="test-keys" data-off="false">

@@ -197,6 +197,7 @@
       renderFollowEnabled(state.gravity);
     }
     if ('display' in next) renderDisplay(next.display);
+    if ('followUp' in next) renderFollowUp(next.followUp);
     if ('pairing' in next) renderPairing(next.pairing);
     if ('capabilities' in next) renderCapabilities(next.capabilities);
     // The resolved palette, so the window is right on its first paint and does not wait for the
@@ -231,6 +232,21 @@
   const displayRadios = radios($('display-seg'), (b) => {
     renderDisplay(b.dataset.display);
     update({ display: b.dataset.display });
+  });
+
+  // ---- keyboard: follow-up behaviour (#125) -----------------------------------------------------
+  // What Enter does in a running thread's message field: Queue or Steer, Queue by default. The main
+  // process saves it and tells the overlay; Ctrl+Enter does the other one.
+  function renderFollowUp(v) {
+    state.followUp = v === 'steer' ? 'steer' : 'queue';
+    $('followup-seg').querySelectorAll('[role="radio"]').forEach((b) => {
+      b.setAttribute('aria-checked', String(b.dataset.followup === state.followUp));
+    });
+    followUpRadios.sync();
+  }
+  const followUpRadios = radios($('followup-seg'), (b) => {
+    renderFollowUp(b.dataset.followup);
+    update({ followUp: b.dataset.followup });
   });
 
   $('login').addEventListener('click', () => {

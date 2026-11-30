@@ -12,7 +12,7 @@ const { trayImage } = require('./main/icon');
 const { buildThreadLink } = require('./main/thread-link');
 const { resolvePet, listPets, loadDefaultPet } = require('./main/pets');
 const petChoice = require('./shared/pet-choice');
-const { readSettings, writeSettings, SECTIONS, POLL_CHOICES, GAZE_MIN, GAZE_MAX, BUILTIN_FPS_KEY, FPS_MIN, FPS_MAX, fpsKeyFor, readPetFps, petFpsFor, migratePetFps, IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, readIdleDelay, PET_SCALE_MIN, PET_SCALE_MAX, PET_SCALE_STEP, readPetScale } = require('./main/settings');
+const { readSettings, writeSettings, SECTIONS, POLL_CHOICES, GAZE_MIN, GAZE_MAX, BUILTIN_FPS_KEY, FPS_MIN, FPS_MAX, fpsKeyFor, readPetFps, petFpsFor, migratePetFps, IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, readIdleDelay, PET_SCALE_MIN, PET_SCALE_MAX, PET_SCALE_STEP, readPetScale, FOLLOW_UP_CHOICES, readFollowUp } = require('./main/settings');
 const { overrideFps, DEFAULT_FPS } = require('./shared/sheet-timing');
 const { createSettingsWindow } = require('./main/settings-window');
 const { createLiveService } = require('./main/live-service');
@@ -424,16 +424,21 @@ function stopThread(token) {
     (err) => send('command-result', { kind: 'stop', token, ok: false, error: err.message }),
   );
 }
-// Send a follow-up to a completed card's thread (#25). The token is the card's thread token.
-function sendFollowUp(token, text) {
+// Send a follow-up to a thread (#25). The token is the card's thread token. `mode` is absent for a
+// Reply on a completed card (sent as before), or 'queue' or 'steer' for the live card's follow-up
+// bar (#125); the live source then needs a run to be active. The result echoes the mode back, so
+// the card can say "Queued" or "Steered".
+function sendFollowUp(token, text, mode) {
   const threadId = threadForToken(token);
   const body = typeof text === 'string' ? text.trim() : '';
   if (!threadId || !body) return;
-  if (!canCommand()) { send('command-result', { kind: 'send', token, ok: false, error: 'Not connected to T3 Code.' }); return; }
-  if (body.length > 20000) { send('command-result', { kind: 'send', token, ok: false, error: 'The message is too long.' }); return; }
-  t3.dispatch({ threadId, text: body }).then(
-    () => send('command-result', { kind: 'send', token, ok: true }),
-    (err) => send('command-result', { kind: 'send', token, ok: false, error: err.message }),
+  const fail = (error) => send('command-result', { kind: 'send', token, mode, ok: false, error });
+  if (mode !== undefined && !FOLLOW_UP_CHOICES.includes(mode)) { fail('That follow-up is not supported.'); return; }
+  if (!canCommand()) { fail('Not connected to T3 Code.'); return; }
+  if (body.length > 20000) { fail('The message is too long.'); return; }
+  t3.dispatch({ threadId, text: body, followUp: mode }).then(
+    () => send('command-result', { kind: 'send', token, mode, ok: true }),
+    (err) => fail(err.message),
   );
 }
 // The menu's Mark all read (#28): clear every unread mark at once, then redraw the badges.
@@ -622,6 +627,7 @@ function settingsState() {
     idleDelayRange: [IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP],
     petScale: settings.petScale,
     petScaleRange: [PET_SCALE_MIN, PET_SCALE_MAX, PET_SCALE_STEP],
+    followUp: settings.followUp,
     pollChoices: POLL_CHOICES,
     gazeRange: [GAZE_MIN, GAZE_MAX],
     section: settings.section,
@@ -713,6 +719,12 @@ function updateSettings(patch) {
       next.petScale = scale;
       send('settings', { petScale: scale });
     }
+  }
+  // What Enter does in the live card's follow-up bar (#125) applies at once. Only the two known
+  // choices count.
+  if ('followUp' in patch && FOLLOW_UP_CHOICES.includes(patch.followUp) && patch.followUp !== next.followUp) {
+    next.followUp = readFollowUp(patch.followUp);
+    send('settings', { followUp: next.followUp });
   }
   // The theme (#19) applies at once, to both windows, without a restart.
   if ('theme' in patch && theme.CHOICES.includes(patch.theme) && patch.theme !== next.theme) {
@@ -890,7 +902,7 @@ ipcMain.on('card-stop', (e, token) => {
 // the socket is connected.
 ipcMain.on('card-send', (e, msg) => {
   if (!win || e.sender !== win.webContents || !msg || typeof msg.token !== 'string') return;
-  sendFollowUp(msg.token, msg.text);
+  sendFollowUp(msg.token, msg.text, msg.mode === 'queue' || msg.mode === 'steer' ? msg.mode : undefined);
 });
 ipcMain.on('card-open', (e, runId) => {
   if (win && e.sender === win.webContents && typeof runId === 'string') openCard(runId);
@@ -955,7 +967,7 @@ ipcMain.on('ready', (e) => {
   sendDisplay('init');
   send('paused', !following);
   // hover radius, gravity, idle pause and size: a restarted overlay gets the saved values
-  send('settings', { gazeRadius: settings.gazeRadius, gravity: settings.gravity, idleDelayMs: settings.idleDelayMs, petScale: settings.petScale });
+  send('settings', { gazeRadius: settings.gazeRadius, gravity: settings.gravity, idleDelayMs: settings.idleDelayMs, petScale: settings.petScale, followUp: settings.followUp });
   send('theme', themeResolved());
   if (chosenPet) sendPet(chosenPet);
   pushStatus();

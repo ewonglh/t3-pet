@@ -8,6 +8,7 @@ const theme = require('../shared/theme');
 const displayFollow = require('../shared/display-follow');
 const { readIdleDelay, IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, IDLE_DELAY_DEFAULT } = require('../shared/sheet-timing');
 const { readPetScale, PET_SCALE_MIN, PET_SCALE_MAX, PET_SCALE_STEP, PET_SCALE_DEFAULT } = require('../shared/pet-scale');
+const followUp = require('../shared/follow-up');
 
 // pet: folder name of the chosen pet, or null for Pip, the built-in pet.
 // follow: whether the pet follows the cursor. Off until the user turns it on.
@@ -32,6 +33,9 @@ const { readPetScale, PET_SCALE_MIN, PET_SCALE_MAX, PET_SCALE_STEP, PET_SCALE_DE
 // petFps: frame rate per pet, keyed by the pet's display name; Pip is ':builtin' (#117, #130).
 // petScale: how big the pet is drawn (#142): 0.5 to 2 in steps of 0.25, 1 by default. One size for
 //   every pet. See src/shared/pet-scale.js.
+// followUp: what Enter does in the live card's follow-up bar (#125): 'queue' (the message waits for
+//   the run to end, the default) or 'steer' (it goes into the run now). Ctrl+Enter does the other.
+//   Anything else reads as 'queue'. See src/shared/follow-up.js.
 const SECTIONS = ['general', 'pets', 'cards', 'keyboard', 'service', 'about'];
 // Panes this chain removed or renamed, and where an old saved section goes instead (#16). The
 // Appearance pane merged into General, and "Live data" is now "Connection" (same id, `service`).
@@ -63,6 +67,7 @@ const DEFAULTS = {
   petFps: {},
   idleDelayMs: IDLE_DELAY_DEFAULT,
   petScale: PET_SCALE_DEFAULT,
+  followUp: followUp.DEFAULT,
 };
 const MAX_BYTES = 64 * 1024; // room for 200 per-pet frame rates with long names (#130)
 const MIN_W = 560;
@@ -190,6 +195,7 @@ function readSettings(file) {
       petFps: readPetFps(raw.petFps),
       idleDelayMs: readIdleDelay(raw.idleDelayMs),
       petScale: readPetScale(raw.petScale),
+      followUp: followUp.read(raw.followUp),
     };
   } catch {
     return structuredClone(DEFAULTS);
@@ -217,6 +223,7 @@ function writeSettings(file, settings) {
       petFps: readPetFps(settings.petFps),
       idleDelayMs: readIdleDelay(settings.idleDelayMs),
       petScale: readPetScale(settings.petScale),
+      followUp: followUp.read(settings.followUp),
     };
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(out, null, 2));
@@ -232,5 +239,6 @@ module.exports = {
   BUILTIN_FPS_KEY, FPS_MIN, FPS_MAX, fpsKeyFor, readPetFps, petFpsFor, migratePetFps,
   IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, IDLE_DELAY_DEFAULT, readIdleDelay,
   PET_SCALE_MIN, PET_SCALE_MAX, PET_SCALE_STEP, PET_SCALE_DEFAULT, readPetScale,
+  FOLLOW_UP_CHOICES: followUp.CHOICES, readFollowUp: followUp.read,
   readSettings, writeSettings,
 };

@@ -17,8 +17,9 @@ contextBridge.exposeInMainWorld('petAPI', {
   dismissCard: (id) => ipcRenderer.send('card-dismiss', String(id)),
   // Stop a running thread (#25): the live card's Stop, by the card's opaque thread token.
   stopCard: (token) => ipcRenderer.send('card-stop', String(token)),
-  // A follow-up on a completed card (#25): the card's thread token and the text.
-  sendFollowUp: (token, text) => ipcRenderer.send('card-send', { token: String(token), text: String(text || '') }),
+  // A follow-up (#25): the card's thread token and the text. `mode` is 'queue' or 'steer' for the live
+  // card's follow-up bar (#125) and absent for a Reply on a completed card.
+  sendFollowUp: (token, text, mode) => ipcRenderer.send('card-send', { token: String(token), text: String(text || ''), mode: mode === 'queue' || mode === 'steer' ? mode : undefined }),
   // The follow-up bar needs keys (#137): ask the main process to make the overlay window focusable
   // and focused while the bar is up, and to put it back (focusable: false, click-through) when it goes.
   replyFocus: (on) => ipcRenderer.send('reply-focus', !!on),

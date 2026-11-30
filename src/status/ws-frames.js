@@ -103,14 +103,21 @@ function dispatchModeOf(mode) {
   }
 }
 
+// The optional deliveryIntent beside dispatchMode (contract: 'auto' | 'steer' | 'restart'). T3's web
+// client sets it to the mode the user picked, except for a queue, which it leaves out (#125).
+const DELIVERY_INTENTS = Object.freeze(['auto', 'steer', 'restart']);
+
 function messageDispatchCommand({
-  commandId, threadId, messageId, text, attachments = [], createdBy, creationSource, dispatchMode,
+  commandId, threadId, messageId, text, attachments = [], createdBy, creationSource, dispatchMode, deliveryIntent,
 } = {}) {
   const by = createdBy || DEFAULT_CREATED_BY;
   const source = creationSource || DEFAULT_CREATION_SOURCE;
   if (!CREATED_BY.includes(by)) throw new RangeError(`unsupported createdBy: ${String(by)}`);
   if (!CREATION_SOURCES.includes(source)) throw new RangeError(`unsupported creationSource: ${String(source)}`);
-  return {
+  if (deliveryIntent !== undefined && !DELIVERY_INTENTS.includes(deliveryIntent)) {
+    throw new RangeError(`unsupported deliveryIntent: ${String(deliveryIntent)}`);
+  }
+  const cmd = {
     type: 'message.dispatch',
     commandId,
     threadId,
@@ -121,6 +128,24 @@ function messageDispatchCommand({
     creationSource: source,
     dispatchMode: dispatchModeOf(dispatchMode),
   };
+  if (deliveryIntent !== undefined) cmd.deliveryIntent = deliveryIntent;
+  return cmd;
+}
+
+// A follow-up to a thread whose run is going (#125), in the two ways T3 Code's own composer sends
+// one (client-runtime commands.ts, `startThreadTurn`):
+//   queue  dispatchMode queue_after_active, no deliveryIntent: the message waits for the run to end.
+//   steer  dispatchMode start_immediately with deliveryIntent 'steer': the server feeds it into the
+//          run that is going. The contract's steer_active (which needs a targetRunId) is not what
+//          the web client sends, so the pet does not use it.
+// Returns the fields to give messageDispatchCommand, or throws a RangeError for any other kind.
+const FOLLOW_UPS = Object.freeze(['queue', 'steer']);
+function followUpDispatch(kind) {
+  switch (kind) {
+    case 'queue': return { dispatchMode: { type: 'queue_after_active' } };
+    case 'steer': return { dispatchMode: { type: 'start_immediately' }, deliveryIntent: 'steer' };
+    default: throw new RangeError(`unsupported follow-up: ${String(kind)}`);
+  }
 }
 
 // The Request for a command. payload is the command itself (the union is dispatchCommand's input).
@@ -410,6 +435,9 @@ module.exports = {
   isSettled,
   DEFAULT_DISPATCH_MODE,
   dispatchModeOf,
+  DELIVERY_INTENTS,
+  FOLLOW_UPS,
+  followUpDispatch,
   messageDispatchCommand,
   pingFrame,
   pongFrame,

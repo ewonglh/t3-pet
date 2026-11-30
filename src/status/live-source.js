@@ -344,14 +344,23 @@ class LiveStatusSource extends StatusSource {
   }
 
   // Send a follow-up message to a thread (message.dispatch). dispatchMode defaults to the idle-thread
-  // mode (start_immediately); #125 passes queue_after_active or steer_active. A value the contract
-  // does not have rejects the promise instead of reaching the server.
-  dispatch({ threadId, text, messageId = randomUUID(), commandId = randomUUID(), createdBy, creationSource, dispatchMode } = {}) {
+  // mode (start_immediately), which is what a Reply on a completed card sends. `followUp` ('queue' or
+  // 'steer', #125) is for a thread whose run is going: it picks the dispatchMode and deliveryIntent
+  // T3's own composer sends (F.followUpDispatch) and needs a run to be active, so a message is never
+  // queued or steered into a thread that has stopped. A value the contract does not have rejects the
+  // promise instead of reaching the server.
+  dispatch({ threadId, text, messageId = randomUUID(), commandId = randomUUID(), createdBy, creationSource, dispatchMode, deliveryIntent, followUp } = {}) {
     if (!this.ready) return Promise.reject(new Error('not connected'));
     if (typeof text !== 'string' || !text.trim()) return Promise.reject(new Error('the message is empty'));
     let command;
     try {
-      command = F.messageDispatchCommand({ commandId, threadId, messageId, text, createdBy, creationSource, dispatchMode });
+      if (followUp !== undefined) {
+        const picked = F.followUpDispatch(followUp);
+        if (!this.activeRunId(threadId)) return Promise.reject(new Error('That thread is not running any more.'));
+        dispatchMode = picked.dispatchMode;
+        deliveryIntent = picked.deliveryIntent;
+      }
+      command = F.messageDispatchCommand({ commandId, threadId, messageId, text, createdBy, creationSource, dispatchMode, deliveryIntent });
     } catch (err) {
       return Promise.reject(err);
     }

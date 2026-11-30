@@ -35,7 +35,7 @@
     // Stop a run / send a follow-up (#25): the renderer only sends the card's opaque thread token;
     // the main process maps it to the real id and refuses when the socket is down.
     stopCard(token) { api.stopCard(token); },
-    sendFollowUp(token, text) { api.sendFollowUp(token, text); },
+    sendFollowUp(token, text, mode) { api.sendFollowUp(token, text, mode); },
     // The follow-up bar (#137) needs the keyboard: the main process makes the window focusable and
     // focused while it is up and puts both back when it goes. Going down also puts the window back
     // to click-through, so forget our clickable state; shell.replyFocus looks at the pointer again.
@@ -116,6 +116,7 @@
     if (Array.isArray(s.fps)) pet.setFps(s.fps);
     if (typeof s.idleDelayMs === 'number') pet.setIdleDelay(s.idleDelayMs);
     if (typeof s.petScale === 'number') pet.setScale(s.petScale);
+    if (typeof s.followUp === 'string') shell.cards.setFollowUp(s.followUp);
   });
   // The theme (#19): the main process resolves Light, Dark or Match system and sends 'light' or
   // 'dark'. data-theme on <html> re-themes the pill, cards and menu through design/tokens.css.

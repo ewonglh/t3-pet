@@ -39,3 +39,6 @@ The paths were checked against 1.83.0 on 29/11/2026 (a one-off script compared e
 | plus | Add a pet folder | settings.html |
 | loader-circle | Live card: working (spins; static with reduced motion) | src/renderer/index.html |
 | circle-alert | Live card: needs your input | src/renderer/index.html |
+| message-square | Live card and completed card: message / Reply (opens the follow-up bar) | src/renderer/index.html |
+| list-end | Follow-up bar on the live card: Queue (send when the run ends) | src/renderer/index.html |
+| navigation | Follow-up bar on the live card: Steer (send into the run now) | src/renderer/index.html |
