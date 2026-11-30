@@ -313,7 +313,7 @@
       }
     }
 
-    // The idle pause (#118), in ms: how long a stationary animation rests on frame 0 between plays.
+    // The idle pause (#118), in ms: how long idle and sleep rest on frame 0 between plays.
     // 0 loops with no pause. Takes effect on the next frame, with any frame rate.
     setIdleDelay(ms) {
       if (!Number.isFinite(ms)) return;
@@ -528,8 +528,8 @@
       const f = A.frame(name, t, ctx);
       this.frame = f;
 
-      // Which frame of the row to draw. A stationary animation (pet-rows.js, ANIM_KIND) plays its row
-      // once, then rests on frame 0 for the idle pause, then repeats; the rest of them loop.
+      // Which frame of the row to draw. Idle and sleep (pet-rows.js, ANIM_KIND) play their row once,
+      // then rest on frame 0 for the idle pause, then repeat; the rest of them loop.
       let row = 0, col = 0;
       if (this.sheet) {
         const sh = this.sheet;

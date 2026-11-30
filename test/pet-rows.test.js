@@ -37,20 +37,22 @@ test('unknown animations play idle', () => {
   assert.equal(rowFor('nonsense'), ROW.idle);
 });
 
-test('every animation has exactly one kind: idle, move or oneshot (#118)', () => {
+test('every animation has exactly one kind: idle, loop, move or oneshot (#118, #129)', () => {
   assert.deepEqual(Object.keys(ANIM_KIND).sort(), Object.keys(ROW_FOR).sort(), 'ANIM_KIND and ROW_FOR cover the same names');
-  for (const [a, k] of Object.entries(ANIM_KIND)) assert.ok(['idle', 'move', 'oneshot'].includes(k), `${a} has kind ${k}`);
+  for (const [a, k] of Object.entries(ANIM_KIND)) assert.ok(['idle', 'loop', 'move', 'oneshot'].includes(k), `${a} has kind ${k}`);
   assert.equal(Object.keys(ANIM_KIND).length, 16);
 });
 
-test('stationary loops are idle, continuous movement is move, bounded reactions are oneshot (#118)', () => {
+test('resting loops are idle, busy loops are loop, movement is move, bounded reactions are oneshot (#118, #129)', () => {
   const kinds = (k) => Object.keys(ANIM_KIND).filter((a) => ANIM_KIND[a] === k).sort();
-  assert.deepEqual(kinds('idle'), ['error', 'idle', 'sleep', 'waiting', 'working']);
+  assert.deepEqual(kinds('idle'), ['idle', 'sleep']);
+  assert.deepEqual(kinds('loop'), ['error', 'waiting', 'working']);
   assert.deepEqual(kinds('move'), ['fall', 'picked', 'run', 'walk']);
   assert.deepEqual(kinds('oneshot'), ['dizzy', 'done', 'hurt', 'land', 'ouch', 'petted', 'wake']);
 });
 
-test('isIdleAnim is true only for idle-kind animations, and false for unknown names (#118)', () => {
-  for (const a of Object.keys(ANIM_KIND)) assert.equal(isIdleAnim(a), ANIM_KIND[a] === 'idle', a);
+test('isIdleAnim is true only for idle and sleep, and false for unknown names (#118, #129)', () => {
+  for (const a of Object.keys(ANIM_KIND)) assert.equal(isIdleAnim(a), a === 'idle' || a === 'sleep', a);
+  for (const busy of ['working', 'waiting', 'error']) assert.equal(isIdleAnim(busy), false, busy);
   for (const bad of ['nonsense', '', undefined, null, 'toString', '__proto__']) assert.equal(isIdleAnim(bad), false, String(bad));
 });

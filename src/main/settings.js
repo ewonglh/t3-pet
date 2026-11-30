@@ -26,7 +26,7 @@ const { readIdleDelay, IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, IDLE_DEL
 //   bobs in 2D, never falls). See src/shared/float.js.
 // display: which display the pet follows: 'cursor' (default), 'window' or 'never' (#62). See
 //   src/shared/display-follow.js.
-// idleDelayMs: how long a stationary animation rests on frame 0 between plays (#118). 0 to 10000
+// idleDelayMs: how long idle and sleep rest on frame 0 between plays (#118, #129). 0 to 10000
 //   in steps of 500; 2500 by default; 0 loops with no pause. See src/shared/sheet-timing.js.
 const SECTIONS = ['general', 'pets', 'cards', 'keyboard', 'service', 'about'];
 // Panes this chain removed or renamed, and where an old saved section goes instead (#16). The
