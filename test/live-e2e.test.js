@@ -20,12 +20,15 @@ function waitFor(check, { ms = 2000, step = 10 } = {}) {
   });
 }
 
+// T3 Code sends the synchronized marker only to a client that asks for it (requestCompletionMarker).
+const completionMarker = (frame) => (frame.payload && frame.payload.requestCompletionMarker === true ? [{ kind: 'synchronized' }] : []);
+
 // The script every connection runs: answer the subscribe request with a snapshot, then send
 // whatever `script` pushes. Mirrors subscribeShell: one Chunk with the snapshot, then synchronized.
 function serveShell(api, { threads = [], then = [] } = {}) {
   api.onFrame = (frame) => {
     if (frame && frame._tag === 'Request' && frame.tag === F.TAGS.subscribeShell) {
-      api.send({ _tag: 'Chunk', requestId: frame.id, values: [{ kind: 'snapshot', snapshot: { snapshotSequence: 1, threads, archivedThreads: [] } }, { kind: 'synchronized' }] });
+      api.send({ _tag: 'Chunk', requestId: frame.id, values: [{ kind: 'snapshot', snapshot: { snapshotSequence: 1, threads, archivedThreads: [] } }, ...completionMarker(frame)] });
       for (const value of then) api.send({ _tag: 'Chunk', requestId: frame.id, values: [value] });
     }
   };
@@ -103,7 +106,7 @@ test('Stop and a follow-up go over the socket as dispatchCommand requests', asyn
       api.onFrame = (frame) => {
         if (!frame || frame._tag !== 'Request') return;
         if (frame.tag === F.TAGS.subscribeShell) {
-          api.send({ _tag: 'Chunk', requestId: frame.id, values: [{ kind: 'snapshot', snapshot: { snapshotSequence: 1, threads: [shellThread], archivedThreads: [] } }, { kind: 'synchronized' }] });
+          api.send({ _tag: 'Chunk', requestId: frame.id, values: [{ kind: 'snapshot', snapshot: { snapshotSequence: 1, threads: [shellThread], archivedThreads: [] } }, ...completionMarker(frame)] });
         } else if (frame.tag === F.TAGS.dispatchCommand) {
           commands.push(frame.payload);
           api.send({ _tag: 'Exit', requestId: frame.id, exit: { _tag: 'Success', value: { sequence: 42 } } });

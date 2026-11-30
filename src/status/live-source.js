@@ -205,7 +205,8 @@ class LiveStatusSource extends StatusSource {
     this.mode = this.mode; // keep: 'live' only once the snapshot is in
     const id = String(this.nextId++);
     this.subscribeId = id;
-    handle.send(F.encode(F.requestFrame(id, F.TAGS.subscribeShell, {})));
+    // T3 Code sends the `synchronized` marker after the snapshot only when it is asked for one.
+    handle.send(F.encode(F.requestFrame(id, F.TAGS.subscribeShell, F.SUBSCRIBE_SHELL_INPUT)));
     this.log('[t3-live] connected; subscribing to the thread shell');
   }
 
