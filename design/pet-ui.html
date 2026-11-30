@@ -124,7 +124,7 @@
         </div>
         <div class="stack-slot" id="static-stack"></div>
       </div></div>
-      <figcaption><b>Expanded.</b> Chevron replaces the bell. The front card is focused (ring, dismiss badge, "Open"). While the pointer is over the stack the overlay has focus, and the 2 / 4 control is outlined to show the arrow keys are live.</figcaption>
+      <figcaption><b>Expanded.</b> Chevron replaces the bell. The front card is focused (ring, dismiss badge). While the pointer is over the stack the overlay has focus, and the 2 / 4 control is outlined to show the arrow keys are live.</figcaption>
     </figure>
   </div>
 
@@ -136,7 +136,7 @@
           <button class="card__main" type="button" tabindex="-1">
             <svg class="icon card__status" aria-label="Completed" role="img"><use href="#i-circle-check"/></svg>
             <span class="card__body"><span class="card__line"><span class="card__title">Tell me a story</span><span class="card__snippet">Every night, Mina left a saucer of milk on the windowsill for the moon. Every night&hellip;</span></span><span class="card__meta"><b>Claude</b><i aria-hidden="true">&middot;</i><span>writing-notes</span></span></span>
-            <span class="card__end"><span class="card__time">2m</span><span class="card__open">Open <svg class="icon"><use href="#i-arrow-up-right"/></svg></span></span>
+            <span class="card__end"><span class="card__time">2m</span></span>
           </button>
         </div>
       </div></div>
@@ -148,7 +148,7 @@
           <button class="card__main" type="button" tabindex="-1">
             <svg class="icon card__status" aria-label="Failed" role="img"><use href="#i-circle-x"/></svg>
             <span class="card__body"><span class="card__line"><span class="card__title">Refactor date helpers</span><span class="card__snippet">Stopped: the type check failed in two files and I could not fix it without changing the API.</span></span><span class="card__meta"><b class="is-failed">Failed</b><i aria-hidden="true">&middot;</i><b>Codex</b><i aria-hidden="true">&middot;</i><span>date-utils</span></span></span>
-            <span class="card__end"><span class="card__time">3h</span><span class="card__open">Open <svg class="icon"><use href="#i-arrow-up-right"/></svg></span></span>
+            <span class="card__end"><span class="card__time">3h</span></span>
           </button>
         </div>
       </div></div>
@@ -160,12 +160,12 @@
           <button class="card__main" type="button" tabindex="-1">
             <svg class="icon card__status" aria-label="Completed" role="img"><use href="#i-circle-check"/></svg>
             <span class="card__body"><span class="card__line"><span class="card__title">Fix login redirect</span><span class="card__snippet">Signed-in users now land on the page they asked for, and I added a test.</span></span><span class="card__meta"><b>Codex</b><i aria-hidden="true">&middot;</i><span>web-app</span></span></span>
-            <span class="card__end"><span class="card__time">14m</span><span class="card__open">Open <svg class="icon"><use href="#i-arrow-up-right"/></svg></span></span>
+            <span class="card__end"><span class="card__time">14m</span></span>
           </button>
-          <button class="card__dismiss" type="button" tabindex="-1" aria-label="Dismiss Fix login redirect"><svg class="icon"><use href="#i-x"/></svg></button>
+          <button class="card__dismiss round-btn" type="button" tabindex="-1" aria-label="Dismiss Fix login redirect"><svg class="icon"><use href="#i-x"/></svg></button>
         </div>
       </div></div>
-      <figcaption><b>Hovered.</b> A small dismiss badge sits on the top-left corner. The time swaps for "Open" to say the whole card is a link to the thread.</figcaption>
+      <figcaption><b>Hovered.</b> A small round dismiss badge sits on the top-left corner. The whole card is a link to the thread, so it has no "Open" text (#136).</figcaption>
     </figure>
     <figure>
       <div class="stage wall-dusk short"><div class="desk">
@@ -173,9 +173,9 @@
           <button class="card__main" type="button" tabindex="-1">
             <svg class="icon card__status" aria-label="Completed" role="img"><use href="#i-circle-check"/></svg>
             <span class="card__body"><span class="card__line"><span class="card__title">Summarise meeting notes</span><span class="card__snippet">Three decisions, two open questions and one action for each person.</span></span><span class="card__meta"><b>Claude</b><i aria-hidden="true">&middot;</i><span>meeting-notes</span></span></span>
-            <span class="card__end"><span class="card__time">1h</span><span class="card__open">Open <svg class="icon"><use href="#i-arrow-up-right"/></svg></span></span>
+            <span class="card__end"><span class="card__time">1h</span></span>
           </button>
-          <button class="card__dismiss" type="button" tabindex="-1" aria-label="Dismiss Summarise meeting notes"><svg class="icon"><use href="#i-x"/></svg></button>
+          <button class="card__dismiss round-btn" type="button" tabindex="-1" aria-label="Dismiss Summarise meeting notes"><svg class="icon"><use href="#i-x"/></svg></button>
         </div>
       </div></div>
       <figcaption><b>Keyboard focus.</b> A two-tone ring (background gap, then T3's primary colour) that stays visible on any wallpaper. Enter opens, Delete dismisses.</figcaption>
@@ -308,9 +308,9 @@
     this.nav.className = 'edge'; this.nav.dataset.side = 'right';
     this.nav.setAttribute('role', 'group'); this.nav.setAttribute('aria-label', 'Browse completed threads');
     this.nav.innerHTML =
-      '<button class="edge-chip" type="button" data-act="prev" aria-label="Previous card">' + svg('i-arrow-up') + '</button>' +
+      '<button class="edge-chip round-btn" type="button" data-act="prev" aria-label="Previous card">' + svg('i-arrow-up') + '</button>' +
       '<span class="edge__live" aria-hidden="true" title="Arrow keys are active"></span><span class="edge__count" aria-live="polite"></span>' +
-      '<button class="edge-chip" type="button" data-act="next" aria-label="Next card">' + svg('i-arrow-down') + '</button>';
+      '<button class="edge-chip round-btn" type="button" data-act="next" aria-label="Next card">' + svg('i-arrow-down') + '</button>';
     this.slot = slot; this.pinKeys = !!o.pinKeys; if (o.pinKeys) slot.dataset.keys = 'on';
     // The demo grid centres the desk; the deck is a positioning box so the chips can hang off it.
     var deck = document.createElement('div');
@@ -360,11 +360,10 @@
     if (t.status === 'failed') meta.append(mk('b', 'is-failed', 'Failed'), sep());
     meta.append(mk('b', null, t.provider), sep(), mk('span', null, t.project));
     body.append(line, meta);
-    var end = mk('span', 'card__end'), open = mk('span', 'card__open', 'Open ');
-    open.append(icon('i-arrow-up-right'));
-    end.append(mk('span', 'card__time', t.time || 'now'), open);
+    var end = mk('span', 'card__end');
+    end.append(mk('span', 'card__time', t.time || 'now'));
     main.append(st, body, end);
-    var dis = mk('button', 'card__dismiss'); dis.type = 'button'; dis.setAttribute('aria-label', 'Dismiss ' + t.title); dis.append(icon('i-x'));
+    var dis = mk('button', 'card__dismiss round-btn'); dis.type = 'button'; dis.setAttribute('aria-label', 'Dismiss ' + t.title); dis.append(icon('i-x'));
     li.append(main, dis);
     li._t = t;
     this.root.append(li);

@@ -24,7 +24,7 @@
   const GAP = 8; // between the pet and the pill
   const MARGIN = 8; // from the screen edges
   const LEAVE_MS = 350; // grace period, so the pointer can cross the gap between pet and pill
-  const CHIP = 26; // the room a single chip needs beyond the deck: a 22px chip and its 4px gap
+  const CHIP = 28; // the room a single chip needs beyond the deck: a 24px chip (--round-btn-size) and its 4px gap
   const GAP_CHIP = 4; // between the deck and the chips
 
   // event: 'enter' (pointer over the pet or the shell), 'leave' (the pointer left both),

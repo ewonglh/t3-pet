@@ -35,7 +35,7 @@
   function chip(label, iconId) {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'edge-chip';
+    b.className = 'edge-chip round-btn';
     b.setAttribute('aria-label', label);
     b.title = label;
     b.appendChild(icon(iconId));
