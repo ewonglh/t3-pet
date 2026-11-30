@@ -36,6 +36,9 @@ const SECTION_MOVED = {
 const POLL_CHOICES = [1000, 5000, 30000]; // owner decision: 1 s, 5 s, 30 s, and nothing else (#20)
 const GAZE_MIN = 80;
 const GAZE_MAX = 400;
+const BUILTIN_FPS_KEY = ':builtin';
+const FPS_MIN = 1;
+const FPS_MAX = 30;
 const DEFAULTS = {
   pet: null,
   follow: false,
@@ -50,6 +53,7 @@ const DEFAULTS = {
   theme: 'auto',
   gravity: true,
   display: 'cursor',
+  petFps: {},
 };
 const MAX_BYTES = 16 * 1024;
 const MIN_W = 560;
@@ -72,6 +76,26 @@ function readPoll(v) {
 function readGaze(v) {
   if (!Number.isInteger(v)) return DEFAULTS.gazeRadius;
   return Math.max(GAZE_MIN, Math.min(GAZE_MAX, v));
+}
+
+function fpsKeyFor(petKey) {
+  return typeof petKey === 'string' && PET_KEY.test(petKey) ? petKey : BUILTIN_FPS_KEY;
+}
+
+function readPetFps(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+  const out = {};
+  let count = 0;
+  for (const [k, n] of Object.entries(v)) {
+    if (count >= 200) break;
+    if (k === BUILTIN_FPS_KEY || PET_KEY.test(k)) {
+      if (Number.isInteger(n)) {
+        out[k] = Math.max(FPS_MIN, Math.min(FPS_MAX, n));
+        count++;
+      }
+    }
+  }
+  return out;
 }
 
 // Only an integer inside the allowed range counts; anything else means "use the default size".
@@ -108,6 +132,7 @@ function readSettings(file) {
       theme: theme.read(raw.theme),
       gravity: raw.gravity !== false, // on unless the file says otherwise
       display: displayFollow.read(raw.display),
+      petFps: readPetFps(raw.petFps),
     };
   } catch {
     return structuredClone(DEFAULTS);
@@ -132,6 +157,7 @@ function writeSettings(file, settings) {
       theme: theme.read(settings.theme),
       gravity: settings.gravity !== false,
       display: displayFollow.read(settings.display),
+      petFps: readPetFps(settings.petFps),
     };
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(out, null, 2));
@@ -142,4 +168,8 @@ function writeSettings(file, settings) {
   }
 }
 
-module.exports = { DEFAULTS, SECTIONS, SECTION_MOVED, POLL_CHOICES, GAZE_MIN, GAZE_MAX, MIN_W, MIN_H, MAX_W, MAX_H, readSettings, writeSettings };
+module.exports = {
+  DEFAULTS, SECTIONS, SECTION_MOVED, POLL_CHOICES, GAZE_MIN, GAZE_MAX, MIN_W, MIN_H, MAX_W, MAX_H,
+  BUILTIN_FPS_KEY, FPS_MIN, FPS_MAX, fpsKeyFor, readPetFps,
+  readSettings, writeSettings,
+};

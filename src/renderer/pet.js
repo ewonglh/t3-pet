@@ -304,6 +304,13 @@
       this.kick();
     }
 
+    setFps(fps) {
+      if (this.sheet && Array.isArray(fps)) {
+        this.sheet.setFps(fps);
+        this.kick();
+      }
+    }
+
     // steady: leave out the animation's own hops, so things placed against the pet (the cards)
     // stay put while it celebrates. Falling and being carried still move it.
     petBox(steady = false) {

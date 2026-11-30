@@ -34,6 +34,10 @@
     // Playback speed of a row: the pet's own fps from pet.json, else the default.
     fps(row) { return this.fpsPerRow[row] || T.DEFAULT_FPS; }
 
+    setFps(fps) {
+      if (Array.isArray(fps)) this.fpsPerRow = fps.slice();
+    }
+
     // Seconds to play a row's frames once. This is the length of every one-shot animation.
     seconds(row) { const r = this.usableRow(row); return T.oneShotSeconds(this.frames(r), this.fps(r)); }
 

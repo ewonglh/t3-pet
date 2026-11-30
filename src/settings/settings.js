@@ -6,7 +6,7 @@
   'use strict';
   const api = window.settingsAPI;
   const root = document.documentElement;
-  const state = { section: 'general', theme: 'auto', gravity: true, display: 'cursor' };
+  const state = { section: 'general', theme: 'auto', gravity: true, display: 'cursor', petFps: {} };
 
   const $ = (id) => document.getElementById(id);
 
@@ -168,6 +168,10 @@
       const current = next.pets.find((p) => (p.key || null) === (next.pet || null)) || next.pets[0];
       showRadiusPet(current);
     }
+    if (next.petFps && typeof next.petFps === 'object') {
+      state.petFps = { ...next.petFps };
+    }
+    renderFps();
     if (next.keys) keys.render(next.keys);
     const off = next.testKeys === false;
     if ('testKeys' in next) { setTestKeys(!off); if (next.test) testKeys.render(next.test); }
@@ -480,7 +484,11 @@
     const r = radios(box, (t) => {
       const i = Array.prototype.indexOf.call(box.children, t);
       const pet = shown[i];
-      if (pet) update({ pet: pet.key || null });
+      if (pet) {
+        state.pet = pet.key || null;
+        renderFps();
+        update({ pet: pet.key || null });
+      }
     });
     // One Tab stop: the chosen tile if it is shown, else the first one.
     const chosenIndex = Math.max(0, shown.findIndex((p) => (p.key || null) === chosen));
@@ -509,12 +517,73 @@
         renderPets(res.pets, res.pet);
         const current = res.pets.find((p) => (p.key || null) === (res.pet || null)) || res.pets[0];
         showRadiusPet(current);
+        renderFps();
       }
     } finally {
       petRefresh.disabled = false;
       petRefresh.removeAttribute('aria-busy');
     }
   });
+
+  // Frame rate (#117): per-pet frames per second slider.
+  function currentPetDefaultFps() {
+    const key = state.pet || null;
+    const pet = (state.pets || []).find((p) => (p.key || null) === key);
+    return pet && Number.isInteger(pet.defaultFps) ? pet.defaultFps : 8;
+  }
+
+  function renderFps() {
+    const key = state.pet || ':builtin';
+    const defaultFps = currentPetDefaultFps();
+    const custom = state.petFps ? state.petFps[key] : undefined;
+    const v = Number.isInteger(custom) ? custom : defaultFps;
+    const slider = $('fps');
+    if (slider) {
+      slider.value = String(v);
+      slider.setAttribute('aria-valuetext', `${v} frames per second`);
+    }
+    const val = $('fps-val');
+    if (val) val.textContent = `${v} fps`;
+    const reset = $('fps-reset');
+    if (reset) reset.hidden = !Number.isInteger(custom);
+  }
+
+  (function () {
+    const slider = $('fps');
+    const reset = $('fps-reset');
+    if (!slider) return;
+    let saveTimer = 0;
+    const save = () => {
+      clearTimeout(saveTimer);
+      api.update({ petFps: { ...state.petFps } });
+    };
+    slider.addEventListener('input', () => {
+      const key = state.pet || ':builtin';
+      const v = +slider.value;
+      if (!state.petFps) state.petFps = {};
+      state.petFps[key] = v;
+      renderFps();
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(save, 150);
+    });
+    slider.addEventListener('change', () => {
+      clearTimeout(saveTimer);
+      save();
+    });
+    if (reset) {
+      reset.addEventListener('click', () => {
+        clearTimeout(saveTimer);
+        const key = state.pet || ':builtin';
+        if (state.petFps && key in state.petFps) {
+          const next = { ...state.petFps };
+          delete next[key];
+          state.petFps = next;
+          renderFps();
+          api.update({ petFps: next });
+        }
+      });
+    }
+  })();
 
   // The hover-radius setting: a range with a live preview. Dragging moves the ring at once and saves
   // on release (and on every step for the arrow keys), so the overlay follows without a round trip
