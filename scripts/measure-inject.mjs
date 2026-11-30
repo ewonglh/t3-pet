@@ -1,0 +1,111 @@
+// Drives a t3-pet instance that was started with --inspect=<port>, for scripts/measure-resources.ps1.
+// It evaluates a few fixed snippets in the main process (through the Node inspector) so a state can
+// be forced without the tray menu, the global hotkeys or the real T3 database. It never reads or
+// writes anything outside the running app, and it only talks to 127.0.0.1.
+//
+// Usage: node scripts/measure-inject.mjs <port> <action>
+// Actions: info | instrument | counters | state | sleep | working | move | stop-move | settings
+'use strict';
+
+const [, , portArg, action] = process.argv;
+const port = Number(portArg);
+if (!Number.isInteger(port) || !action) {
+  console.error('usage: node scripts/measure-inject.mjs <port> <action>');
+  process.exit(2);
+}
+
+// Each snippet is an async function body run in the main process. `ov()` is the overlay window.
+const PRE = `
+  const { BrowserWindow, ipcMain, screen } = process.mainModule.require('electron');
+  const ov = () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.getTitle() === 'T3 Pet');
+  const st = () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.getTitle() === 'T3 Pet settings');
+  const run = (code) => ov().webContents.executeJavaScript(code);
+`;
+
+const ACTIONS = {
+  // Which OS process hosts which window, so the script can tell the overlay renderer from the settings one.
+  info: `
+    const o = ov(), s = st();
+    return { overlay: o ? o.webContents.getOSProcessId() : null, settings: s ? s.webContents.getOSProcessId() : null,
+             bounds: o ? o.getBounds() : null, displays: screen.getAllDisplays().length };
+  `,
+  // Count requestAnimationFrame calls and pet.loop() calls in the overlay, so the frame rate is known.
+  instrument: `
+    return run(\`(() => {
+      if (window.__m) return 'already';
+      const m = (window.__m = { loops: 0, raf: 0 });
+      const raf = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) => { m.raf += 1; return raf(cb); };
+      const p = window.__pet, loop = p.loop.bind(p);
+      p.loop = (n) => { m.loops += 1; return loop(n); };
+      return 'ok';
+    })()\`);
+  `,
+  counters: `return run('JSON.stringify(window.__m || null)').then((s) => JSON.parse(s));`,
+  state: `
+    return run(\`(() => { const p = window.__pet; return { asleep: p.asleep, mode: p.mode, gravity: p.gravity, status: p.status.state,
+      hold: p.hold, paused: p.paused, chasing: p.chasing, hover: p.hover, raf: !!p.raf, timer: !!p.timer, moving: p.moving() }; })()\`);
+  `,
+  sleep: `ov().webContents.send('command', 'sleep'); return 'sent';`,
+  // The same payload shape main.js's statusView() sends for a working thread with a live card.
+  working: `
+    ov().webContents.send('status', { state: 'working', title: 'Add a T3 Code Screen Pet', key: 'measure:working',
+      live: { state: 'working', title: 'Add a T3 Code Screen Pet', thread: null, more: 0, subagents: 0, threads: [] }, canCommand: false });
+    return 'sent';
+  `,
+  // A pointer that keeps moving, sent over the same 'cursor' channel as pollCursor, at the same ~30 Hz.
+  // It stays in the upper half of the window, away from the pet, so the pill does not open.
+  move: `
+    if (globalThis.__moveTimer) clearInterval(globalThis.__moveTimer);
+    const o = ov(), b = o.getBounds(), t0 = Date.now();
+    globalThis.__moveTimer = setInterval(() => {
+      const t = (Date.now() - t0) / 1000;
+      const x = Math.round(b.width / 2 + (b.width / 2 - 200) * Math.sin(t / 3));
+      const y = Math.round(b.height * 0.4 + 80 * Math.sin(t / 1.7));
+      if (!o.isDestroyed()) o.webContents.send('cursor', { x, y });
+    }, 33);
+    return 'moving';
+  `,
+  'stop-move': `if (globalThis.__moveTimer) clearInterval(globalThis.__moveTimer); globalThis.__moveTimer = null; return 'stopped';`,
+  // Keeps the pet asleep for the whole run: the real pointer wakes it on any movement, so the sleep
+  // command is sent again every second. It costs one IPC message a second.
+  'keep-asleep': `
+    if (globalThis.__sleepTimer) clearInterval(globalThis.__sleepTimer);
+    const o = ov();
+    globalThis.__sleepTimer = setInterval(() => { if (!o.isDestroyed()) o.webContents.send('command', 'sleep'); }, 1000);
+    o.webContents.send('command', 'sleep');
+    return 'keeping asleep';
+  `,
+  // EXPERIMENTS, applied at run time only (nothing in src/ changes): the overlay loop on a timer at
+  // 60 or 30 frames a second instead of requestAnimationFrame at the display's rate. Used to size
+  // the fix in docs/performance.md.
+  cap60: `return run(\`(() => { const p = window.__pet; p.schedule = function () { if (this.raf || this.timer) return; this.timer = setTimeout(() => this.loop(performance.now()), 1000 / 60); }; p.kick(); return 'cap60'; })()\`);`,
+  cap30: `return run(\`(() => { const p = window.__pet; p.schedule = function () { if (this.raf || this.timer) return; this.timer = setTimeout(() => this.loop(performance.now()), 1000 / 30); }; p.kick(); return 'cap30'; })()\`);`,
+  // Closes the settings window the way its close button does, to see what is left running.
+  'settings-close': `ipcMain.emit('settings:close', { sender: st().webContents }); return 'closing';`,
+  // Opens the settings window the way the pill's gear does. focus() is made a no-op first, so the
+  // window cannot take the keyboard from whatever the person is doing.
+  settings: `
+    BrowserWindow.prototype.focus = function () {};
+    ipcMain.emit('open-menu', { sender: ov().webContents });
+    return 'opening';
+  `,
+};
+
+if (!(action in ACTIONS)) {
+  console.error(`unknown action "${action}"`);
+  process.exit(2);
+}
+
+const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+const ws = new WebSocket(targets[0].webSocketDebuggerUrl);
+await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(new Error('inspector connection failed')); });
+const expression = `(async () => { ${PRE} ${ACTIONS[action]} })()`;
+ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
+const reply = await new Promise((resolve) => { ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id === 1) resolve(d); }; });
+ws.close();
+if (reply.result && reply.result.exceptionDetails) {
+  console.error(JSON.stringify(reply.result.exceptionDetails.exception || reply.result.exceptionDetails));
+  process.exit(1);
+}
+console.log(JSON.stringify(reply.result.result.value));

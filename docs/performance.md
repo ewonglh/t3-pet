@@ -1,0 +1,203 @@
+# Performance: RAM and CPU (spike #127)
+
+Measured on 30/11/2026 on `main` at `891bbf2`, Windows 11, Electron 44.11.6. This is a note and a
+decision, not a fix. Each fix below is a separate issue.
+
+## Summary
+
+1. **The default setup burns 30 to 50% of one CPU core, all the time.** With gravity off (the default
+   since #140) the pet is always "moving", so the overlay redraws on every display refresh, even when
+   the pet is asleep. On a 240 Hz display that is 241 frames a second. Almost all of it is the GPU
+   process (about 27%) and the overlay renderer (about 14%). With gravity on, the same pet asleep uses
+   about 1%.
+2. **Active window mode costs about one more core.** Every poll starts `powershell.exe`, which
+   compiles C# with `csc.exe`: 0.66 to 0.71 CPU seconds per poll, 80 polls a minute. A single
+   long-lived PowerShell would cost about 1.5% instead.
+3. **Memory is not the problem.** About 300 MB private across four processes, whatever the state.
+   The settings window adds about 100 MB while open. The status database poll is below 1% either way.
+
+## How to measure
+
+Everything below can be repeated with the scripts in `scripts/`. They start their own t3-pet and never
+touch another one, and they never open the real T3 database.
+
+```powershell
+# one state: 20 s warm-up, then two 60 s windows
+pwsh scripts/measure-resources.ps1 -Name idle
+pwsh scripts/measure-resources.ps1 -Name asleep-float -Action keep-asleep
+pwsh scripts/measure-resources.ps1 -Name working -Action working
+pwsh scripts/measure-resources.ps1 -Name follow -Action move -SettingsJson '{"gravity":true,"follow":true}'
+pwsh scripts/measure-resources.ps1 -Name active-window -SettingsJson '{"display":"window"}' -WatchChildren
+pwsh scripts/measure-resources.ps1 -Name settings -Action settings
+
+# what a status poll costs (made-up data), and what one Active window poll costs
+node scripts/bench-status-poll.mjs --indexed
+pwsh scripts/measure-foreground-poll.ps1
+```
+
+What `measure-resources.ps1` does:
+
+- Starts `electron.exe` with `--user-data-dir` set to a throwaway folder, `T3_STATE_DB` pointing at a
+  file that does not exist (so the poller stays in demo mode and the real database is never opened),
+  `ELECTRON_RUN_AS_NODE` removed, and `--inspect=9334`.
+- Forces the state through the inspector (`scripts/measure-inject.mjs`) by sending the same IPC
+  messages the main process sends (`command: sleep`, `status`, `cursor`), so the tray, the global
+  hotkeys and the real mouse are not used. Settings go in the throwaway `settings.json`.
+- Finds its processes from the PID tree of the Electron it started. The overlay and settings
+  renderers are told apart with `webContents.getOSProcessId()`.
+- **CPU** is the change in each process's `TotalProcessorTime` over the window, divided by the wall
+  time, as a share of **one logical core** (100 = one core fully busy). This machine has 16, so 44%
+  is about 2.8% of the whole machine.
+- **RAM** is the working set and private bytes (`Process.WorkingSet64`, `PrivateMemorySize64`),
+  averaged over samples every 15 s.
+- **Frames** are counted by wrapping `requestAnimationFrame` and `PetController.loop` in the overlay.
+- The machine's total CPU load (`\Processor(_Total)\% Processor Time`) is sampled beside each
+  window, because other work on the machine moves the numbers.
+
+Things to know before comparing numbers:
+
+- The test machine had a 240 Hz display, a game and an emulator running, and other builds from other
+  agents. Machine load during the windows was 24 to 66% (table below). Each state was read twice;
+  where the two readings differ a lot, both are shown. Treat the numbers as good to roughly
+  plus or minus 10 points of CPU, not to the decimal.
+- Working set drifts with Windows trimming memory (the same idle state showed 410 MB in one batch and
+  540 MB in another). **Use private bytes to compare memory.**
+- The pet window appears on the screen for each run, and the overlay is on top for about 2.5 minutes
+  per state.
+- Short-lived child processes (the PowerShell polls) are not in the per-process table, because they
+  are gone before the next sample. They are measured separately, with a job object that counts every
+  process that ever ran in it (`measure-foreground-poll.ps1`).
+
+## Baseline
+
+Default settings unless the row says otherwise: gravity off (the pet floats), display `never`, follow
+off, 2.5 s idle pause, 1 s status poll, demo mode (no database). CPU is % of one core, two readings
+(run 1 / run 2). "Priv" is private bytes in MB, summed over all processes of the instance.
+
+| State | CPU (run 1 / run 2) | Priv MB | Machine CPU | Frames/s | Where the CPU goes (average of the two runs) |
+|---|---|---|---|---|---|
+| **Asleep**, nothing running (default, floating) | 28.0 / 39.9 | 297 | 30 / 34 % | 241 | GPU 23, renderer 10.5, main 0.2 |
+| **Idle**, 2.5 s pause (default) | 44.4 / 44.3 | 315 | 66 / 54 % | 242 | GPU 27, renderer 16, main 0.9 |
+| **Working**, live card shown | 47.7 / 43.0 | 316 | 48 / 57 % | 240 | GPU 28, renderer 15, main 1.9 |
+| **Follow cursor** on, pointer moving (gravity on, chasing) | 46.4 / 35.7 | 302 | 40 / 47 % | 241 | GPU 26, renderer 14, main 1.0 |
+| **Active window** display mode | 42.7 / 39.8 | 300 | 57 / 47 % | 241 | GPU 26, renderer 13, main 2.6; **PowerShell polls not included (see suspect 1)** |
+| *Reference:* pointer moving, floating, follow off | 35.0 / 41.8 | 302 | 37 / 36 % | 241 | GPU 25, renderer 12, main 0.9 |
+| *Reference:* idle, **gravity on** (walks the floor) | 1.5 / 4.6 | 296 | 39 / 37 % | 7 | GPU 1.1, renderer 1.1, main 0.9 |
+| *Reference:* asleep, **gravity on** | 1.1 / 1.2 | 296 | 30 / 34 % | 2.7 | GPU 0.6, renderer 0.3, main 0.2 |
+| *Reference:* settings window open (floating, idle) | 42.6 / 30.6 | 401 | 33 / 36 % | 241 | settings renderer 0 |
+
+Private bytes per process, the same in every state: main about 90 MB, GPU about 105 MB (150 MB with the
+settings window open), overlay renderer about 40 MB, network utility process about 65 MB. The settings
+renderer is about 48 MB.
+
+The first "asleep" reading I took (floating) was not valid: the real pointer moved and woke the pet,
+so the table uses a second run that sends the sleep command again every second (`keep-asleep`). The
+frame count is the same awake or asleep, which is the point of suspect 3.
+
+## The suspects
+
+### 1. Active window mode starts a new PowerShell for every poll: confirmed, and it is the most expensive thing in the app
+
+- `src/main/foreground-window.js` runs `execFile('powershell.exe', ['-NoProfile', ..., '-Command', SCRIPT])`.
+  `SCRIPT` calls `Add-Type -TypeDefinition`, which in Windows PowerShell 5.1 starts `csc.exe` and
+  `cvtres.exe` to compile the C# every time.
+- Measured with the main process in Active window mode: **80 and 79 `powershell.exe` children in two
+  60 s windows** (one about every 0.75 s). Each started at the 700 ms interval in `syncDisplay`, with no
+  guard against one still running.
+- Cost of one poll, with a job object around it (12 polls, two readings): **0.714 and 0.658 CPU
+  seconds, 0.60 s wall, 4 processes.** At 85 polls a minute that is **94 to 102% of one core**, on top of
+  everything in the baseline table. It does not show up in the Electron process table because the
+  children exit before they are sampled; the main process itself only rose from 0.9% to 2.6%.
+- It also runs while the pet is asleep, since `pollCursor` keeps calling `syncDisplay` every 250 ms
+  and the 700 ms gate is the only limit.
+- Experiment: one long-lived `powershell.exe` that compiles once and answers every 700 ms for 43 s
+  used **0.64 CPU seconds in total, 1.5% of one core** (60 polls answered, 3 processes ever).
+- The feature is off by default since #140, so only people who turn it on pay this.
+
+### 2. The cursor poll in the main process: partly confirmed, not worth fixing
+
+- `pollCursor` runs every 33 ms while awake and every 250 ms while asleep, so it slows down, it does
+  not stop. It sends to the renderer only when the pointer moved.
+- Main process CPU: about 0.9% awake, 0.1 to 0.2% asleep (all states in the table). Total cost of
+  the poll is about 0.7% of one core awake. It is not a reason to change anything.
+
+### 3. `requestAnimationFrame` at full rate: confirmed, and worse than suspected
+
+- It is not 60 fps. `requestAnimationFrame` runs at the display's refresh rate: **241 loops a second
+  on this 240 Hz display** (counted by wrapping `PetController.loop`).
+- `PetController.moving()` (`src/renderer/pet.js`) returns `true` for the whole of `mode === 'float'`,
+  and `schedule()` uses `requestAnimationFrame` whenever `moving()` is true. Gravity is off by default
+  (#140), so the default pet is always in float mode and never reaches the slow timer: not when idle,
+  not when the idle pause is resting, not when asleep. The bob and the drift are drawn every frame
+  even while the pet sleeps.
+- Gravity on works as the code comment says: idle 1.5 to 4.6%, asleep 1.1%, with 3 to 7 loops a second.
+  So the rest logic is fine; floating bypasses it.
+- Chasing the cursor with gravity on is also a full-rate loop: 36 to 46% on this display.
+- Experiment (applied at run time only, nothing in `src/` changed): the loop on a timer at a fixed rate.
+
+  | Floating, idle | CPU (run 1 / run 2) | Loops/s |
+  |---|---|---|
+  | `requestAnimationFrame` (today) | 44.4 / 44.3 | 241 |
+  | capped at 60 per second | 15.2 / 15.6 | 59 |
+  | capped at 30 per second | 9.4 / 8.8 | 29.5 |
+
+  The GPU process is most of it: 27 to 10 to 5.4%. On a 60 Hz display today's code should land near
+  the 60 per second row (not measured: there was no 60 Hz display to try).
+- The float motion is slow (a 3.2 s bob, a 24 s drift), so 30 per second should look the same.
+  Not checked by eye in this spike.
+
+### 4. Status poll interval and `node:sqlite` against the child process: not a problem
+
+- The default reader is `node:sqlite` in the main process (confirmed in the log line `reader:
+  node:sqlite in Electron`).
+- Benchmark of the same three calls a poll makes, on a made-up 30 MB database (300 threads, 3,000
+  runs, 30,000 messages), no indexes: 3.4 ms a poll, **0.34% of one core at 1 s**. With indexes 2.5 ms,
+  0.25%. A small database: 0.5 ms, 0.05%. The real database's size and indexes are not known (and not
+  read), so this is a range.
+- In Electron, with a made-up database, gravity on and the pet asleep: main process 0.8% against 0.2%
+  with no database, so about **0.6% of one core** for the 1 s poll. 5 s and 30 s would save at most
+  0.5 points.
+- The child-process fallback (`T3PET_SQLITE=child`) is about the same CPU (node 0.55%, main 0.16%) but
+  **adds a `node.exe` (26 MB private, 114 MB working set) and a `conhost.exe` (1.4 MB)**. The default is
+  the better one; the fallback is only for a build without `node:sqlite`.
+- Nothing to fix here. Poll interval changes are not worth an issue.
+
+### 5. The settings window: destroyed on close, costs RAM while open
+
+- `settings-window.js` sets `win = null` on `closed` and builds a new `BrowserWindow` on each open, so
+  it is destroyed, not hidden. Confirmed: after the window's close button path the settings renderer
+  process was gone from the tree.
+- While open: **about +100 MB private** (settings renderer 48 MB, GPU process +47 MB, main +5 MB),
+  and 0% CPU.
+- One reading 30 s after closing showed about 55 MB more private memory than before it was opened
+  (357 MB against 297 to 315 MB), in main, the overlay renderer and the GPU process. That is a single
+  run and I could not explain it; it may be Windows or Chromium not having returned memory yet.
+  Not confirmed.
+
+### 6. Base64 `data:` URL spritesheets, and Chromium features the overlay does not need: not measured
+
+- Pip's sheet is 41 KB (55 KB as base64), so the default run has nothing to measure. I did not load a
+  third-party sheet. By reading the code, a 2 MB sheet is held in main as a `Buffer` and as a base64
+  string (about 5 MB together), decoded once in the renderer, and `petTiles()` reads and encodes every
+  installed pet's sheet each time the settings window opens (`settings:get`). With 6 pets installed
+  (if all were listed) it did not show in the settings window's 48 MB. Worth a measurement with a real large pet before
+  changing anything.
+- The fixed cost is the processes: GPU about 105 MB and the network utility about 65 MB are 57% of the
+  private memory at rest. Electron starts both; I did not try to switch features off.
+
+## Proposed fixes, ranked by gain against effort
+
+| # | Fix | Expected gain (measured where noted) | Effort |
+|---|---|---|---|
+| 1 | Cap the pet loop: 30 fps for floating, 60 fps for drag, fall and chasing, never the display rate | Idle floating 44% to 9% at 30, 15% at 60 (measured). Follow cursor 36 to 46% to about 15%. Applies to every default user. | S: one change in `schedule()` |
+| 2 | Let a floating pet rest: asleep, held (pill open) or hovered switches to the slow timer, and the bob stops | Floating asleep from 28 to 40% towards the gravity-on figure of 1.1% (not yet measured with the change) | S to M: `moving()` and the bob in `render()` |
+| 3 | Active window: one long-lived PowerShell that compiles once; skip it while asleep; skip it when there is one display; do not start a poll while one is running | Active window mode from about 100% to about 1.5% of one core (measured). Only affects people who use that mode. | M |
+| 4 | Re-measure and look at memory: a real 2 MB pet sheet, and the 55 MB left after closing settings | Unknown. Could be 0, could be 50 MB. | S: measurement only |
+
+Do 1 and 2 first. They are small, they apply to every install, and together they take the default
+from about 44% to a few percent. Do 3 next, because it is the single largest cost, but it is behind a
+setting that is off by default. Leave the status poll, the cursor poll and the poll interval alone.
+
+Decision for the owner: **gravity off as the default (#140) is what made the default expensive.**
+Keeping it is fine once fixes 1 and 2 are in; until then, turning gravity on drops the pet from about
+44% to about 2% of one core.
