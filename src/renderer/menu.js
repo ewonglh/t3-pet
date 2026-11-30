@@ -71,6 +71,20 @@
     }
 
     // ---- drawing -----------------------------------------------------------------------
+    // Redraw the open menu from the host's current reading, keeping the row that had focus if it is
+    // still drawn (a live gravity change rebuilds the list without closing the menu, #108). Focus is
+    // only moved when the menu had it, so a rebuild while another window is in front does not steal
+    // the keyboard or fire the overlay's own outside-press handler.
+    refresh() {
+      const keep = this.focusId;
+      const hadFocus = this.el.contains(document.activeElement);
+      const rows = M.items(this.host.reading());
+      this.build(rows);
+      if (!hadFocus) return;
+      const i = rows.findIndex((r) => !r.sep && r.id === keep);
+      this.focus(i >= 0 ? i : 0);
+    }
+
     build(rows) {
       this.closeSub();
       this.rows = rows;
@@ -181,10 +195,11 @@
     }
 
     // Run one drawn row: the model says which id and pet key it carries, so a Switch pet row keeps
-    // its `pet:<key>` id and chooses that pet rather than falling through to "Pet it" (#107).
+    // its `pet:<key>` id and chooses that pet rather than falling through to "Pet it" (#107). The
+    // reading is sent along so a toggle flips the value the reader saw (#108).
     act(r) {
       const a = M.action(r);
-      if (a) this.host.act(a.id, a.petKey);
+      if (a) this.host.act(a.id, a.petKey, this.host.reading());
     }
 
     // ---- submenu (Switch pet) ----------------------------------------------------------

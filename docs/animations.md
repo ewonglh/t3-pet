@@ -44,6 +44,7 @@ Settings > Pet has a Gravity switch, on by default.
 - **On** is the behaviour above: the pet walks along the bottom of the window, falls if it is put in the air, and can be hurt by a hard landing or a wall.
 - **Off** is free 2D floating. The pet drifts slowly across the window and bobs up and down, in a middle band clear of the edges and the floor, so it never falls, lands or gets hurt. It uses the same rows as gravity on (idle, working, waiting, walking, and so on), so Pip and any Petdex pet look the same in both modes. Gaze still works: the floating pet looks at the pointer when it is idle. Dragging still works and lets the pet go back to floating; the pill, cards and sleeping work as before.
 - The pure motion (target point and bob) is in `src/shared/float.js`; the controller switches mode in `setGravity` and the float branch of `update`. Changing the setting applies at once, without a restart.
+- Following the cursor needs gravity (#108): the float branch returns before the ground branch, so a floating pet never walks to the pointer. Settings grey the Follow switch with a "Needs gravity." hint while gravity is off, and the right-click menu leaves out Pause/Resume following (and adds its own Gravity toggle). Turning gravity back on restores the saved follow choice; it is never cleared.
 
 ## Timing
 
