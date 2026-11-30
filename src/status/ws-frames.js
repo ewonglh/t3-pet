@@ -339,7 +339,13 @@ class ShellModel {
   }
 }
 
+// The subscribeShell payload. requestCompletionMarker asks the server to send `{ kind:
+// 'synchronized' }` once the snapshot is out; without it the marker never comes and the pet would
+// wait for it forever.
+const SUBSCRIBE_SHELL_INPUT = Object.freeze({ requestCompletionMarker: true });
+
 module.exports = {
+  SUBSCRIBE_SHELL_INPUT,
   PROTOCOL,
   TAGS,
   LIVE_STATUS,

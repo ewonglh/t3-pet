@@ -90,6 +90,7 @@ test('a token: connect, subscribe, and go live once the shell synchronises', asy
   const h = transport.last;
   assert.equal(h.frames[0]._tag, 'Request');
   assert.equal(h.frames[0].tag, 'orchestration.subscribeShell');
+  assert.equal(h.frames[0].payload.requestCompletionMarker, true, 'without it T3 Code never sends synchronized');
   assert.equal(src.connected, true);
   assert.equal(src.ready, false);
   h.push(snapshot([{ threadId: 'a', title: 'Work', status: 'running', activeRunId: 'r1' }]));
