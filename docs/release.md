@@ -103,7 +103,7 @@ Tried, one at a time:
   - `vk_swiftshader.dll` and `ffmpeg.dll`: software rendering and media; leave them.
   Together the first two would give about 45 MiB more. Revisit only if 321 MiB is still too much.
 
-The packaged app was started after the cut (`distwin-unpacked	3-pet.exe` with
+The packaged app was started after the cut (`dist\win-unpacked\t3-pet.exe` with
 `T3_STATE_DB` pointing at a missing file): Pip loaded, the log said `[t3] mode: demo`, and there
 was no stderr output.
 
