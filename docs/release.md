@@ -65,6 +65,48 @@ branch. It builds and uploads a workflow artifact, and makes no release.
 - Per-user install (no admin prompt), install folder can be chosen, Start menu shortcut. Uninstall
   from Windows Settings > Apps; it leaves `%APPDATA%\t3-pet` (settings and card marks) in place.
 
+## Installer size
+
+Measured on 30/11/2026 with Electron 44.11.6 and electron-builder 26.18.0 (sizes in MiB, as Windows
+shows them). The "about 367 MB" Windows asks for is the *installed* size; the `.exe` you download
+is smaller because it is compressed.
+
+| | Before | After |
+| --- | --- | --- |
+| Installer `.exe` | 114.8 | 106.5 |
+| Installed size (`dist/win-unpacked`) | 368.0 | 321.0 |
+| `locales/` | 48.3 (55 files) | 1.1 (2 files) |
+
+Where the space goes (before): Electron's own `t3-pet.exe` 234.9, `locales/` 48.3,
+`dxcompiler.dll` + `dxil.dll` 26.0, `LICENSES.chromium.html` 19.5, `resources.pak` 11.9,
+`icudtl.dat` 10.3, the software-rendering and shader libraries (`vk_swiftshader.dll`,
+`d3dcompiler_47.dll`, `vulkan-1.dll`) 10.7, `ffmpeg.dll` 3.0. Our own code and Pip are
+`resources/app.asar` (0.46) plus `app.asar.unpacked` (0.07): about 0.5 in total, with no runtime
+dependencies. So the size is the Electron runtime, not the app.
+
+Tried, one at a time:
+
+- **`electronLanguages: ["en-US", "en-GB"]`: applied, saves 47 MiB installed (8.7 MiB in the
+  installer).** The app's own text is English only. Trade-off: Chromium's built-in strings (the
+  right-click menu in a text field, native dialogs) show in English on a machine set to another
+  language. en-GB costs 0.6 MiB.
+- **Tighter `files` excludes: nothing to gain.** The package already holds only `src/`, two
+  CSS files and Pip.
+- **Compression and asar: nothing to gain.** `compression: "maximum"` gave an installer 2 bytes
+  different, and the asar is 0.46 MiB.
+- **Not applied, by choice:**
+  - `LICENSES.chromium.html` (19.5): it carries the third-party licence notices that Chromium's
+    terms expect a redistributed build to include.
+  - `dxcompiler.dll` and `dxil.dll` (26.0): as far as I know they are Chromium's WebGPU shader
+    compiler, which the pet does not use. I did not test removing them: it needs an `afterPack`
+    hook, is not a supported electron-builder option, and could break on an Electron upgrade.
+  - `vk_swiftshader.dll` and `ffmpeg.dll`: software rendering and media; leave them.
+  Together the first two would give about 45 MiB more. Revisit only if 321 MiB is still too much.
+
+The packaged app was started after the cut (`distwin-unpacked	3-pet.exe` with
+`T3_STATE_DB` pointing at a missing file): Pip loaded, the log said `[t3] mode: demo`, and there
+was no stderr output.
+
 ## Uninstall (for the README)
 
 Settings > Apps > Installed apps > t3-pet > Uninstall. To also remove the saved pet choice,
