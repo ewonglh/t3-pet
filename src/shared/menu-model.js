@@ -39,8 +39,8 @@
       if (it.sep) return { sep: true };
       if (it.id === 'follow') {
         return {
-          id: it.id, label: following ? 'Resume following' : 'Pause following',
-          icon: following ? 'play' : 'pause', toggle: true,
+          id: it.id, label: following ? 'Pause following' : 'Resume following',
+          icon: following ? 'pause' : 'play', toggle: true,
           // The tick lives on the item that turns the setting *on*, so it reads as the current value.
           checked: following,
         };
