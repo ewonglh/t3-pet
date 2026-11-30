@@ -188,9 +188,10 @@
       if (live && t.thread && this.canCommand) {
         const stop = mk('button', 'card__stop');
         stop.type = 'button';
-        stop.setAttribute('aria-label', `Stop ${t.title || 'this thread'}`);
         const stopping = this.pendingStop.has(t.thread);
-        stop.append(icon(stopping ? 'loader-circle' : 'square'), mk('span', 'card__stop-label', stopping ? 'Stopping…' : 'Stop'));
+        stop.setAttribute('aria-label', `${stopping ? 'Stopping' : 'Stop'} ${t.title || 'this thread'}`);
+        stop.title = stopping ? 'Stopping…' : 'Stop';
+        stop.append(icon(stopping ? 'loader-circle' : 'square'));
         stop.disabled = stopping;
         if (stopping) stop.classList.add('is-busy');
         li.append(stop);
