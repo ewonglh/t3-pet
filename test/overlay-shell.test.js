@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { nextState, newCardId, liveStartedWaiting, view, place, pillShift, chipSide, contains, reserveHeight, CHIP, GAP_CHIP } = require('../src/shared/overlay-shell');
+const { holdsPet, nextState, newCardId, liveStartedWaiting, view, place, pillShift, chipSide, contains, reserveHeight, CHIP, GAP_CHIP } = require('../src/shared/overlay-shell');
 
 // #101: open or closed is the user's choice, and it survives the pointer coming and going. The bell
 // toggles it; leaving folds a hovered pill away; an important update (wake) opens it.
@@ -224,4 +224,25 @@ test('pillShift: the shifted pill stays inside the shell box, so the shell hit t
     assert.ok(left >= p.left, 'pill starts at or right of the shell');
     assert.ok(left + PILL <= p.left + DECK, 'pill ends at or left of the shell edge');
   }
+});
+
+// #138: an open stack no longer folds when the pointer leaves (#101), so "the stack is open" cannot
+// be what keeps the pet still: with Follow cursor on, the pet would never walk again after a thread
+// finished. The pet is held only while the user is on the stack or the pet, or swiping a card.
+test('hold: an open stack holds the pet only while the pointer is on it', () => {
+  // The pointer is away from the pet and the shell: nothing holds it, whatever the state.
+  for (const state of ['idle', 'hovered', 'expanded']) {
+    assert.equal(holdsPet({ state, overPet: false, overShell: false, swiping: false }), false, state);
+  }
+  // On the pet or on the shell of an open stack or pill: held, so it does not walk off under the pointer.
+  assert.equal(holdsPet({ state: 'expanded', overPet: true, overShell: false, swiping: false }), true);
+  assert.equal(holdsPet({ state: 'expanded', overPet: false, overShell: true, swiping: false }), true);
+  assert.equal(holdsPet({ state: 'hovered', overPet: true, overShell: false, swiping: false }), true);
+  // Idle has no pill or stack to protect.
+  assert.equal(holdsPet({ state: 'idle', overPet: true, overShell: true, swiping: false }), false);
+});
+
+test('hold: a card swipe holds the pet even when the pointer is off the shell', () => {
+  assert.equal(holdsPet({ state: 'expanded', overPet: false, overShell: false, swiping: true }), true);
+  assert.equal(holdsPet({ state: 'idle', overPet: false, overShell: false, swiping: true }), true);
 });
