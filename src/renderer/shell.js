@@ -1,9 +1,10 @@
 // The pill and card stack that hang off the pet (see src/shared/overlay-shell.js for the states
 // and placement, and design/ for the look). Built with createElement only, never innerHTML.
 // The stack slot holds the cards (cards.js), or a short note when there are none. The pill sits
-// next to the pet and the stack grows beyond it. While a thread is running or a card is unread,
-// the pill stays up without hovering, and its bell shows the state: a spinner while working, an
-// amber alert while a thread waits on you. That replaces the speech bubble the pet used to draw.
+// next to the pet and the stack grows beyond it. The pill shows on hover and while the stack is open;
+// at rest only a small status dot near the pet says that a thread is running, waiting or unread
+// (#141). Once the pill is up, its bell shows the state: a spinner while working, an amber alert
+// while a thread waits on you. That replaces the speech bubble the pet used to draw.
 (function () {
   'use strict';
   const L = window.T3OverlayShell;
@@ -187,6 +188,17 @@
 
       this.el.append(this.pill, this.deck); // pill first: next to the pet (column-reverse above it)
       root.appendChild(this.el);
+
+      // The status dot (#141): what shows at rest instead of the pill. It lives in the root, not in
+      // the shell, because the shell is display: none at rest. It takes no pointer events and is
+      // hidden from assistive tech (aria-hidden): its meaning is the stage's aria-label.
+      this.dot = document.createElement('span');
+      this.dot.className = 't3-dot';
+      this.dot.setAttribute('aria-hidden', 'true');
+      root.appendChild(this.dot);
+      this.dotKey = ''; // kind and pulse as last drawn, so a frame that changes nothing writes nothing
+      this.dotOn = false;
+      this.stageLabel = '';
 
       this.openBtn.addEventListener('click', () => this.host.openApp());
       this.bellBtn.addEventListener('click', () => this.set('toggle'));
@@ -374,7 +386,11 @@
     }
 
     // The pet calls this after each frame it draws, so the shell follows it while it settles.
-    frame() { this.updateView(); if (this.view !== 'none') this.place(); }
+    frame() {
+      this.updateView();
+      if (this.view !== 'none') this.place();
+      else if (this.dotOn) this.placeDot();
+    }
 
     // ---- internals ---------------------------------------------------------------------
     // The pointer decides only the pill's hover and whether the shell takes clicks (#101). It never
@@ -407,7 +423,12 @@
       if (hold !== this.pet.hold) this.pet.setHold(hold);
     }
 
-    peek() { return !!(this.live || this.ending) || this.unread > 0; }
+    // What the status dot (and the stage's aria-label) should say: from the live card's state, which
+    // is still 'working' during the short handoff after a run ends, and the unread count.
+    dotModel() {
+      const live = this.live ? this.live.state : this.ending ? 'working' : '';
+      return L.restDot({ live, unread: this.unread });
+    }
 
     set(event) {
       const next = L.nextState(this.state, event);
@@ -429,14 +450,15 @@
       this.updateKeys();
     }
 
-    // What shows follows from the state, whether anything is running or unread, and dragging.
+    // What shows follows from the state and dragging; at rest only the status dot shows (#141).
     // The deck (the cards, with the chips beside them) is one row; shell.css fades and lifts it in
     // and out with transform and opacity only (#49). The pill itself is not animated: it appears at
     // once, so hovering is immediate and its buttons never move.
     updateView() {
       const drag = !!this.pet.drag;
-      const view = L.view(this.state, { peek: this.peek(), drag });
+      const view = L.view(this.state, { drag });
       this.el.dataset.drag = drag ? 'on' : 'off'; // CSS: the pill takes no clicks while carried
+      this.syncDot(view);
       if (view === this.view) return;
       this.view = view;
       this.el.dataset.view = view;
@@ -444,6 +466,39 @@
       if (view === 'none') { this.overShell = false; this.overStack = false; this.updateKeys(); }
       this.host.setClickable(this.overPet || (view !== 'none' && this.overShell));
       this.place();
+    }
+
+    // The status dot (#141): shown only at rest (no pill, no deck) and only when there is something
+    // to say. The stage carries the meaning in its aria-label, at rest or not, so a screen reader
+    // can always ask the pet how things stand. Writes only when something changed: this runs per frame.
+    syncDot(view) {
+      const m = this.dotModel();
+      const label = m ? m.label : '';
+      if (label !== this.stageLabel) {
+        this.stageLabel = label;
+        if (label) { this.pet.stage.setAttribute('role', 'img'); this.pet.stage.setAttribute('aria-label', `T3 Pet: ${label}`); }
+        else { this.pet.stage.removeAttribute('role'); this.pet.stage.removeAttribute('aria-label'); }
+      }
+      const on = !!m && view === 'none';
+      const key = on ? `${m.kind}${m.pulse ? ' pulse' : ''}` : '';
+      if (on !== this.dotOn) {
+        this.dotOn = on;
+        this.dot.dataset.on = on ? 'true' : 'false';
+        if (on) this.placeDot();
+      }
+      if (key === this.dotKey) return;
+      this.dotKey = key;
+      if (on) { this.dot.dataset.kind = m.kind; this.dot.dataset.pulse = m.pulse ? 'on' : 'off'; }
+    }
+
+    // Just above the pet's head, centred on it, and never off the top of the window. It follows the
+    // pet's steady box, so it does not jump while the pet hops in an animation.
+    placeDot() {
+      const b = this.pet.petBox(true);
+      const size = this.dot.offsetWidth || 10;
+      const x = (b.l + b.r) / 2 - size / 2;
+      const y = Math.max(2, b.t - size - 6);
+      this.dot.style.transform = `translate3d(${Math.round(x)}px,${Math.round(y)}px,0)`;
     }
 
     // The pet was put down (#60). The state was left alone while it was carried, so an open stack

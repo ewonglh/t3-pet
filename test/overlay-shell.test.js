@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { holdsPet, nextState, newCardId, liveStartedWaiting, view, place, pillShift, chipSide, contains, reserveHeight, replyBarEdge, CHIP, GAP_CHIP } = require('../src/shared/overlay-shell');
+const { holdsPet, nextState, newCardId, liveStartedWaiting, view, restDot, place, pillShift, chipSide, contains, reserveHeight, replyBarEdge, CHIP, GAP_CHIP } = require('../src/shared/overlay-shell');
 
 // #101: open or closed is the user's choice, and it survives the pointer coming and going. The bell
 // toggles it; leaving folds a hovered pill away; an important update (wake) opens it.
@@ -85,15 +85,51 @@ test('liveStartedWaiting: only a fresh switch to waiting counts', () => {
   assert.equal(liveStartedWaiting({ state: 'waiting', thread: 't1' }, { state: 'waiting', thread: 't1' }), false);
   assert.equal(liveStartedWaiting({ state: 'waiting', thread: 't1' }, null), false);
 });
-test('view: the pill shows at rest only when something is running or unread', () => {
+// #141: at rest the pill is hidden whatever is running or unread; the status dot (restDot) shows
+// that instead. The pill shows on hover, the deck while expanded, and the pill while carried.
+test('view: at rest nothing shows, even with a thread running or unread (#141)', () => {
   assert.equal(view('idle'), 'none');
-  assert.equal(view('idle', { peek: true }), 'pill');
-  assert.equal(view('idle', { peek: true, drag: true }), 'pill');
+  // A caller that still passes `peek` gets no pill: it no longer exists.
+  assert.equal(view('idle', { peek: true }), 'none');
+});
+
+test('view: hover shows the pill, expanded the deck, and being carried the pill', () => {
+  assert.equal(view('hovered'), 'pill');
   assert.equal(view('hovered', { peek: true }), 'pill');
   assert.equal(view('expanded'), 'deck');
   assert.equal(view('expanded', { drag: true }), 'pill');
   assert.equal(view('idle', { drag: true }), 'pill');
   assert.equal(view('hovered', { drag: true }), 'pill');
+});
+
+test('view: a wake opens the deck from rest, and the bell closing it leaves the pet bare once the pointer is gone', () => {
+  assert.equal(view(nextState('idle', 'wake')), 'deck');
+  assert.equal(view(nextState('expanded', 'toggle')), 'pill'); // closed with the pointer still on it
+  assert.equal(view(nextState(nextState('expanded', 'toggle'), 'leave')), 'none');
+});
+
+// #141: the dot at rest. Nothing to say, no dot; otherwise a kind (colour), whether it pulses, and
+// the words for the stage's aria-label.
+test('restDot: no dot when nothing is running, waiting or unread', () => {
+  assert.equal(restDot(), null);
+  assert.equal(restDot({ live: '', unread: 0 }), null);
+  assert.equal(restDot({ live: 'idle', unread: -3 }), null);
+});
+
+test('restDot: unread shows a still accent dot labelled with the count', () => {
+  assert.deepEqual(restDot({ unread: 2 }), { kind: 'unread', pulse: false, label: '2 unread' });
+  assert.equal(restDot({ unread: 1 }).label, '1 unread');
+  assert.equal(restDot({ unread: 150 }).label, '99+ unread');
+});
+
+test('restDot: working pulses, and still says so when there is also something unread', () => {
+  assert.deepEqual(restDot({ live: 'working' }), { kind: 'working', pulse: true, label: 'Working' });
+  assert.deepEqual(restDot({ live: 'working', unread: 3 }), { kind: 'unread', pulse: true, label: 'Working, 3 unread' });
+});
+
+test('restDot: a thread waiting on you keeps an amber dot, still', () => {
+  assert.deepEqual(restDot({ live: 'waiting' }), { kind: 'waiting', pulse: false, label: 'Needs your input' });
+  assert.deepEqual(restDot({ live: 'waiting', unread: 1 }), { kind: 'waiting', pulse: false, label: 'Needs your input, 1 unread' });
 });
 
 const screen = { w: 1920, h: 1040 };

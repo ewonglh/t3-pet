@@ -5,8 +5,9 @@
 // expanding never makes it jump to the other side.
 //
 // The pill sits next to the pet and the stack grows beyond it, so the pill does not move when the
-// stack opens. When something is running or unread ("peek"), the pill shows at rest (its bell
-// shows the state).
+// stack opens. At rest the pill is hidden (#141); when something is running, waiting or unread, a
+// small status dot near the pet says so instead (restDot), and the bell shows the state once the
+// pill is up.
 //
 // Open or closed is the user's choice (#101). The bell toggles it, and that choice survives the
 // pointer leaving and coming back: a closed stack never opens on a hover, and an open one stays
@@ -76,14 +77,34 @@
     return state !== 'idle' && !!(overPet || overShell);
   }
 
-  // What to draw: 'none' (pet alone), 'pill', or 'deck' (pill plus stack). The pill stays up at
-  // rest while something is running or unread. While the pet is carried (#60) only the pill shows,
-  // and it follows the pet; the cards stay hidden, so a carried pet is never covered by them.
-  function view(state, { peek = false, drag = false } = {}) {
+  // What to draw: 'none' (pet alone), 'pill', or 'deck' (pill plus stack). At rest the pill is
+  // hidden whatever is running or unread (#141): the status dot (restDot) says so instead, and the
+  // pill comes up with the pointer. The deck shows only while expanded (the bell, or a wake).
+  // While the pet is carried (#60) only the pill shows, and it follows the pet; the cards stay
+  // hidden, so a carried pet is never covered by them.
+  function view(state, { drag = false } = {}) {
     if (drag) return 'pill';
     if (state === 'expanded') return 'deck';
     if (state === 'hovered') return 'pill';
-    return peek ? 'pill' : 'none';
+    return 'none';
+  }
+
+  // #141: the small dot shown near the pet at rest, in place of the pill. `live` is the live card's
+  // state ('working', 'waiting' or ''), `unread` the number of unread cards. Returns null when there
+  // is nothing to show, else { kind, pulse, label }: kind picks the colour ('waiting' amber, 'unread'
+  // and 'working' the accent), pulse is whether it breathes (a working thread; reduced motion turns
+  // it off in CSS), and label is the plain-words meaning for the
+  // stage's aria-label, such as "2 unread" or "Working, 1 unread". A thread waiting on you keeps a
+  // signal, as the pill's amber bell used to give it at rest.
+  function restDot({ live = '', unread = 0 } = {}) {
+    const n = Math.max(0, unread | 0);
+    const waiting = live === 'waiting', working = live === 'working';
+    if (!waiting && !working && !n) return null;
+    const parts = [];
+    if (waiting) parts.push('Needs your input');
+    else if (working) parts.push('Working');
+    if (n) parts.push(`${n > 99 ? '99+' : n} unread`);
+    return { kind: waiting ? 'waiting' : n ? 'unread' : 'working', pulse: working, label: parts.join(', ') };
   }
 
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -145,5 +166,5 @@
     return side === 'above' ? 'above' : 'below';
   }
 
-  return { STATES, GAP, MARGIN, LEAVE_MS, CHIP, GAP_CHIP, nextState, newCardId, liveStartedWaiting, holdsPet, view, place, pillShift, chipSide, contains, reserveHeight, replyBarEdge };
+  return { STATES, GAP, MARGIN, LEAVE_MS, CHIP, GAP_CHIP, nextState, newCardId, liveStartedWaiting, holdsPet, view, restDot, place, pillShift, chipSide, contains, reserveHeight, replyBarEdge };
 });

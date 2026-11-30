@@ -130,6 +130,30 @@
 :root[data-motion="reduce"] .card__stop { transition: none; }
 :root[data-motion="reduce"] .card__stop.is-busy .icon { animation: none; }
 
+/* The status dot (#141): what shows at rest, instead of the pill. shell.js places it just above the
+   pet's head with a transform, and sets data-on, data-kind (unread, working, waiting) and data-pulse.
+   It takes no pointer events and is aria-hidden: the stage's aria-label carries the meaning. A halo
+   in the pill's own surface keeps it readable on any wallpaper, light or dark. Working breathes
+   slowly; with reduced motion it holds still and turns into a ring, so it still differs from unread. */
+.t3-dot {
+  position: fixed; left: 0; top: 0; z-index: 4; box-sizing: border-box;
+  width: 10px; height: 10px; border-radius: 50%; pointer-events: none;
+  background: var(--accent-glass);
+  box-shadow: 0 0 0 2px var(--popover), 0 2px 6px rgb(0 0 0 / 30%);
+  opacity: 0; visibility: hidden;
+  transition: opacity var(--dur-fade) linear, visibility 0s linear var(--dur-fade);
+}
+.t3-dot[data-on="true"] { opacity: 1; visibility: visible; transition: opacity var(--dur-fade) linear; }
+.t3-dot[data-kind="waiting"] { background: var(--waiting-foreground); }
+.t3-dot[data-on="true"][data-pulse="on"] { animation: dot-pulse 2.4s ease-in-out infinite; }
+@keyframes dot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) {
+  .t3-dot { transition: none; }
+  .t3-dot[data-on="true"][data-pulse="on"] { animation: none; background: var(--popover); box-shadow: 0 0 0 2px var(--accent-glass), 0 2px 6px rgb(0 0 0 / 30%); }
+}
+:root[data-motion="reduce"] .t3-dot { transition: none; }
+:root[data-motion="reduce"] .t3-dot[data-on="true"][data-pulse="on"] { animation: none; background: var(--popover); box-shadow: 0 0 0 2px var(--accent-glass), 0 2px 6px rgb(0 0 0 / 30%); }
+
 /* The follow-up bar (#137): its own pill, as wide as the card and one line tall, directly beyond the
    front card: below it when the shell is below the pet, above it when the shell is above (shell.js
    sets data-bar on the stack slot from replyBarEdge). It overlaps the cards peeking out behind the
