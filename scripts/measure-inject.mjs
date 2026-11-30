@@ -38,6 +38,12 @@ const ACTIONS = {
       window.requestAnimationFrame = (cb) => { m.raf += 1; return raf(cb); };
       const p = window.__pet, loop = p.loop.bind(p);
       p.loop = (n) => { m.loops += 1; return loop(n); };
+      // Mute the real pointer: on a machine in use it moves, wakes the pet and kicks the loop, which
+      // makes the states unrepeatable. Only the 'move' action below reaches the pet (m.allow).
+      const pointer = p.pointer.bind(p);
+      m.allow = false;
+      p.pointer = (x, y) => { if (m.allow) pointer(x, y); };
+      m.pointer = pointer;
       return 'ok';
     })()\`);
   `,
@@ -53,8 +59,9 @@ const ACTIONS = {
       live: { state: 'working', title: 'Add a T3 Code Screen Pet', thread: null, more: 0, subagents: 0, threads: [] }, canCommand: false });
     return 'sent';
   `,
-  // A pointer that keeps moving, sent over the same 'cursor' channel as pollCursor, at the same ~30 Hz.
-  // It stays in the upper half of the window, away from the pet, so the pill does not open.
+  // A pointer that keeps moving, at the same ~30 Hz as pollCursor, straight into the pet's pointer()
+  // (the real pointer is muted by 'instrument'). It stays in the upper half of the window, away from
+  // the pet, so the pill does not open.
   move: `
     if (globalThis.__moveTimer) clearInterval(globalThis.__moveTimer);
     const o = ov(), b = o.getBounds(), t0 = Date.now();
@@ -62,7 +69,7 @@ const ACTIONS = {
       const t = (Date.now() - t0) / 1000;
       const x = Math.round(b.width / 2 + (b.width / 2 - 200) * Math.sin(t / 3));
       const y = Math.round(b.height * 0.4 + 80 * Math.sin(t / 1.7));
-      if (!o.isDestroyed()) o.webContents.send('cursor', { x, y });
+      if (!o.isDestroyed()) o.webContents.executeJavaScript('(() => { const m = window.__m; m.allow = true; window.__pet.pointer(' + x + ', ' + y + '); m.allow = false; })()').catch(() => {});
     }, 33);
     return 'moving';
   `,
