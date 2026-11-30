@@ -597,7 +597,7 @@
     }
   })();
 
-  // Idle pause (#118): one global slider, 0 s to 10 s in half-second steps. 0 s means no pause. The
+  // Animation pause (#118, #139): one global slider, 0 s to 10 s in half-second steps. 0 s means no pause. The
   // reset button shows only when the value is not the default (2.5 s).
   const IDLE_DEFAULT_MS = 2500;
   function renderIdlePause(ms) {

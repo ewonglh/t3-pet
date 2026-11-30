@@ -55,7 +55,7 @@
     return Math.max(1, frames) / (valid(fps) ? fps : DEFAULT_FPS);
   }
 
-  // Idle pause (#118): how long idle and sleep rest on frame 0 between plays of their row.
+  // Animation pause (#118, #139): how long stationary loops (idle, sleep, working, waiting, error) rest on frame 0 between plays of their row.
   // 0 means no pause, so the row loops as before.
   const IDLE_DELAY_MIN = 0;
   const IDLE_DELAY_MAX = 10000;
@@ -70,7 +70,7 @@
     return Math.round(clamped / IDLE_DELAY_STEP) * IDLE_DELAY_STEP;
   }
 
-  // Where an idle or sleep animation is, t seconds into its clock. It plays frames 0 to frames-1 once at
+  // Where a stationary-loop animation is, t seconds into its clock. It plays frames 0 to frames-1 once at
   // fps, then rests on frame 0 for delayMs, then repeats. Returns { col, resting, waitMs }: the
   // column to draw, whether it is in the pause, and ms until the next frame change. With no delay
   // it is the plain loop and never rests.
