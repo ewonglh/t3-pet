@@ -32,22 +32,20 @@
     ouch: 'failed',
   };
 
-  // What an animation does with the pet's body, for the idle pause (#118). Every name in ROW_FOR has
-  // exactly one kind (enforced in test/pet-rows.test.js):
-  //   idle    a resting loop (idle and sleep only). It plays its row once, rests on frame 0 for the
-  //           idle pause, repeats.
-  //   loop    a stationary loop that shows the pet is busy (working, waiting, error). It loops with no
-  //           pause, so a busy pet always looks busy.
+  // What an animation does with the pet's body, for the animation pause (#118, #139). Every name in
+  // ROW_FOR has exactly one kind (enforced in test/pet-rows.test.js):
+  //   idle    a stationary loop (idle, sleep, working, waiting, error). It plays its row once, rests
+  //           on frame 0 for the animation pause, repeats. Never a pause before the first play.
   //   move    continuous movement or being carried. It loops with no pause.
   //   oneshot a bounded reaction. It plays its row once and the controller moves on.
   const ANIM_KIND = {
     idle: 'idle', sleep: 'idle',
-    working: 'loop', waiting: 'loop', error: 'loop',
+    working: 'idle', waiting: 'idle', error: 'idle',
     walk: 'move', run: 'move', picked: 'move', fall: 'move',
     land: 'oneshot', petted: 'oneshot', wake: 'oneshot', hurt: 'oneshot', dizzy: 'oneshot', ouch: 'oneshot', done: 'oneshot',
   };
 
-  // Unknown names are not idle: they play idle's row, but never pause.
+  // Stationary loops pause between plays. Unknown names are not idle: they play idle's row, but never pause.
   function isIdleAnim(anim) {
     return ANIM_KIND[anim] === 'idle';
   }

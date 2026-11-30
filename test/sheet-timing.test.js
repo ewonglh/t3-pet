@@ -121,6 +121,14 @@ test('idleCycle plays the row once, rests on frame 0, then repeats (#118)', () =
   assert.equal(at(6.51).col, 2, 'cycles keep repeating');
 });
 
+test('idleCycle starts on frame 0 and is not resting at t = 0, so the pause comes between plays only (#139)', () => {
+  for (const [frames, fps, delay] of [[4, 4, 2000], [6, 8, 2500], [1, 8, 10000], [8, 12, 500]]) {
+    const c = idleCycle(0, frames, fps, delay);
+    assert.deepEqual([c.col, c.resting], [0, false], `${frames} frames at ${fps} fps, ${delay} ms pause`);
+    assert.ok(c.waitMs > 0, 'it plays frame 0 before anything else');
+  }
+});
+
 test('idleCycle with no pause is the plain loop and never rests (#118)', () => {
   for (const delay of [0, -100, NaN, undefined]) {
     for (let k = 0; k < 80; k++) {
