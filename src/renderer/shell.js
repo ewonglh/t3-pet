@@ -231,6 +231,7 @@
     petHover(on) { this.overPet = !!on; this.update(); }
 
     pointer(x, y) {
+      this.lastPt = { x, y }; // so recheck() can ask again without the pointer moving
       // A swipe can carry the pointer off the shell; the window must stay clickable for the
       // release, so the shell keeps the leave timer from firing and does not close mid-drag (#58).
       if (this.cardSwiping) return;
@@ -240,6 +241,13 @@
       // The keys are live only over the open stack (pet, pill or cards), never over the bare pill.
       const overStack = this.state === 'expanded' && (this.overShell || this.overPet);
       if (overStack !== this.overStack) { this.overStack = overStack; this.updateKeys(); }
+    }
+
+    // The pointer has not moved, but something under it has just started to hide, which the pointer
+    // alone would not report until it next moved (the cursor poll only sends changes). Ask again, so a
+    // fading element stops taking the pointer from the moment it starts to hide (#150).
+    recheck() {
+      if (this.lastPt) this.pointer(this.lastPt.x, this.lastPt.y);
     }
 
     // A card is being dragged sideways (#58). While it is, the window stays clickable (the pointer
@@ -293,6 +301,7 @@
     // again so the window is clickable only if the pointer is over the pet or the shell.
     replyFocus(on) {
       this.host.replyFocus(on);
+      this.recheck(); // a bar that is fading out no longer counts as under the pointer (#150)
       this.updateKeys();
       this.syncHold(); // typing with the pointer elsewhere must not let the pet walk off with the bar
       if (!on) this.update();
