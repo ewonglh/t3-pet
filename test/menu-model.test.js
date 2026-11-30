@@ -5,13 +5,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const M = require('../src/shared/menu-model');
 
-test('menu: seven items in the mockup order, with two separators', () => {
+test('menu: the items in the mockup order, with separators (gravity on)', () => {
   const rows = M.items();
   assert.deepEqual(rows.filter((r) => !r.sep).map((r) => r.id),
-    ['open-app', 'mark-all-read', 'pet', 'follow', 'pet-menu', 'settings', 'quit']);
-  assert.equal(rows.filter((r) => r.sep).length, 3); // after Mark all read, after Pause, before Settings/Quit
+    ['open-app', 'mark-all-read', 'pet', 'follow', 'gravity', 'pet-menu', 'settings', 'quit']);
+  assert.equal(rows.filter((r) => r.sep).length, 3); // after Mark all read, after Gravity, before Settings/Quit
   assert.deepEqual(rows.map((r) => !!r.sep),
-    [false, false, true, false, false, true, false, true, false, false]);
+    [false, false, true, false, false, false, true, false, true, false, false]);
 });
 
 test('menu: every item has an icon and a label; separators have neither', () => {
@@ -27,6 +27,26 @@ test('menu: Pause following flips to Resume, its icon and tick follow the settin
   assert.deepEqual([off.label, off.icon, off.checked], ['Pause following', 'pause', false]);
   const on = M.items({ following: true }).find((r) => r.id === 'follow');
   assert.deepEqual([on.label, on.icon, on.checked], ['Resume following', 'play', true]);
+});
+
+test('menu: Gravity is on and says which way it will go', () => {
+  const on = M.items({ gravity: true }).find((r) => r.id === 'gravity');
+  assert.deepEqual([on.label, on.icon, on.checked], ['Turn gravity off', 'arrow-down', true]);
+  const off = M.items({ gravity: false }).find((r) => r.id === 'gravity');
+  assert.deepEqual([off.label, off.icon, off.checked], ['Turn gravity on', 'arrow-up', false]);
+});
+
+test('menu: Pause following is shown only while gravity is on (#108)', () => {
+  const ids = (g) => M.items({ gravity: g }).filter((r) => !r.sep).map((r) => r.id);
+  assert.ok(ids(true).includes('follow'));
+  assert.ok(!ids(false).includes('follow'));
+  // Gravity itself stays, so the item can be turned back on from the menu.
+  assert.ok(ids(false).includes('gravity'));
+  // Leaving follow out must not leave two separators in a row.
+  for (const g of [true, false]) {
+    const rows = M.items({ gravity: g });
+    rows.forEach((r, i) => { if (r.sep) assert.ok(!(rows[i - 1] && rows[i - 1].sep), `double separator at ${i}, gravity ${g}`); });
+  }
 });
 
 test('menu: Mark all read shows the unread count as a hint, and none at zero', () => {

@@ -184,6 +184,9 @@
     if ('gravity' in next) {
       state.gravity = next.gravity !== false;
       $('gravity').setAttribute('aria-checked', String(state.gravity));
+      // Following needs gravity: with gravity off the pet floats and never walks (#108). The switch
+      // is greyed with a short hint, and the saved follow value is left as it is.
+      renderFollowEnabled(state.gravity);
     }
     if ('display' in next) renderDisplay(next.display);
     if ('pairing' in next) renderPairing(next.pairing);
@@ -237,6 +240,19 @@
     return next;
   }
 
+  // Following needs gravity (#108). With gravity off the Follow switch is disabled and greyed (the
+  // `button:disabled` rule dims it), and its hint says why in a short, plain sentence. The saved
+  // value is not touched: the switch keeps showing it, so turning gravity back on restores the choice.
+  const FOLLOW_HINT = 'The pet walks to the pointer.';
+  const FOLLOW_NEEDS_GRAVITY = 'Needs gravity.';
+  function renderFollowEnabled(gravity) {
+    const box = $('follow');
+    box.disabled = !gravity;
+    box.setAttribute('aria-disabled', String(!gravity));
+    const hint = $('follow-hint');
+    if (hint) hint.textContent = gravity ? FOLLOW_HINT : `${FOLLOW_HINT} ${FOLLOW_NEEDS_GRAVITY}`;
+  }
+
   function setFollow(on) {
     state.follow = !!on;
     $('follow').setAttribute('aria-checked', String(state.follow));
@@ -245,10 +261,12 @@
   $('follow').addEventListener('click', () => setFollow(!state.follow));
   // Enter and Space on a role="switch" go through click, so only the click handler is needed.
 
-  // Gravity (#37), in the Pet pane. On walks and falls; off floats. Applies at once.
+  // Gravity (#37), in the Pet pane. On walks and falls; off floats. Applies at once, and greys out
+  // the Follow switch while it is off (#108).
   $('gravity').addEventListener('click', () => {
     state.gravity = !state.gravity;
     $('gravity').setAttribute('aria-checked', String(state.gravity));
+    renderFollowEnabled(state.gravity);
     api.update({ gravity: state.gravity });
   });
 

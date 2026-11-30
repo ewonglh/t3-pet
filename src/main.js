@@ -254,7 +254,10 @@ function updateTray() {
     { label: source, enabled: false },
     { type: 'separator' },
     { label: 'Settings', click: () => openSettingsWindow({ focus: false }) },
-    { label: 'Follow cursor', type: 'checkbox', checked: following, click: (i) => setFollowing(i.checked) },
+    // Following needs gravity (the pet must walk the floor), so the Follow cursor item is shown only
+    // while gravity is on, as in the right-click menu (#108). Gravity is its own checkbox.
+    ...(settings.gravity ? [{ label: 'Follow cursor', type: 'checkbox', checked: following, click: (i) => setFollowing(i.checked) }] : []),
+    { label: 'Gravity', type: 'checkbox', checked: settings.gravity, click: (i) => setGravity(i.checked) },
     {
       label: 'Display',
       submenu: [
@@ -533,6 +536,21 @@ function setFollowing(on) {
   if (settingsWin) settingsWin.sendState();
 }
 
+// Gravity (#37, and the menu item in #108). On, the pet walks the floor and can follow the cursor;
+// off, it floats and following does nothing. Applies at once without a restart: the renderer
+// switches to floating or back. The saved follow value is left alone, so turning gravity back on
+// restores the follow choice the user had. The tray, the overlay menu and the settings window all
+// come here. It sets the value rather than flipping it, so every caller passes what it means; the
+// settings patch assigns the same value to `settings` first, so this may see no change.
+function setGravity(on) {
+  settings = { ...settings, gravity: !!on };
+  send('settings', { gravity: settings.gravity });
+  saveSettings('gravity choice');
+  updateTray();
+  if (settingsWin) settingsWin.sendState();
+  refreshOverlayMenu();
+}
+
 // ---- theme --------------------------------------------------------------------------------
 // Light, Dark or Match system (#19), chosen in settings (Appearance). Colours live in
 // design/tokens.css; this process resolves the choice (Match system follows Electron's
@@ -642,18 +660,22 @@ function updateSettings(patch) {
     next.theme = patch.theme;
     retheme = true;
   }
-  // Gravity (#37) applies at once, without a restart: the renderer switches to floating or back.
-  if ('gravity' in patch && typeof patch.gravity === 'boolean' && patch.gravity !== next.gravity) {
-    next.gravity = patch.gravity;
-    send('settings', { gravity: next.gravity });
-  }
+  // Gravity (#37, #108) applies at once, without a restart: the renderer switches to floating or
+  // back, and an open right-click menu drops or restores its Pause item. Only call the setter when
+  // the value really changed, so saving an unrelated setting does not resend it.
+  const gravityChanged = 'gravity' in patch && typeof patch.gravity === 'boolean' && patch.gravity !== settings.gravity;
   // The display to follow (#62) applies at once.
   if ('display' in patch && displayFollow.MODES.includes(patch.display) && patch.display !== next.display) {
     next.display = patch.display;
     displayChanged = true;
   }
+  // Gravity is applied by setGravity below (after the save), so `next` carries it through for the
+  // settings window's own state and the saved file.
+  if ('gravity' in patch && typeof patch.gravity === 'boolean') next.gravity = patch.gravity;
   settings = next;
   saveSettings('settings');
+  // Gravity goes through the one setter the tray and the overlay menu use, so all three agree.
+  if (gravityChanged) setGravity(next.gravity);
   if (displayChanged) setDisplayFollow(next.display);
   if (retheme) pushTheme();
   if (rebind) rebindKeys(); else updateTray();
@@ -691,6 +713,7 @@ function openSettingsWindow({ focus = true } = {}) {
 const menuActions = createMenuActions({
   openApp,
   setFollowing,
+  setGravity,
   pet: () => send('command', 'pet'),
   markAllRead,
   choosePet,
@@ -698,10 +721,17 @@ const menuActions = createMenuActions({
   quit: () => app.quit(),
 });
 
-// The renderer reads these when it opens the menu: the two items whose text follows the state, and
-// the pets for the Switch pet submenu. Nothing secret: names and keys only, as the tray shows them.
+// The renderer reads these when it opens the menu: the items whose text or presence follows the
+// state (following and gravity), and the pets for the Switch pet submenu. Nothing secret: names and
+// keys only, as the tray shows them.
 function menuReading() {
-  return { following, unread: cards ? cards.unread() : 0, pets: installedPets.map((p) => ({ key: p.key, name: p.name })), petKey: chosenKey };
+  return { following, gravity: settings.gravity, unread: cards ? cards.unread() : 0, pets: installedPets.map((p) => ({ key: p.key, name: p.name })), petKey: chosenKey };
+}
+// Gravity can change while the overlay menu is open (from it, or from Settings): rebuild the open
+// menu in place so the Pause item and the Gravity label appear or disappear at once (#108).
+function refreshOverlayMenu() {
+  if (!menuOpen) return;
+  send('menu', { open: true, refresh: true, ...menuReading() });
 }
 function openOverlayMenu(at) {
   if (!win || win.isDestroyed()) return;
@@ -768,9 +798,10 @@ ipcMain.on('menu-open', (e, at) => {
 });
 ipcMain.on('menu-pick', (e, msg) => {
   if (!win || e.sender !== win.webContents || !msg) return;
-  const pick = { id: msg.id, petKey: msg.petKey, following };
+  // The toggle state the renderer read when it drew the row, so a click flips what the reader saw.
+  const state = { following: msg.state ? msg.state.following === true : following, gravity: msg.state ? msg.state.gravity !== false : settings.gravity };
   closeOverlayMenu('pick'); // take the menu down before the action opens a window or quits
-  menuActions(msg.id, msg.petKey, pick);
+  menuActions(msg.id, msg.petKey, state);
 });
 ipcMain.on('menu-close', (e, reason) => {
   if (win && e.sender === win.webContents) closeOverlayMenu(String(reason || 'close'));

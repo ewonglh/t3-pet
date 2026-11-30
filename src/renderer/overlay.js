@@ -40,14 +40,15 @@
   window.__pet = pet; // handle for scripted demos and the offscreen harness (see preview.html)
 
   // The right-click menu (#28). The main process makes the window clickable and focused and sends
-  // menu: { open: true, x, y, following, unread, pets, petKey }; the menu draws itself at (x, y). It
-  // closes itself on Escape, an outside click or an item; it reports that back, and the main process
-  // takes the pointer and the keyboard back. Menu mouse events go up as the running count, so the
-  // main process knows when the pointer leaves the menu's window entirely and closes it.
-  let reading = { following: false, unread: 0, pets: [], petKey: null };
+  // menu: { open: true, x, y, following, gravity, unread, pets, petKey }; the menu draws itself at
+  // (x, y). It closes itself on Escape, an outside click or an item; it reports that back, and the
+  // main process takes the pointer and the keyboard back. Menu mouse events go up as the running
+  // count, so the main process knows when the pointer leaves the menu's window entirely and closes
+  // it. A menu that is already open is rebuilt in place when gravity changes underneath it (#108).
+  let reading = { following: false, gravity: true, unread: 0, pets: [], petKey: null };
   const menu = new window.T3Menu({
     reading() { return reading; },
-    act(id, petKey) { api.menuPick(id, petKey); },
+    act(id, petKey) { api.menuPick(id, petKey, reading); },
     close(reason) { api.menuClose(reason); },
   });
   api.on('menu', (m) => {
@@ -55,8 +56,10 @@
     // The main process put the window back to click-through; forget our clickable state so the
     // next pointer move under the pet or shell arms it again (setClickable only sends a change).
     if (!m.open) { menu.close('remote'); clickable = false; return; }
-    reading = { following: m.following, unread: m.unread, pets: m.pets || [], petKey: m.petKey };
-    menu.openAt(m.x, m.y);
+    reading = { following: m.following, gravity: m.gravity !== false, unread: m.unread, pets: m.pets || [], petKey: m.petKey };
+    // A live refresh (gravity changed while the menu is open) redraws in place; otherwise open it.
+    if (m.refresh && menu.isOpen) menu.refresh();
+    else menu.openAt(m.x, m.y);
   });
   // The menu is drawn in this window, so it hears its own clicks and keys (menu.js's keydown handler
   // runs on the focused row). Escape reaches that handler; an outside click lands on the transparent

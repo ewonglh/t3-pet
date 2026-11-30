@@ -13,6 +13,7 @@ function fake() {
     pick: createMenuActions({
       openApp: rec('openApp'),
       setFollowing: rec('setFollowing'),
+      setGravity: rec('setGravity'),
       pet: rec('pet'),
       markAllRead: rec('markAllRead'),
       choosePet: rec('choosePet'),
@@ -37,6 +38,13 @@ test('menu actions: Pause following toggles the setting, the other way when it i
   f.pick('follow', undefined, { following: false });
   f.pick('follow', undefined, { following: true });
   assert.deepEqual(f.calls, [['setFollowing', true], ['setFollowing', false]]);
+});
+
+test('menu actions: Gravity toggles the setting, the other way when it is on (#108)', () => {
+  const f = fake();
+  f.pick('gravity', undefined, { gravity: true });
+  f.pick('gravity', undefined, { gravity: false });
+  assert.deepEqual(f.calls, [['setGravity', false], ['setGravity', true]]);
 });
 
 test('menu actions: a pet row chooses that pet, with null for the built-in', () => {

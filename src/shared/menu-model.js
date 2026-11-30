@@ -2,10 +2,11 @@
 // src/renderer/menu.js) and the tests. Items are plain data: the overlay turns each `id` into an
 // action against the host it was given, so nothing here names an Electron or DOM API.
 //
-// The items are the seven in design/pet-ui.html (revision 3). "Pause following" toggles the Follow
-// cursor setting (#20, remembered in settings.json). "Switch pet" opens a submenu of the built-in
-// pet and every installed one. Nothing here is drawn; the submenu is built from the pets the main
-// process sends (src/main/menu.js).
+// "Pause following" toggles the Follow cursor setting (#20, remembered in settings.json). Following
+// needs gravity: with gravity off the pet floats and never walks, so that item is left out entirely
+// while gravity is off, and "Gravity" turns gravity on or off (#108). "Switch pet" opens a submenu
+// of the built-in pet and every installed one. Nothing here is drawn; the submenu is built from the
+// pets the main process sends (src/main/menu.js).
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -13,14 +14,15 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  // The top level, in the order it is drawn. `kind` says what pressing an item does to the
-  // overlay's menu; `sub` says the item opens a submenu instead of acting.
+  // The top level, in the order it is drawn. `sub` says the item opens a submenu instead of acting;
+  // `needsGravity` says it is left out while gravity is off.
   const ITEMS = [
     { id: 'open-app', label: 'Open T3 Code', icon: 'external-link' },
     { id: 'mark-all-read', label: 'Mark all read', icon: 'check-check' },
     { sep: true },
     { id: 'pet', label: 'Pet it', icon: 'heart' },
-    { id: 'follow', label: 'Pause following', toggle: true, icon: 'pause' },
+    { id: 'follow', label: 'Pause following', toggle: true, icon: 'pause', needsGravity: true },
+    { id: 'gravity', label: 'Turn gravity off', toggle: true, icon: 'arrow-down' },
     { sep: true },
     { id: 'pet-menu', label: 'Switch pet', sub: true, icon: 'arrow-left-right' },
     { sep: true },
@@ -28,11 +30,12 @@
     { id: 'quit', label: 'Quit', icon: 'log-out' },
   ];
 
-  // The item list as drawn, with the two items whose text follows state resolved. following: the
-  // Follow cursor setting; unread: how many completed cards are unread (the hint on Mark all read,
-  // shown only when there is at least one). The Play/Pause icon and the label change together.
-  function items({ following = false, unread = 0 } = {}) {
-    return ITEMS.map((it) => {
+  // The item list as drawn, with the items whose text or presence follows state resolved.
+  // following: the Follow cursor setting; gravity: the Gravity setting (on by default); unread: how
+  // many completed cards are unread (the hint on Mark all read, shown only when there is at least
+  // one). Each toggle's label says which way pressing it will go, and the tick is its current value.
+  function items({ following = false, gravity = true, unread = 0 } = {}) {
+    const rows = ITEMS.filter((it) => !(it.needsGravity && !gravity)).map((it) => {
       if (it.sep) return { sep: true };
       if (it.id === 'follow') {
         return {
@@ -42,9 +45,17 @@
           checked: following,
         };
       }
+      if (it.id === 'gravity') {
+        return {
+          id: it.id, label: gravity ? 'Turn gravity off' : 'Turn gravity on',
+          icon: gravity ? 'arrow-down' : 'arrow-up', toggle: true, checked: gravity,
+        };
+      }
       if (it.id === 'mark-all-read' && unread > 0) return { ...it, hint: unread > 99 ? '99+' : String(unread) };
       return { ...it };
     });
+    // Leaving out the Pause item can leave two separators in a row; draw one.
+    return rows.filter((r, i) => !(r.sep && rows[i - 1] && rows[i - 1].sep));
   }
 
   // The submenu under "Switch pet": Pip (the built-in pet) and every installed pet, with the one
