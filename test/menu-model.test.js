@@ -24,9 +24,9 @@ test('menu: every item has an icon and a label; separators have neither', () => 
 
 test('menu: Pause following flips to Resume, its icon and tick follow the setting', () => {
   const off = M.items({ following: false }).find((r) => r.id === 'follow');
-  assert.deepEqual([off.label, off.icon, off.checked], ['Pause following', 'pause', false]);
+  assert.deepEqual([off.label, off.icon, off.checked], ['Resume following', 'play', false]);
   const on = M.items({ following: true }).find((r) => r.id === 'follow');
-  assert.deepEqual([on.label, on.icon, on.checked], ['Resume following', 'play', true]);
+  assert.deepEqual([on.label, on.icon, on.checked], ['Pause following', 'pause', true]);
 });
 
 test('menu: Gravity is on and says which way it will go', () => {
