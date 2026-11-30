@@ -241,3 +241,43 @@ Things to know:
   the longest gap between frames was 36 ms floating and 19 ms dragging or falling, with no step larger than
   the speed allows and no jump on wake. Steps per frame are bigger at 60 a second than at 240 (a fall steps up
   to 26 px a frame instead of 6), which is the same motion drawn less often.
+
+## Fix 2 applied: a floating pet rests (#155)
+
+`floatRests()` in `src/shared/loop-rate.js`: a floating pet that is **asleep, held (pill or cards open) or hovered**
+now uses the slow timer, like a gravity-on pet standing still, and its bob freezes. `moving()` and
+`schedule()` in `src/renderer/pet.js` read it. A press on the pet does not rest it (a hold becomes a pick-up
+on the loop's clock), and a smooth animation such as the wake hop is still drawn at 60 a second.
+
+The bob reads a clock (`bobClock()`) that stands still while the pet rests, instead of real time. It freezes
+where it was and carries on from there when the pet wakes, so waking does not jump it to wherever real time
+has got to. The drift already stopped in these states (`still` in `update()`).
+
+Same method and machine as fix 1, 01/12/2026, two readings (run 1 / run 2). "Before" is the #154 branch
+(fix 1 only), measured earlier the same day; machine CPU 9 to 24% before, 10 to 11% after.
+
+| State | Before CPU | Before loops/s | After CPU | After loops/s |
+|---|---|---|---|---|
+| **Asleep, floating** | 7.6 / 5.4 | 27.1 / 27.1 | **1.1 / 1.3** | 3.5 / 3.5 |
+| Idle, floating (default, still bobbing) | 7.5 / 7.0 | 27.0 / 27.5 | 7.2 / 5.7 | 27.3 / 27.3 |
+| Follow on, floating, pointer moving | 6.7 / 6.9 | 21.7 / 21.5 | 6.0 / 5.9 | 21.6 / 21.9 |
+| Follow on, gravity on, chasing | 13.0 / 14.2 | 59.6 / 59.5 | 13.9 / 14.1 | 59.5 / 59.4 |
+| Idle, gravity on (reference) | 1.0 / 0.7 | 2.8 / 2.7 | 1.0 / 1.3 | 2.8 / 2.7 |
+| Asleep, gravity on (reference) | 1.4 / 0.7 | 3.5 / 3.4 | 0.8 / 1.1 | 3.5 / 3.5 |
+
+A floating pet asleep (1.1 to 1.3%) now costs the same as a gravity-on pet asleep (0.8 to 1.1%).
+
+Counted from the start of this document, on the default setup (gravity off, 240 Hz display) the asleep pet went
+from 33 to 36% of one core to about 1%, and the idle pet from 39 to 41% to about 6 to 7%. The idle floating pet is
+still moving (the bob), so it stays at the 30 a second rate; only an asleep, held or hovered pet rests.
+
+Checked from per-frame logs on a real overlay (`main` was 240 frames a second in every state below):
+
+- Floating asleep: 2.7 loops a second, no frame-to-frame step at all (the bob is frozen).
+- Hovered: 4.5 loops a second, no step. Leaving the pet resumes the 30 a second loop.
+- Waking (the pointer moves): the largest step on a frame is the wake hop animation's own (2 px on a frame at
+  38 loops a second), not a bob jump; `test/loop-rate.test.js` checks the bob has no step on resume and never
+  steps more than its own speed allows across rests.
+
+Not measured: the CPU of a held (pill open) or hovered floating pet. The pointer is muted in the measurement
+and the pill needs a real press, so those states were checked for their loop rate only (the slow timer, as above).
