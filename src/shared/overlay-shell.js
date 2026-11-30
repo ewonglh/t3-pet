@@ -64,6 +64,16 @@
     return prev.state !== 'waiting' || prev.thread !== next.thread;
   }
 
+  // #138: whether the pet stands still for the shell. The stack now stays open until the bell closes
+  // it (#101), so "the stack is open" cannot hold the pet: with Follow cursor on it would never walk
+  // again once a thread finished. It is held only while the user is on it: the pointer over the pet,
+  // or over a shown pill or stack, or a card being swiped (the pointer can leave the shell mid-swipe).
+  // Idle has nothing to protect, so it never holds.
+  function holdsPet({ state, overPet = false, overShell = false, swiping = false } = {}) {
+    if (swiping) return true;
+    return state !== 'idle' && !!(overPet || overShell);
+  }
+
   // What to draw: 'none' (pet alone), 'pill', or 'deck' (pill plus stack). The pill stays up at
   // rest while something is running or unread. While the pet is carried (#60) only the pill shows,
   // and it follows the pet; the cards stay hidden, so a carried pet is never covered by them.
@@ -123,5 +133,5 @@
     return pill + gap + card + behind * step;
   }
 
-  return { STATES, GAP, MARGIN, LEAVE_MS, CHIP, GAP_CHIP, nextState, newCardId, liveStartedWaiting, view, place, pillShift, chipSide, contains, reserveHeight };
+  return { STATES, GAP, MARGIN, LEAVE_MS, CHIP, GAP_CHIP, nextState, newCardId, liveStartedWaiting, holdsPet, view, place, pillShift, chipSide, contains, reserveHeight };
 });

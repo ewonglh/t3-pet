@@ -229,11 +229,11 @@
       this.el.dataset.swiping = on ? 'on' : 'off';
       if (on) {
         clearTimeout(this.leaveTimer); this.leaveTimer = 0;
-        this.pet.setHold(true);
+        this.syncHold();
         this.overStack = false; this.updateKeys(); // the keys step cards; not while one is dragged
         this.host.setClickable(true);
       } else {
-        this.pet.setHold(this.state !== 'idle');
+        this.syncHold();
         this.overStack = this.state === 'expanded' && (this.overPet || this.overShell);
         this.updateKeys();
         this.host.setClickable(this.overPet || (this.view !== 'none' && this.overShell));
@@ -383,6 +383,14 @@
         if (!this.leaveTimer) this.leaveTimer = setTimeout(() => { this.leaveTimer = 0; this.set('leave'); }, L.LEAVE_MS);
       }
       this.host.setClickable(this.overPet || (this.view !== 'none' && this.overShell));
+      this.syncHold();
+    }
+
+    // The pet stands still for the pill and stack only while the user is on them (#138); see
+    // holdsPet. An open stack with the pointer elsewhere leaves the pet free to follow the cursor.
+    syncHold() {
+      const hold = L.holdsPet({ state: this.state, overPet: this.overPet, overShell: this.overShell, swiping: this.cardSwiping });
+      if (hold !== this.pet.hold) this.pet.setHold(hold);
     }
 
     peek() { return !!(this.live || this.ending) || this.unread > 0; }
@@ -398,7 +406,7 @@
       this.el.dataset.state = next;
       this.bellBtn.setAttribute('aria-expanded', String(next === 'expanded'));
       this.labelBell();
-      this.pet.setHold(next !== 'idle');
+      this.syncHold();
       this.updateView();
       this.place();
       // Opening or closing the stack, or hiding the shell, changes whether keys are live: the
