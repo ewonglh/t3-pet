@@ -37,6 +37,7 @@
       "!docs/**"
     ],
     "asarUnpack": ["src/status/*.js"],
+    "electronLanguages": ["en-US", "en-GB"],
     "win": {
       "icon": "build/icon.ico",
       "target": [{ "target": "nsis", "arch": ["x64"] }]
