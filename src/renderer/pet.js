@@ -4,7 +4,7 @@
 // Coordinates are CSS px relative to the container; the host feeds it cursor positions.
 (function () {
   'use strict';
-  const A = window.T3Anims, G = window.T3SheetGrid, P = window.T3PetRows, Z = window.T3Gaze, F = window.T3Float;
+  const A = window.T3Anims, G = window.T3SheetGrid, P = window.T3PetRows, Z = window.T3Gaze, F = window.T3Float, PR = window.T3Press;
 
   // Ground shadow canvas, in art pixels (drawn at 3x, like the 192 px sheet frame at 1:1).
   const SH_W = 44, SH_H = 8;
@@ -80,7 +80,7 @@
       this.hurtSide = 0; this.pokes = [];
       this.facing = 0; this.faceHold = 0; this.phase = 0;
       this.chasing = false; this.running = false;
-      this.hover = false; this.drag = null;
+      this.hover = false; this.drag = null; this.press = null;
       this.hold = false; // the pill or cards are open: stay put and keep the head clear
       this.seed = Math.random() * 100;
       this.last = performance.now();
@@ -148,30 +148,71 @@
       this.kick();
     }
 
+    // A press on the pet (#106). It is not a pick-up yet: the press is read as a tap, a hold or a
+    // drag while it is down (see src/shared/press.js), and only a hold or a drag lifts the pet. A
+    // tap leaves it standing, so a click and release never moves the window or starts a fall.
     pointerDown() {
-      if (!this.hover || this.mode === 'drag') return false;
+      if (!this.hover || this.mode === 'drag' || this.press) return false;
+      const now = performance.now();
       const feetY = this.groundY() - this.alt;
-      this.drag = { gx: this.cursor.x - this.x, gy: this.cursor.y - feetY, sx: this.cursor.x, sy: this.cursor.y, at: performance.now(), moved: false, vx: 0, vy: 0, px: this.x, palt: this.alt, swing: 0 };
-      this.prevMode = this.mode;
-      this.mode = 'drag'; this.timers.drag = 0;
-      this.softLanding = false;
+      // px and palt: how it stood at the press, so a tap can put it back untouched (no fall, no move).
+      this.press = { gx: this.cursor.x - this.x, gy: this.cursor.y - feetY, sx: this.cursor.x, sy: this.cursor.y, at: now, px: this.x, palt: this.alt, mode: this.mode };
       if (this.asleep) this.wakeUp(false);
       this.host.setClickable && this.host.setClickable(true);
       this.kick();
       return true;
     }
 
+    // The press turned into a pick-up: drag from here on. Only a hold or a drag reaches this.
+    lift() {
+      const p = this.press;
+      if (!p) return;
+      this.press = null;
+      this.drag = { gx: p.gx, gy: p.gy, sx: p.sx, sy: p.sy, at: p.at, vx: 0, vy: 0, px: p.px, palt: p.palt, swing: 0 };
+      this.prevMode = p.mode === 'drag' ? 'ground' : p.mode;
+      this.mode = 'drag'; this.timers.drag = 0;
+      this.softLanding = false;
+      this.kick();
+    }
+
+    // The pointer left the window, or a menu opened, mid-press: drop it without counting it as a
+    // click, so nothing is petted or thrown by accident, and put the pet back where it was.
+    cancelPress() {
+      const p = this.press;
+      this.press = null;
+      const d = this.drag;
+      this.drag = null;
+      if (p) { this.mode = p.mode; this.x = p.px; this.alt = p.palt; }
+      else if (d) this.mode = !this.gravity ? 'float' : d.palt > 1 ? 'fall' : 'ground';
+      if (d) { this.vx = 0; this.vy = 0; this.timers.fall = 0; }
+      this.updateHover();
+      this.kick();
+    }
+
     pointerUp() {
+      const p = this.press;
+      if (p) {
+        // Released without a pick-up yet, so it was a tap or a hold that ended (#106). A tap plays the
+        // petting animation and nothing else: the pet goes back exactly as it stood, so no fall and
+        // no move. A hold has lifted this pet: lift it now and let it drop from there, as a release
+        // after a drag does.
+        this.press = null;
+        const kind = PR.classify({ ms: performance.now() - p.at, dx: this.cursor.x - p.sx, dy: this.cursor.y - p.sy });
+        if (kind !== 'hold') {
+          // A click is a poke (gentle ones are pets). Opening T3 Code is the pill's and cards' job.
+          this.mode = p.mode; this.x = p.px; this.alt = p.palt; this.vx = 0; this.vy = 0; this.timers.fall = 0;
+          this.poke();
+          this.updateHover();
+          this.kick();
+          return;
+        }
+        this.press = p;
+        this.lift();
+      }
       const d = this.drag;
       if (!d) return;
       this.drag = null;
-      const quick = performance.now() - d.at < 400;
-      if (!d.moved && quick) {
-        this.mode = !this.gravity ? 'float' : d.palt > 1 ? 'fall' : 'ground';
-        this.x = d.px; this.alt = d.palt; this.vy = 0;
-        // A click is a poke (gentle ones are pets). Opening T3 Code is the pill's and the cards' job.
-        this.poke();
-      } else if (!this.gravity) {
+      if (!this.gravity) {
         // Released from a drag with gravity off: carry on floating from where it was let go.
         this.mode = 'float'; this.vy = 0; this.vx = 0;
       } else {
@@ -280,7 +321,8 @@
       if (!this.cursor.has) return;
       const b = this.petBox();
       const c = this.cursor;
-      const hover = this.mode === 'drag' || (c.x >= b.l && c.x <= b.r && c.y >= b.t && c.y <= b.b);
+      // A press keeps the pet clickable even if the pointer drifts off it, so the release lands here.
+      const hover = this.mode === 'drag' || !!this.press || (c.x >= b.l && c.x <= b.r && c.y >= b.t && c.y <= b.b);
       if (hover !== this.hover) {
         this.hover = hover;
         this.host.setClickable && this.host.setClickable(hover);
@@ -311,11 +353,14 @@
       const ground = this.groundY();
       const c = this.cursor;
 
+      // A press that has become a drag or lasted long enough to be a hold is a pick-up (#106): the
+      // pet lifts and follows the pointer. Checked every frame, so a hold works without moving.
+      if (this.press && PR.classify({ ms: now - this.press.at, dx: c.x - this.press.sx, dy: c.y - this.press.sy }) !== 'tap') this.lift();
+
       if (this.mode === 'drag' && this.drag) {
         const d = this.drag;
         const nx = c.x - d.gx;
         const nalt = Math.max(0, ground - (c.y - d.gy));
-        if (Math.abs(c.x - d.sx) + Math.abs(c.y - d.sy) > 5) d.moved = true;
         const ivx = (nx - this.x) / Math.max(dt, 1 / 240), ivy = (nalt - this.alt) / Math.max(dt, 1 / 240);
         const a = 1 - Math.exp(-dt * 14);
         d.vx += (ivx - d.vx) * a; d.vy += (-ivy - d.vy) * a;
@@ -346,7 +391,6 @@
         }
         return;
       }
-
       // Floating (gravity off, #37): drift and bob in two dimensions. Same sheet rows as gravity
       // on, so the screens look the same; the difference is only that it moves in 2D and never
       // falls, lands or gets hurt. Gaze still works (the sprite is the same).

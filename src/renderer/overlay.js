@@ -62,7 +62,12 @@
   // runs on the focused row). Escape reaches that handler; an outside click lands on the transparent
   // overlay behind it and closes the menu here. Losing focus (another app was clicked) closes it too.
   window.addEventListener('mousedown', (e) => { if (menu.isOpen && !menu.el.contains(e.target)) menu.close('outside'); }, true);
-  window.addEventListener('blur', () => { if (menu.isOpen) menu.close('blur'); });
+  // Losing focus also cancels a press in flight (#106): the pointer left mid-gesture, so it is not a
+  // click, and the pet is put back where it was rather than being petted or left in the air.
+  window.addEventListener('blur', () => {
+    if (menu.isOpen) menu.close('blur');
+    pet.cancelPress(); body.classList.remove('grabbing'); shell.dragEnd();
+  });
 
   api.on('cards', (list) => shell.setCards(Array.isArray(list) ? list : []));
 
@@ -133,10 +138,5 @@
     pet.pointerUp(); body.classList.remove('grabbing');
     shell.dragEnd();
   });
-  window.addEventListener('blur', () => {
-    pet.pointerUp(); body.classList.remove('grabbing');
-    shell.dragEnd();
-  });
-
   api.ready();
 })();
