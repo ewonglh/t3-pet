@@ -127,6 +127,7 @@
   --pill-height: 38px;
   --pill-button: 30px;
   --round-btn-size: 24px;    /* every round icon-only card button: Stop, Reply, dismiss, browse chips, follow-up bar (#136) */
+  --reply-bar-height: 36px;  /* the follow-up bar: one line, a pill as wide as the card (#137) */
   --chip-size: var(--round-btn-size); /* an edge chip: arrow, n / total, arrow, centred on the front card */
   --card-width: 384px;
   --card-height: 64px;

@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { holdsPet, nextState, newCardId, liveStartedWaiting, view, place, pillShift, chipSide, contains, reserveHeight, CHIP, GAP_CHIP } = require('../src/shared/overlay-shell');
+const { holdsPet, nextState, newCardId, liveStartedWaiting, view, place, pillShift, chipSide, contains, reserveHeight, replyBarEdge, CHIP, GAP_CHIP } = require('../src/shared/overlay-shell');
 
 // #101: open or closed is the user's choice, and it survives the pointer coming and going. The bell
 // toggles it; leaving folds a hovered pill away; an important update (wake) opens it.
@@ -242,7 +242,40 @@ test('hold: an open stack holds the pet only while the pointer is on it', () => 
   assert.equal(holdsPet({ state: 'idle', overPet: true, overShell: true, swiping: false }), false);
 });
 
+test('hold: the follow-up bar holds the pet while the user types, with the pointer anywhere (#137)', () => {
+  assert.equal(holdsPet({ state: 'expanded', overPet: false, overShell: false, swiping: false, replying: true }), true);
+  assert.equal(holdsPet({ state: 'expanded', overPet: false, overShell: false, swiping: false, replying: false }), false);
+});
+
 test('hold: a card swipe holds the pet even when the pointer is off the shell', () => {
   assert.equal(holdsPet({ state: 'expanded', overPet: false, overShell: false, swiping: true }), true);
   assert.equal(holdsPet({ state: 'idle', overPet: false, overShell: false, swiping: true }), true);
+});
+
+// #137: the follow-up bar overlaps the cards peeking out behind the front one, so the deck is as tall
+// as the larger of the peek and the bar. It is always reserved, so opening the bar cannot flip the side.
+test('reserveHeight: the follow-up bar is reserved, taking the larger of the peek and the bar', () => {
+  const base = reserveHeight({ pill: 38, gap: 4, card: 64, step: 7 });
+  assert.equal(base, 38 + 4 + 64 + 21);
+  assert.equal(reserveHeight({ pill: 38, gap: 4, card: 64, step: 7, bar: 36 }), 38 + 4 + 64 + (4 + 36)); // 40 > 21
+  assert.equal(reserveHeight({ pill: 38, gap: 4, card: 64, step: 7, bar: 10 }), base); // a bar inside the peek adds nothing
+  assert.equal(reserveHeight({ pill: 38, gap: 4, card: 64, step: 7, bar: 0 }), base);
+});
+
+test('reserveHeight: reserving the bar decides the side before it opens, so opening it cannot flip it', () => {
+  // The pet's box ends at 700 and the window is 843 high: below needs 700 + 8 (gap) + reserve + 8 (margin).
+  const box = { l: 800, r: 900, t: 600, b: 700 };
+  const args = { box, w: 1920, h: 843, width: 384, height: 106 };
+  const peekOnly = reserveHeight({ card: 64 }); // 127: fits exactly
+  const withBar = reserveHeight({ card: 64, bar: 36 }); // 146: does not
+  assert.equal(place({ ...args, reserve: peekOnly }).side, 'below');
+  assert.equal(place({ ...args, reserve: withBar }).side, 'above');
+  // Once the bar is reserved, its own height changes nothing: the shell grows to the reserve, not past it.
+  assert.equal(place({ ...args, height: 146, reserve: withBar }).side, 'above');
+});
+
+test('replyBarEdge: the bar goes below the front card when the shell is below the pet, above it when above', () => {
+  assert.equal(replyBarEdge('below'), 'below');
+  assert.equal(replyBarEdge('above'), 'above');
+  assert.equal(replyBarEdge(undefined), 'below');
 });

@@ -36,6 +36,10 @@
     // the main process maps it to the real id and refuses when the socket is down.
     stopCard(token) { api.stopCard(token); },
     sendFollowUp(token, text) { api.sendFollowUp(token, text); },
+    // The follow-up bar (#137) needs the keyboard: the main process makes the window focusable and
+    // focused while it is up and puts both back when it goes. Going down also puts the window back
+    // to click-through, so forget our clickable state; shell.replyFocus looks at the pointer again.
+    replyFocus(on) { if (!on) clickable = false; api.replyFocus(on); },
   });
   window.__pet = pet; // handle for scripted demos and the offscreen harness (see preview.html)
 
@@ -69,6 +73,7 @@
   // click, and the pet is put back where it was rather than being petted or left in the air.
   window.addEventListener('blur', () => {
     if (menu.isOpen) menu.close('blur');
+    if (shell && shell.cards.barOn) shell.cards.closeAllReplies(); // clicked into another app: the bar goes (draft kept)
     pet.cancelPress(); body.classList.remove('grabbing'); shell.dragEnd();
   });
 
@@ -80,6 +85,9 @@
   // The outcome of a Stop or a follow-up (#25): the card clears its busy state, or a failed follow-up
   // reopens its field with the error.
   api.on('command-result', (res) => { if (shell) shell.commandResult(res); });
+  // The main process took the window back from the follow-up bar (it lost focus, or the menu opened,
+  // or the socket dropped): close the bar here too (#137).
+  api.on('reply', (m) => { if (m && m.open === false && shell) shell.cards.closeAllReplies(); });
   api.on('paused', (p) => pet.setPaused(p));
   // The pet to show, from the main process: the chosen pet, or Pip when none is chosen or the
   // main process could not use the chosen one. If the image of a chosen pet cannot be decoded
