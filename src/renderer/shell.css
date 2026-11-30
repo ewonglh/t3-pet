@@ -111,6 +111,17 @@
 .stack .card:not([data-d="0"]) .card__reply { opacity: 0; pointer-events: none; }
 
 .card[data-stoppable="true"] .card__main { padding-right: 44px; }
+/* Message (#125): the live card's round message button, left of Stop, so the right edge reads
+   [message] [Stop]. Present only with Stop (a working thread, connected), so it makes room for both. */
+.card[data-followable="true"] .card__main { padding-right: calc(var(--space-3) + 2 * var(--round-btn-size) + 2 * var(--space-2)); }
+.card__follow {
+  position: absolute; right: calc(var(--space-3) + var(--round-btn-size) + var(--space-2)); top: 50%; z-index: 3;
+  transform: translateY(-50%);
+  transition: opacity var(--dur-fade) linear;
+}
+.stack .card:not([data-d="0"]) .card__follow { opacity: 0; pointer-events: none; }
+/* "Queued" or "Steered", in place of "Working…" for about 2 s after a send. */
+.card__line .is-live.is-notice { color: var(--foreground); }
 .card__stop {
   position: absolute; right: var(--space-3); top: 50%; z-index: 3;
   transform: translateY(-50%);
@@ -123,10 +134,12 @@
 
 @media (prefers-reduced-motion: reduce) {
   .card__reply { transition: none; }
+  .card__follow { transition: none; }
   .card__stop { transition: none; }
   .card__stop.is-busy .icon { animation: none; }
 }
 :root[data-motion="reduce"] .card__reply { transition: none; }
+:root[data-motion="reduce"] .card__follow { transition: none; }
 :root[data-motion="reduce"] .card__stop { transition: none; }
 :root[data-motion="reduce"] .card__stop.is-busy .icon { animation: none; }
 
@@ -174,6 +187,9 @@
 }
 .t3-shell__stack[data-bar="above"] .reply-bar { margin: 0 0 calc(var(--space-1) - 3 * var(--stack-step-y)); }
 .reply-bar[hidden] { display: none; }
+/* A round button's display: grid would otherwise beat the hidden attribute: the live card's bar
+   shows Queue and Steer (#125), a completed card's shows Send. */
+.reply-bar .round-btn[hidden] { display: none; }
 .reply-bar__input {
   flex: 1 1 0; min-width: 0; border: 0; background: transparent; color: var(--card-foreground);
   font: var(--weight-regular) var(--text-base)/1.3 var(--font-sans); padding: 0; outline: none;

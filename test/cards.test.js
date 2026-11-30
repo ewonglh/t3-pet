@@ -255,7 +255,8 @@ test('replyBarWanted: only while the front completed card has its bar open, the 
   assert.equal(replyBarWanted({ ...all, shown: false }), false); // the stack folded
   assert.equal(replyBarWanted({ ...all, canCommand: false }), false); // the live socket dropped
   assert.equal(replyBarWanted({ ...all, front: null }), false); // no card
-  assert.equal(replyBarWanted({ ...all, front: { ...front, live: true } }), false); // a live card has no follow-up
+  assert.equal(replyBarWanted({ ...all, front: { ...front, live: true, state: 'working' } }), true); // a working live card has one (#125)
+  assert.equal(replyBarWanted({ ...all, front: { ...front, live: true, state: 'waiting' } }), false); // a thread waiting on you does not (#125)
   assert.equal(replyBarWanted({ ...all, front: { ...front, thread: null } }), false); // a card with no thread to send to
   assert.equal(replyBarWanted({}), false);
 });

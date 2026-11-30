@@ -115,9 +115,22 @@
   // renderer asks this after every change, and the main process is told to take the window's focus
   // back whenever the answer goes from yes to no, so no close path can leave the window focusable.
   // `front` is the front card's data, `open` is whether that card's id is in the open set.
+  // The live card's message button opens the same bar (#125), with Queue and Steer in place of Send.
+  // A thread waiting on you (an approval or a question) has no such button, so no bar either.
   function replyBarWanted({ front, open, shown, canCommand }) {
-    return !!(front && !front.live && front.thread && open && shown && canCommand);
+    return !!(front && front.thread && followable(front) && open && shown && canCommand);
   }
 
-  return { BEHIND, LIVE_ID, SWIPE_DISMISS_PX, SWIPE_FLICK_PX_PER_MS, SWIPE_FLICK_MIN_PX, relTime, depth, keepFront, stepIndex, keyEffect, swipeOutcome, wheelStepper, withLive, replyBarWanted };
+  // Whether a card can take a follow-up at all: a completed card (Reply), or a live one that is
+  // working. A live card that waits on you cannot (#125).
+  function followable(card) {
+    return !!(card && card.thread && (!card.live || card.state !== 'waiting'));
+  }
+
+  // Which bar a card gets: 'live' (input, Queue, Steer, close) or 'reply' (input, Send, close).
+  function barKind(card) {
+    return card && card.live ? 'live' : 'reply';
+  }
+
+  return { BEHIND, LIVE_ID, SWIPE_DISMISS_PX, SWIPE_FLICK_PX_PER_MS, SWIPE_FLICK_MIN_PX, relTime, depth, keepFront, stepIndex, keyEffect, swipeOutcome, wheelStepper, withLive, replyBarWanted, followable, barKind };
 });

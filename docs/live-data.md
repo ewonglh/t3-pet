@@ -274,3 +274,36 @@ default to `user` and `web` (the spike's guess of `desktop` is not in the contra
 message (`startThreadTurn` in `packages/client-runtime/src/operations/commands.ts`). The builder also
 takes `queue_after_active` and `steer_active` (with `targetRunId`) for #125, and throws a
 `RangeError` for anything else, so a bad value fails before it reaches the server.
+
+## As built: queue and steer on the live card (#125)
+
+What T3 Code's own web client sends for a message to a thread whose run is going, read from
+`pingdotgg/t3code` (`packages/client-runtime/src/operations/commands.ts`, `startThreadTurn`, with the
+contract in `packages/contracts/src/orchestrationV2.ts`, the `message.dispatch` struct; the choice of
+mode in `apps/web/src/components/ChatView.logic.ts` and `apps/web/src/components/chat/composerCommandKey.ts`):
+
+| Action | `dispatchMode` | `deliveryIntent` |
+|---|---|---|
+| Queue | `{ type: "queue_after_active" }` | left out |
+| Steer | `{ type: "start_immediately" }` | `"steer"` |
+| Reply on an idle thread (unchanged) | `{ type: "start_immediately" }` | left out |
+
+The web client does not send the contract's `steer_active` (it needs a `targetRunId`) for a steer; the
+pet follows the web client. `ws-frames.js` has `followUpDispatch('queue' | 'steer')` for the two rows,
+and `messageDispatchCommand` takes an optional `deliveryIntent` (`auto`, `steer` or `restart`, as in the
+contract). `LiveStatusSource.dispatch({ followUp })` uses them, and refuses unless the shell says the
+thread has an active run, so a message is never queued or steered into a thread that has stopped.
+
+T3's own Enter key follows its `followUpBehavior` client setting (`queue` or `steer`; Steer by default
+in T3). The pet cannot read that, so it has its own Settings > Keyboard > Follow-up behaviour (`followUp`
+in `settings.json`, Queue by default); Ctrl+Enter does the other action.
+
+**Queue count.** The thread shell that `orchestration.subscribeShell` streams (`OrchestrationV2ThreadShell`)
+has no queued-message count: only `status`, `activeRunId`, `latestRunId`, `pendingRuntimeRequest` and
+similar. T3's web client reads queued runs from the per-thread projection
+(`deriveThreadQueueWorkflowState` in `packages/client-runtime/src/state/threadWorkflows.ts`), a separate
+subscription the pet does not open. So the live card does not show "N queued". Showing it would need a
+thread-detail subscription per live thread.
+
+Not used: `queued-run.cancel`, `queued-run.edit`, `queued-run.reorder` and
+`queued-message.promote-to-steer` (the user manages the queue in T3 Code).

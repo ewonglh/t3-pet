@@ -248,6 +248,47 @@ test('dispatch passes a queue or steer mode through, and rejects one the contrac
   assert.equal(h.frames.length, before, 'nothing is sent for an invalid mode');
 });
 
+test('dispatch with followUp "queue" sends queue_after_active and no deliveryIntent (#125)', async () => {
+  const { src, h } = await readySource();
+  const p = src.dispatch({ threadId: 'a', text: 'after this', followUp: 'queue' });
+  const sent = h.frames[h.frames.length - 1];
+  assert.equal(sent.payload.type, 'message.dispatch');
+  assert.deepEqual(sent.payload.dispatchMode, { type: 'queue_after_active' });
+  assert.equal('deliveryIntent' in sent.payload, false);
+  h.push({ _tag: 'Exit', requestId: sent.id, exit: { _tag: 'Success', value: { sequence: 13 } } });
+  assert.deepEqual(await p, { sequence: 13 });
+});
+
+test('dispatch with followUp "steer" sends start_immediately with deliveryIntent steer (#125)', async () => {
+  const { src, h } = await readySource();
+  const p = src.dispatch({ threadId: 'a', text: 'change course', followUp: 'steer' });
+  const sent = h.frames[h.frames.length - 1];
+  assert.deepEqual(sent.payload.dispatchMode, { type: 'start_immediately' });
+  assert.equal(sent.payload.deliveryIntent, 'steer');
+  assert.equal(sent.payload.text, 'change course');
+  h.push({ _tag: 'Exit', requestId: sent.id, exit: { _tag: 'Success', value: { sequence: 14 } } });
+  await p;
+});
+
+test('dispatch with a followUp needs a run going on the thread, and a known kind (#125)', async () => {
+  const { src, h } = await readySource([
+    { threadId: 'a', title: 'Work', status: 'running', activeRunId: 'r1' },
+    { threadId: 'done', title: 'Old', status: 'completed', latestRunId: 'r0' },
+  ]);
+  const before = h.frames.length;
+  await assert.rejects(() => src.dispatch({ threadId: 'done', text: 'x', followUp: 'queue' }), /not running/);
+  await assert.rejects(() => src.dispatch({ threadId: 'nobody', text: 'x', followUp: 'steer' }), /not running/);
+  await assert.rejects(() => src.dispatch({ threadId: 'a', text: 'x', followUp: 'reply' }), /follow-up/);
+  assert.equal(h.frames.length, before, 'nothing is sent');
+  // A Reply on the completed thread (no followUp) still goes out as before.
+  const p = src.dispatch({ threadId: 'done', text: 'one more thing' });
+  const sent = h.frames[h.frames.length - 1];
+  assert.deepEqual(sent.payload.dispatchMode, { type: 'start_immediately' });
+  assert.equal('deliveryIntent' in sent.payload, false);
+  h.push({ _tag: 'Exit', requestId: sent.id, exit: { _tag: 'Success', value: { sequence: 15 } } });
+  await p;
+});
+
 test('a command refuses when not connected, and dispatch refuses empty text', async () => {
   const { src } = live();
   await assert.rejects(() => src.interrupt({ threadId: 'a' }), /not connected/);

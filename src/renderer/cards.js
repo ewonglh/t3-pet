@@ -4,6 +4,7 @@
 (function () {
   'use strict';
   const V = window.T3CardView;
+  const F = window.T3FollowUp;
   const SVG = 'http://www.w3.org/2000/svg';
   const TICK_MS = 30 * 1000; // how often relative times refresh
 
@@ -49,6 +50,8 @@
       this.replyPending = new Map(); // thread token -> { id, text } of a follow-up sent, awaiting its result
       this.shown = false; // the deck is on screen; a folded stack closes the bar (setShown)
       this.barOn = false; // the bar is up, so the window has been made focusable (host.replyFocus)
+      this.followUp = F.DEFAULT; // what Enter does in the live card's bar (#125); Ctrl+Enter does the other
+      this.notice = new Map(); // thread token -> { word, timer }: "Queued" or "Steered" on its live card for a moment
 
       this.root = mk('div', 'stack');
       this.root.setAttribute('role', 'list');
@@ -64,7 +67,7 @@
         if (i < 0) return;
         if (e.target.closest('.card__dismiss')) this.dismiss(i);
         else if (e.target.closest('.card__stop')) this.stop(i);
-        else if (e.target.closest('.card__reply')) this.reply(i);
+        else if (e.target.closest('.card__reply, .card__follow')) this.reply(i);
         else if (i === this.cur) this.host.open(this.cards[i].id);
         else if (i > this.cur) this.go(i); // a card peeking out behind comes to the front
       });
@@ -93,6 +96,13 @@
       this.syncBar();
     }
 
+    // What Enter does in the live card's follow-up bar (Settings → Keyboard → Follow-up behaviour,
+    // #125). Only the bar's tooltips and placeholder depend on it; the keys read it when pressed.
+    setFollowUp(v) {
+      this.followUp = F.read(v);
+      this.paintBar();
+    }
+
     // The deck was shown or folded (shell.js). Folding the stack closes the bar, so the window is
     // given back; the draft stays for next time.
     setShown(on) {
@@ -115,12 +125,25 @@
       const was = byId.get(V.LIVE_ID);
       if (was && was.data.thread && !list.some((d) => d.id === V.LIVE_ID && d.thread === was.data.thread)) {
         const done = list.find((d) => !d.live && d.thread === was.data.thread && !byId.has(d.id));
-        if (done) { byId.delete(V.LIVE_ID); byId.set(done.id, was); was.id = done.id; }
+        if (done) {
+          byId.delete(V.LIVE_ID); byId.set(done.id, was); was.id = done.id;
+          // A message typed for the run that has just ended stays as the draft of its completed
+          // card's Reply, so it is not lost; the bar itself closes (the next sync).
+          const draft = this.replyDraft.get(V.LIVE_ID);
+          if (draft && !this.replyDraft.get(done.id)) this.replyDraft.set(done.id, draft);
+          this.replyDraft.delete(V.LIVE_ID);
+        }
+      }
+      // The live card now shows another thread: what was typed or refused for the old one is not for it.
+      if (was && was.data.thread && list.some((d) => d.id === V.LIVE_ID && d.thread !== was.data.thread)) {
+        this.replyOpen.delete(V.LIVE_ID); this.replyDraft.delete(V.LIVE_ID); this.replyError.delete(V.LIVE_ID);
       }
       const next = list.map((data) => {
         const have = byId.get(data.id);
         if (have) {
           byId.delete(data.id);
+          // A live card that starts waiting on you loses its message button, so its bar goes with it.
+          if (data.live && !V.followable(data)) this.replyOpen.delete(data.id);
           if (JSON.stringify(have.data) !== JSON.stringify(data)) this.fill(have.el, data);
           have.data = data;
           return have;
@@ -155,6 +178,9 @@
       li.dataset.status = live ? (waiting ? 'waiting' : 'working') : failed ? 'failed' : 'done';
       li.toggleAttribute('data-live', live);
       if (live && t.thread && this.canCommand) li.dataset.stoppable = 'true'; else delete li.dataset.stoppable;
+      // The live card's message button (#125): a working thread only, and only while connected.
+      const followable = live && this.canCommand && V.followable(t);
+      if (followable) li.dataset.followable = 'true'; else delete li.dataset.followable;
       // A forced state from the tray has no thread: nothing to open.
       if (live && !t.thread) li.setAttribute('aria-disabled', 'true'); else li.removeAttribute('aria-disabled');
 
@@ -175,8 +201,11 @@
       // to two lines. Provider and project are not in the data yet, so there is no meta line.
       if (t.title) line.append(mk('span', 'card__title', t.title), document.createTextNode(' '));
       if (live) {
-        const word = mk('span', 'is-live', waiting ? 'Needs your input' : 'Working…');
-        word.setAttribute('aria-hidden', 'true'); // the hidden span already says it
+        // After a Queue or Steer the status word reads "Queued" or "Steered" for a moment (#125).
+        const notice = t.thread ? this.notice.get(t.thread) : null;
+        const word = mk('span', 'is-live', notice ? notice.word : waiting ? 'Needs your input' : 'Working…');
+        if (notice) { word.classList.add('is-notice'); word.setAttribute('role', 'status'); } // spoken, unlike the plain status word
+        else word.setAttribute('aria-hidden', 'true'); // the hidden span already says it
         line.append(word);
         if (t.subagents) line.append(mk('span', 'is-more', `${t.subagents} subagent${t.subagents === 1 ? '' : 's'}`));
         if (t.more) line.append(mk('span', 'is-more', `+${t.more} more`));
@@ -195,6 +224,18 @@
         main.append(end);
       }
       li.replaceChildren(main);
+      // Message (#125): the same round button as Reply on a completed card, opening the same bar. It
+      // sits left of Stop, so the order on the right edge is [message] [Stop]. Not for a thread that
+      // waits on you: Stop stays and clicking the card opens T3 Code.
+      if (followable) {
+        const follow = mk('button', 'card__follow round-btn');
+        follow.type = 'button';
+        follow.setAttribute('aria-label', `Message ${t.title || 'this thread'}`);
+        follow.title = 'Message';
+        follow.setAttribute('aria-expanded', String(this.replyOpen.has(t.id)));
+        follow.append(icon('message-square'));
+        li.append(follow);
+      }
       // Stop (#25, #119): only a live card with a thread, and only while the socket is connected.
       // Sits on the right side inside the card.
       if (live && t.thread && this.canCommand) {
@@ -232,6 +273,8 @@
     // The follow-up bar (#137): its own pill below the front card (above it when the deck is above
     // the pet), not a field laid over the card. Built once and reused for whichever card is in front:
     // an input, a round Send button and a round close button. Enter sends, Escape and the X close.
+    // On the live card (#125) Send gives way to a round Queue and a round Steer button: Enter does
+    // the Settings → Keyboard "Follow-up behaviour" choice and Ctrl+Enter does the other.
     // The window is click-through and focusable: false, so while the bar is up the main process is
     // asked (host.replyFocus) to make it focusable and focused; syncBar is the one place that asks,
     // and it gives the window back whenever the bar is no longer wanted, whatever closed it.
@@ -255,14 +298,24 @@
       send.setAttribute('aria-label', 'Send follow-up');
       send.title = 'Send';
       send.append(icon('arrow-up'));
+      const queue = mk('button', 'reply-bar__queue round-btn');
+      queue.type = 'button';
+      queue.setAttribute('aria-label', 'Queue message');
+      queue.append(icon('list-end'));
+      const steer = mk('button', 'reply-bar__steer round-btn');
+      steer.type = 'button';
+      steer.setAttribute('aria-label', 'Steer run with message');
+      steer.append(icon('navigation'));
+      queue.hidden = true;
+      steer.hidden = true;
       const close = mk('button', 'reply-bar__close round-btn');
       close.type = 'button';
       close.setAttribute('aria-label', 'Close follow-up');
       close.title = 'Close';
       close.append(icon('x'));
-      form.append(input, err, send, close);
+      form.append(input, err, send, queue, steer, close);
       slot.append(form);
-      this.bar = { form, input, err, send, close, id: null };
+      this.bar = { form, input, err, send, queue, steer, close, id: null };
 
       input.addEventListener('input', () => {
         const id = this.bar.id;
@@ -274,18 +327,31 @@
       form.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && this.bar.id != null) { e.preventDefault(); e.stopPropagation(); this.closeReply(this.bar.id); }
       });
+      // The live card's bar: Enter does the saved choice, Ctrl+Enter the other (#125). Handled here
+      // rather than left to the form, so the keys never depend on which button is the default one.
+      // An IME's Enter (picking a candidate) is not a send.
+      input.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+        const c = this.cards.find((x) => x.id === this.bar.id);
+        if (!c || V.barKind(c.data) !== 'live') return; // a Reply's Enter submits the form, as before
+        e.preventDefault();
+        this.submitLive(F.forKey(this.followUp, e.ctrlKey));
+      });
       form.addEventListener('submit', (e) => {
         e.preventDefault();
         const c = this.cards.find((x) => x.id === this.bar.id);
         const text = input.value.trim();
-        if (c && text) this.submitReply(c.data, text);
+        if (c && text && V.barKind(c.data) === 'reply') this.submitReply(c.data, text);
       });
+      queue.addEventListener('click', () => this.submitLive('queue'));
+      steer.addEventListener('click', () => this.submitLive('steer'));
       close.addEventListener('click', () => { if (this.bar.id != null) this.closeReply(this.bar.id); });
       // The window can take focus a moment after the bar appears; put the caret in when it does.
       window.addEventListener('focus', () => { if (this.barOn) this.focusInput(); });
     }
 
-    // The bar's text, error and Send state, from the front card's draft and error.
+    // The bar's text, error and send buttons, from the front card's draft and error. A completed
+    // card's bar has Send; the live card's has Queue and Steer (#125), each named with its key.
     paintBar() {
       const b = this.bar;
       const id = b.id;
@@ -295,7 +361,21 @@
       b.err.textContent = e;
       b.err.title = e;
       if (e) b.input.setAttribute('aria-invalid', 'true'); else b.input.removeAttribute('aria-invalid');
-      b.send.disabled = !b.input.value.trim();
+      const card = this.cards.find((x) => x.id === id);
+      const live = !!card && V.barKind(card.data) === 'live';
+      b.form.dataset.kind = live ? 'live' : 'reply';
+      const empty = !b.input.value.trim();
+      b.send.hidden = live;
+      b.queue.hidden = !live;
+      b.steer.hidden = !live;
+      b.send.disabled = b.queue.disabled = b.steer.disabled = empty;
+      if (!live) { b.input.placeholder = 'Send a follow-up…'; return; }
+      const key = (kind) => (F.forKey(this.followUp, false) === kind ? 'Enter' : 'Ctrl+Enter');
+      b.input.placeholder = F.forKey(this.followUp, false) === 'queue' ? 'Enter queues, Ctrl+Enter steers' : 'Enter steers, Ctrl+Enter queues';
+      b.queue.title = `Queue: send when the run ends (${key('queue')})`;
+      b.steer.title = `Steer: send into the run now (${key('steer')})`;
+      b.queue.setAttribute('aria-keyshortcuts', key('queue'));
+      b.steer.setAttribute('aria-keyshortcuts', key('steer'));
     }
 
     // Show, move or hide the bar so it matches the front card. Called after every change that can
@@ -313,8 +393,8 @@
       if (b.id !== c.id) {
         b.id = c.id;
         b.input.value = this.replyDraft.get(c.id) || '';
-        b.form.setAttribute('aria-label', `Follow-up to ${c.data.title || 'this thread'}`);
       }
+      b.form.setAttribute('aria-label', `${c.data.live ? 'Message to' : 'Follow-up to'} ${c.data.title || 'this thread'}`);
       b.form.hidden = false;
       this.paintBar();
       this.setBarOn(true);
@@ -339,10 +419,10 @@
       }
     }
 
-    // The Reply buttons say whether their card's bar is open (aria-expanded).
+    // The Reply and message buttons say whether their card's bar is open (aria-expanded).
     refreshReplyButtons() {
       for (const c of this.cards) {
-        const b = c.el.querySelector('.card__reply');
+        const b = c.el.querySelector('.card__reply, .card__follow');
         if (b) b.setAttribute('aria-expanded', String(this.replyOpen.has(c.id)));
       }
     }
@@ -356,10 +436,11 @@
       this.host.stop(c.data.thread);
     }
 
-    // The user pressed Reply: open the bar (or close it if it is open).
+    // The user pressed Reply, or the live card's message button: open the bar (or close it if it is
+    // open). A live card that waits on you has no such button (V.followable).
     reply(i) {
       const c = this.cards[i];
-      if (!c || !c.data.thread || !this.canCommand) return;
+      if (!c || !V.followable(c.data) || !this.canCommand) return;
       if (this.replyOpen.has(c.id)) { this.closeReply(c.id); return; }
       this.replyOpen.add(c.id);
       this.replyError.delete(c.id);
@@ -369,14 +450,37 @@
 
     // Sending closes the bar at once and puts the window back; the text is held until the result, so
     // a refused send can bring it back (commandResult).
-    submitReply(t, text) {
+    // `mode` is 'queue' or 'steer' from the live card's bar (#125), and absent for a Reply.
+    submitReply(t, text, mode) {
       this.replyError.delete(t.id);
-      this.replyPending.set(t.thread, { id: t.id, text });
+      this.replyPending.set(t.thread, { id: t.id, text, mode });
       this.replyDraft.set(t.id, '');
       this.replyOpen.delete(t.id);
       this.refreshReplyButtons();
       this.syncBar();
-      this.host.send(t.thread, text);
+      this.host.send(t.thread, text, mode);
+    }
+
+    // The live card's bar sends the typed text as `mode` ('queue' or 'steer'); nothing for empty text.
+    submitLive(mode) {
+      const c = this.cards.find((x) => x.id === this.bar.id);
+      const text = this.bar.input.value.trim();
+      if (!c || !text || V.barKind(c.data) !== 'live' || !c.data.thread) return;
+      this.submitReply(c.data, text, F.read(mode));
+    }
+
+    // "Queued" or "Steered" in place of "Working…" on a thread's live card for about 2 s (#125).
+    flash(token, word) {
+      const old = this.notice.get(token);
+      if (old) clearTimeout(old.timer);
+      const timer = setTimeout(() => { this.notice.delete(token); this.refillLive(token); }, F.NOTICE_MS);
+      this.notice.set(token, { word, timer });
+      this.refillLive(token);
+    }
+
+    refillLive(token) {
+      const c = this.cards.find((x) => x.data.live && x.data.thread === token);
+      if (c) this.fill(c.el, c.data);
     }
 
     closeReply(id) {
@@ -397,8 +501,8 @@
 
     // A command's outcome (#25): clear Stop's busy state; on a refused follow-up, put its text back
     // as the draft and reopen the bar on that card with the message. `res` is
-    // { kind: 'stop' | 'send', token, ok, error }, token the card's opaque thread token echoed back
-    // from the main process.
+    // { kind: 'stop' | 'send', token, ok, error, mode }, token the card's opaque thread token echoed
+    // back from the main process, mode 'queue' or 'steer' for a send from the live card (#125).
     commandResult(res) {
       if (!res || !res.token) return;
       if (res.kind === 'stop') {
@@ -408,8 +512,13 @@
       } else if (res.kind === 'send') {
         const pending = this.replyPending.get(res.token);
         this.replyPending.delete(res.token);
-        if (res.ok) return;
-        const i = this.cards.findIndex((x) => !x.data.live && x.data.thread === res.token);
+        // A queued or steered message was accepted: say so on the live card for a moment (#125).
+        if (res.ok) { if (res.mode && F.NOTICE[res.mode]) this.flash(res.token, F.NOTICE[res.mode]); return; }
+        // A Reply came from a completed card. A queue or steer came from the live card, but that run
+        // may have ended since: then the refusal lands on the thread's completed card, whose bar is a
+        // Reply, so the text can still be sent.
+        let i = this.cards.findIndex((x) => x.data.thread === res.token && !!x.data.live === !!res.mode);
+        if (i < 0 && res.mode) i = this.cards.findIndex((x) => x.data.thread === res.token);
         if (i < 0) return;
         const c = this.cards[i];
         if (pending && !this.replyDraft.get(c.id)) this.replyDraft.set(c.id, pending.text);

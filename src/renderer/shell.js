@@ -77,7 +77,8 @@
   const HANDOFF_MS = 2500; // how long a finished live card waits for its completed card
 
   // host: { setClickable(on), openApp(), openMenu(), openCard(id), dismissCard(id), openLive(),
-  //         stopCard(token), sendFollowUp(token, text), replyFocus(on) }.
+  //         stopCard(token), sendFollowUp(token, text, mode), replyFocus(on) }. mode is 'queue' or
+  //         'steer' from the live card's bar (#125), and absent for a Reply.
   // pet: the PetController.
   class Shell {
     constructor(root, pet, host) {
@@ -163,7 +164,7 @@
         },
         dismiss: (id) => this.host.dismissCard(id),
         stop: (token) => this.host.stopCard(token),
-        send: (token, text) => this.host.sendFollowUp(token, text),
+        send: (token, text, mode) => this.host.sendFollowUp(token, text, mode),
         // The follow-up bar went up or down (#137): the window must be focusable while it is up.
         replyFocus: (on) => this.replyFocus(on),
         // A card being swiped (#58) can take the pointer past the shell's edge; while it is, the
