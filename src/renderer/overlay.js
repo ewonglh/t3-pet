@@ -105,6 +105,7 @@
     if (!s) return;
     if (s.gazeRadius) pet.setGazeRadius(s.gazeRadius);
     if (typeof s.gravity === 'boolean') pet.setGravity(s.gravity);
+    if (Array.isArray(s.fps)) pet.setFps(s.fps);
   });
   // The theme (#19): the main process resolves Light, Dark or Match system and sends 'light' or
   // 'dark'. data-theme on <html> re-themes the pill, cards and menu through design/tokens.css.

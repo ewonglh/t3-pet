@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { DEFAULT_FPS, rowFps, oneShotSeconds } = require('../src/shared/sheet-timing');
+const { DEFAULT_FPS, FPS_SETTING_MIN, FPS_SETTING_MAX, overrideFps, rowFps, oneShotSeconds } = require('../src/shared/sheet-timing');
 const { ROW } = require('../src/shared/pet-rows');
 const { loadPetFolder } = require('../src/main/pets');
 
@@ -71,4 +71,26 @@ test('the loader returns per-row fps and warnings from pet.json', () => {
     fs.rmSync(a, { recursive: true, force: true });
     fs.rmSync(b, { recursive: true, force: true });
   }
+});
+
+test('overrideFps overrides all rows when given a valid integer in [1, 30]', () => {
+  assert.equal(FPS_SETTING_MIN, 1);
+  assert.equal(FPS_SETTING_MAX, 30);
+  const base = [8, 8, 8, 8, 8, 8, 8, 8, 8];
+  assert.deepEqual(overrideFps(base, 9, 1), new Array(9).fill(1));
+  assert.deepEqual(overrideFps(base, 9, 30), new Array(9).fill(30));
+  assert.deepEqual(overrideFps(base, 9, 14), new Array(9).fill(14));
+  assert.deepEqual(overrideFps(base, 11, 20), new Array(11).fill(20));
+});
+
+test('overrideFps returns a copy of baseFps or default array when override is invalid', () => {
+  const base = [10, 12, 10, 8, 8, 8, 8, 8, 8];
+  for (const bad of [0, 31, -5, 100, 8.5, NaN, Infinity, -Infinity, '12', null, undefined, {}, []]) {
+    const res = overrideFps(base, 9, bad);
+    assert.deepEqual(res, base, `override: ${bad}`);
+    assert.notEqual(res, base, 'must return a copy of baseFps');
+  }
+  // When baseFps is not an array, falls back to DEFAULT_FPS
+  assert.deepEqual(overrideFps(null, 9, 0), new Array(9).fill(DEFAULT_FPS));
+  assert.deepEqual(overrideFps(undefined, 9, 'fast'), new Array(9).fill(DEFAULT_FPS));
 });

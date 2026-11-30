@@ -12,7 +12,8 @@ const { trayImage } = require('./main/icon');
 const { buildThreadLink } = require('./main/thread-link');
 const { resolvePet, listPets, loadDefaultPet } = require('./main/pets');
 const petChoice = require('./shared/pet-choice');
-const { readSettings, writeSettings, SECTIONS, POLL_CHOICES, GAZE_MIN, GAZE_MAX } = require('./main/settings');
+const { readSettings, writeSettings, SECTIONS, POLL_CHOICES, GAZE_MIN, GAZE_MAX, BUILTIN_FPS_KEY, FPS_MIN, FPS_MAX, fpsKeyFor, readPetFps } = require('./main/settings');
+const { overrideFps, DEFAULT_FPS } = require('./shared/sheet-timing');
 const { createSettingsWindow } = require('./main/settings-window');
 const { createLiveService } = require('./main/live-service');
 const { createCardStore } = require('./main/cards');
@@ -473,7 +474,7 @@ function rescanPets() { installedPets = listPets(); updateTray(); }
 function petInfo(pet) {
   console.log(`[t3-pet] pet: ${pet.name} (${pet.rows} rows)`);
   for (const w of pet.warnings) console.log(`[t3-pet] pet.json: ${w}`);
-  const info = { name: pet.name, rows: pet.rows, fps: pet.fps, dataUrl: `data:${pet.mime};base64,${pet.bytes.toString('base64')}` };
+  const info = { name: pet.name, rows: pet.rows, fps: pet.fps, baseFps: pet.fps, dataUrl: `data:${pet.mime};base64,${pet.bytes.toString('base64')}` };
   if (pet.gaze) info.gazeUrl = `data:${pet.gaze.mime};base64,${pet.gaze.bytes.toString('base64')}`;
   return info;
 }
@@ -510,7 +511,9 @@ function saveSettings(what) {
 function sendPet(pet) {
   if (!pet) return;
   petLoadSent += 1;
-  send('pet', { ...pet, load: petLoadSent });
+  const key = pet.builtin ? null : chosenKey;
+  const fps = overrideFps(pet.baseFps || pet.fps, pet.rows, settings.petFps[fpsKeyFor(key)]);
+  send('pet', { name: pet.name, rows: pet.rows, fps, dataUrl: pet.dataUrl, gazeUrl: pet.gazeUrl, builtin: pet.builtin, load: petLoadSent });
 }
 
 function choosePet(key) {
@@ -594,6 +597,8 @@ function settingsState() {
     launchAtLogin: settings.launchAtLogin,
     pollMs: settings.pollMs,
     gazeRadius: settings.gazeRadius,
+    petFps: settings.petFps,
+    fpsRange: [FPS_MIN, FPS_MAX],
     pollChoices: POLL_CHOICES,
     gazeRange: [GAZE_MIN, GAZE_MAX],
     section: settings.section,
@@ -623,6 +628,21 @@ function applyLoginItem(on) {
 // dropped by writeSettings; the return value is what the window draws next.
 function updateSettings(patch) {
   const next = { ...settings };
+  let fpsChanged = false;
+  let activeFps = null;
+  if ('petFps' in patch && patch.petFps && typeof patch.petFps === 'object') {
+    next.petFps = readPetFps(patch.petFps);
+    if (chosenPet) {
+      const activeKey = chosenPet && !chosenPet.builtin ? chosenKey : null;
+      const oldFps = overrideFps(chosenPet.baseFps || chosenPet.fps, chosenPet.rows, settings.petFps[fpsKeyFor(activeKey)]);
+      const newFps = overrideFps(chosenPet.baseFps || chosenPet.fps, chosenPet.rows, next.petFps[fpsKeyFor(activeKey)]);
+      if (oldFps.some((v, i) => v !== newFps[i])) {
+        fpsChanged = true;
+        activeFps = newFps;
+      }
+    }
+    settings = { ...settings, petFps: next.petFps };
+  }
   if ('pet' in patch) {
     if (patch.pet === null || typeof patch.pet === 'string') choosePet(patch.pet);
     next.pet = chosenKey;
@@ -674,6 +694,9 @@ function updateSettings(patch) {
   if ('gravity' in patch && typeof patch.gravity === 'boolean') next.gravity = patch.gravity;
   settings = next;
   saveSettings('settings');
+  if (fpsChanged && !('pet' in patch)) {
+    send('settings', { fps: activeFps });
+  }
   // Gravity goes through the one setter the tray and the overlay menu use, so all three agree.
   if (gravityChanged) setGravity(next.gravity);
   if (displayChanged) setDisplayFollow(next.display);
@@ -685,8 +708,14 @@ function updateSettings(patch) {
 // A pet tile's picture: Pip, and installed pets for their spritesheet frame, read through the same
 // loader the overlay uses. Failure gives no picture, and the tile falls back to a plain block.
 function petTiles() {
-  const tiles = [{ key: null, name: 'Pip (built-in)', dataUrl: petPicture(loadDefaultPet()) }];
-  for (const p of installedPets) tiles.push({ key: p.key, name: p.name, dataUrl: petPicture(resolvePet(p.key)) });
+  const pip = loadDefaultPet();
+  const pipFps = Math.max(FPS_MIN, Math.min(FPS_MAX, Math.round((pip && pip.ok && pip.fps && pip.fps[0]) || DEFAULT_FPS)));
+  const tiles = [{ key: null, name: 'Pip (built-in)', dataUrl: petPicture(pip), defaultFps: pipFps }];
+  for (const p of installedPets) {
+    const loaded = resolvePet(p.key);
+    const defaultFps = Math.max(FPS_MIN, Math.min(FPS_MAX, Math.round((loaded && loaded.ok && loaded.fps && loaded.fps[0]) || DEFAULT_FPS)));
+    tiles.push({ key: p.key, name: p.name, dataUrl: petPicture(loaded), defaultFps });
+  }
   return tiles;
 }
 function petPicture(pet) {

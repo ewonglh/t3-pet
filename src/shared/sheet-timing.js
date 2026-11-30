@@ -13,8 +13,18 @@
   const DEFAULT_FPS = 8;
   const MIN_FPS = 1;
   const MAX_FPS = 60;
+  const FPS_SETTING_MIN = 1;
+  const FPS_SETTING_MAX = 30;
 
   const valid = (n) => typeof n === 'number' && Number.isFinite(n) && n >= MIN_FPS && n <= MAX_FPS;
+
+  // override: user-configured frames per second for all rows of a pet. When valid, overrides baseFps.
+  function overrideFps(baseFps, rows, override) {
+    if (Number.isInteger(override) && override >= FPS_SETTING_MIN && override <= FPS_SETTING_MAX) {
+      return new Array(rows).fill(override);
+    }
+    return Array.isArray(baseFps) ? [...baseFps] : new Array(rows).fill(DEFAULT_FPS);
+  }
 
   // raw: the `fps` value from pet.json (any type). rowNames: row names in sheet order.
   // Returns { fps, warnings } where fps has one number per row of the sheet (rowCount long).
@@ -45,5 +55,5 @@
     return Math.max(1, frames) / (valid(fps) ? fps : DEFAULT_FPS);
   }
 
-  return { DEFAULT_FPS, MIN_FPS, MAX_FPS, rowFps, oneShotSeconds };
+  return { DEFAULT_FPS, MIN_FPS, MAX_FPS, FPS_SETTING_MIN, FPS_SETTING_MAX, rowFps, oneShotSeconds, overrideFps };
 });

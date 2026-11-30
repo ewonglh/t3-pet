@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { listPets } = require('../src/main/pets');
-const { readSettings, writeSettings, SECTIONS, DEFAULTS, POLL_CHOICES } = require('../src/main/settings');
+const { readSettings, writeSettings, SECTIONS, DEFAULTS, POLL_CHOICES, BUILTIN_FPS_KEY, FPS_MIN, FPS_MAX, fpsKeyFor, readPetFps } = require('../src/main/settings');
 
 function fakePng(w, h) {
   const b = Buffer.alloc(33);
@@ -228,5 +228,46 @@ test('settings: the hover radius is kept inside 80 to 400 px, defaulting to 220'
     assert.equal(readSettings(file).gazeRadius, 220, 'not a whole number: default');
     fs.writeFileSync(file, JSON.stringify({ gazeRadius: '220' }));
     assert.equal(readSettings(file).gazeRadius, 220);
+  } finally { rm(d); }
+});
+
+test('settings: petFps round-trips valid values, clamps to 1..30, and ignores bad keys/values', () => {
+  assert.equal(BUILTIN_FPS_KEY, ':builtin');
+  assert.equal(FPS_MIN, 1);
+  assert.equal(FPS_MAX, 30);
+  assert.equal(fpsKeyFor(null), ':builtin');
+  assert.equal(fpsKeyFor(undefined), ':builtin');
+  assert.equal(fpsKeyFor(''), ':builtin');
+  assert.equal(fpsKeyFor(':builtin'), ':builtin');
+  assert.equal(fpsKeyFor('boba'), 'boba');
+  assert.equal(fpsKeyFor('invalid key!'), ':builtin');
+
+  // readPetFps unit tests
+  assert.deepEqual(readPetFps(null), {});
+  assert.deepEqual(readPetFps([]), {});
+  assert.deepEqual(readPetFps('string'), {});
+  assert.deepEqual(readPetFps({ ':builtin': 12, 'boba': 24 }), { ':builtin': 12, 'boba': 24 });
+  // Clamping
+  assert.deepEqual(readPetFps({ ':builtin': 0, 'boba': 35 }), { ':builtin': 1, 'boba': 30 });
+  // Non-integers ignored
+  assert.deepEqual(readPetFps({ ':builtin': 12.5, 'boba': '15', 'amy': NaN }), {});
+  // Bad keys dropped
+  assert.deepEqual(readPetFps({ '../evil': 10, 'has space': 10, 'boba': 10 }), { 'boba': 10 });
+
+  // Persistence in settings.json
+  const d = tmp();
+  const file = path.join(d, 'settings.json');
+  try {
+    assert.deepEqual(readSettings(file).petFps, {});
+    assert.equal(writeSettings(file, { petFps: { ':builtin': 15, 'boba': 20 } }), true);
+    assert.deepEqual(readSettings(file).petFps, { ':builtin': 15, 'boba': 20 });
+
+    // Partial updates and clamping in writeSettings
+    assert.equal(writeSettings(file, { petFps: { ':builtin': 0, 'boba': 40, 'bad key': 10 } }), true);
+    assert.deepEqual(readSettings(file).petFps, { ':builtin': 1, 'boba': 30 });
+
+    // File with bad data
+    fs.writeFileSync(file, JSON.stringify({ petFps: { ':builtin': 'fast', 'boba': 14 } }));
+    assert.deepEqual(readSettings(file).petFps, { 'boba': 14 });
   } finally { rm(d); }
 });
