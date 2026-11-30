@@ -162,7 +162,6 @@
 .card[data-status="waiting"] .card__status { color: var(--waiting-foreground); }
 .card[data-live] .card__time { display: none; }
 .card[data-live][aria-disabled="true"] .card__main { cursor: default; }
-.card[data-live][aria-disabled="true"] .card__open { display: none; }
 .card__line .is-live { font-size: 12.5px; color: var(--muted-foreground); }
 .card__line .is-more { font-size: 12.5px; color: var(--muted-foreground); opacity: 0.75; margin-inline-start: var(--space-2); }
 @keyframes card-spin { to { transform: rotate(360deg); } }
@@ -171,30 +170,39 @@
 .card__title { font-weight: var(--weight-semibold); color: var(--card-foreground); margin-inline-end: var(--space-2); }
 .card__snippet { font-size: 12.5px; color: var(--muted-foreground); }
 .card__end { position: relative; flex: none; display: grid; justify-items: end; min-width: 44px; }
-.card__time, .card__open { grid-area: 1 / 1; white-space: nowrap; transition: opacity var(--dur-fade) linear; }
-.card__time { color: var(--muted-foreground); font-size: 11px; font-variant-numeric: tabular-nums; }
-.card__open { display: inline-flex; align-items: center; gap: 2px; font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--card-foreground); opacity: 0; }
-.card__open .icon { width: 14px; height: 14px; }
+/* The whole card opens the thread, so there is no "Open" text beside the time (#136). */
+.card__time { grid-area: 1 / 1; white-space: nowrap; color: var(--muted-foreground); font-size: 11px; font-variant-numeric: tabular-nums; }
 
-.card__dismiss {
-  position: absolute; top: -7px; left: -7px; z-index: 3; width: 20px; height: 20px; padding: 0;
-  display: grid; place-items: center; border-radius: var(--radius-pill);
-  border: 1px solid var(--card-border); background: var(--popover); color: var(--foreground); cursor: pointer;
-  opacity: 0; transform: scale(0.8); pointer-events: none;
-  transition: opacity var(--dur-fade) linear, transform var(--dur-move) var(--ease-out);
+/* The one round icon-only button (#136): Stop, Reply, dismiss, the browse chips and the follow-up
+   bar's Send and close all wear it. A circle of --round-btn-size with a 12px icon, the same on every
+   card control. Hover adds the same tint the pill's buttons use (--pill-hover) on top of the
+   surface; the border never changes and nothing is outlined or filled red. Keyboard focus keeps its
+   ring, on :focus-visible only. Each button's own class only places it and decides when it shows.
+   The tint is a translucent layer (a gradient image) so the opaque --popover surface stays under it. */
+.round-btn {
+  box-sizing: border-box; display: grid; place-items: center; flex: none; margin: 0; padding: 0;
+  width: var(--round-btn-size); height: var(--round-btn-size);
+  border-radius: 50%; border: 1px solid var(--card-border);
+  background-color: var(--popover); color: var(--foreground); cursor: pointer;
   box-shadow: 0 2px 6px rgb(0 0 0 / 25%);
 }
-.card__dismiss .icon { width: 12px; height: 12px; stroke-width: 2.5; }
-.card__dismiss:focus-visible { box-shadow: var(--focus-ring); opacity: 1; transform: none; pointer-events: auto; }
+.round-btn .icon { width: 12px; height: 12px; stroke-width: 2.5; }
+.round-btn:hover:not(:disabled) { background-image: linear-gradient(var(--pill-hover), var(--pill-hover)); }
+.round-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.round-btn:disabled { opacity: 0.45; cursor: default; }
 
-/* Hover / focus / keyboard-active: show dismiss and swap time for "Open" */
+/* Dismiss: a corner badge on the front card, shown on hover or focus. */
+.card__dismiss {
+  position: absolute; top: -7px; left: -7px; z-index: 3;
+  opacity: 0; transform: scale(0.8); pointer-events: none;
+  transition: opacity var(--dur-fade) linear, transform var(--dur-move) var(--ease-out);
+}
+.card__dismiss:focus-visible { opacity: 1; transform: none; pointer-events: auto; }
+
+/* Hover / focus / keyboard-active: show dismiss */
 .card:hover, .card.is-hover, .card:focus-within { background: var(--card-hover-surface); }
 .card:hover .card__dismiss, .card.is-hover .card__dismiss, .card:focus-within .card__dismiss,
 .stack:is(:hover, :focus-within, [data-active]) .card[data-d="0"] .card__dismiss { opacity: 1; transform: none; pointer-events: auto; }
-.card:hover .card__open, .card.is-hover .card__open, .card:focus-within .card__open,
-.stack:is(:hover, :focus-within, [data-active]) .card[data-d="0"] .card__open { opacity: 1; }
-.card:hover .card__time, .card.is-hover .card__time, .card:focus-within .card__time,
-.stack:is(:hover, :focus-within, [data-active]) .card[data-d="0"] .card__time { opacity: 0; }
 
 /* ---------- Stack ---------- */
 .stack { position: relative; width: var(--card-width); margin-top: var(--space-3); height: calc(var(--card-height) + 3 * var(--stack-step-y)); }
@@ -248,18 +256,7 @@
    chips (owner's choice; #61, design/pill-nav.html option "chips"). They are never in the pill, so
    the bell cannot move. Each is 22px, with the count between them; all three are centred on the
    card by shell.css, which also flips the group to the left edge when the right has no room. */
-.edge-chip {
-  display: grid; place-items: center; width: var(--chip-size); height: var(--chip-size); padding: 0; cursor: pointer;
-  border-radius: 50%; border: 1px solid var(--pill-border); background: var(--pill-surface);
-  color: var(--pill-foreground); box-shadow: var(--pill-shadow);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
-  transition: background var(--dur-fast) linear, border-color var(--dur-fade) linear, transform var(--dur-fast) linear;
-}
-.edge-chip:hover { background: var(--pill-hover); }
-.edge-chip:active, .edge-chip.is-pressed { background: var(--pill-hover); transform: translateY(1px); }
-.edge-chip:disabled { opacity: 0.35; cursor: default; }
-.edge-chip .icon { width: 13px; height: 13px; }
+.edge-chip { transition: border-color var(--dur-fade) linear; }
 /* One line, always: "12 / 12" is wider than a chip and would wrap at the count's narrow column,
    which would make the group taller than the card and push the top chip off it. The group is as
    wide as its widest child, so the count sets the width and both chips centre on it. */

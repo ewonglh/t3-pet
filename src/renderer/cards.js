@@ -174,19 +174,17 @@
       if (!live && t.snippet) line.append(mk('span', 'card__snippet', t.snippet));
       body.append(line);
       main.append(sr, st, body);
+      // The whole card opens the thread, so there is no separate "Open" control (#136).
       if (!live) {
         const end = mk('span', 'card__end');
-        const open = mk('span', 'card__open', 'Open ');
-        open.setAttribute('aria-hidden', 'true');
-        open.append(icon('arrow-up-right'));
-        end.append(mk('span', 'card__time', V.relTime(t.completedAt, Date.now())), open);
+        end.append(mk('span', 'card__time', V.relTime(t.completedAt, Date.now())));
         main.append(end);
       }
       li.replaceChildren(main);
       // Stop (#25, #119): only a live card with a thread, and only while the socket is connected.
       // Sits on the right side inside the card.
       if (live && t.thread && this.canCommand) {
-        const stop = mk('button', 'card__stop');
+        const stop = mk('button', 'card__stop round-btn');
         stop.type = 'button';
         const stopping = this.pendingStop.has(t.thread);
         stop.setAttribute('aria-label', `${stopping ? 'Stopping' : 'Stop'} ${t.title || 'this thread'}`);
@@ -200,17 +198,19 @@
       // one-line field laid over the card, so the deck geometry does not change.
       if (!live) {
         if (t.thread && this.canCommand) {
-          const reply = mk('button', 'card__reply');
+          const reply = mk('button', 'card__reply round-btn');
           reply.type = 'button';
           reply.setAttribute('aria-label', `Reply to ${t.title || 'this thread'}`);
+          reply.title = 'Reply';
           reply.setAttribute('aria-expanded', String(this.replyOpen.has(t.id)));
           reply.append(icon('message-square'));
           li.append(reply);
           if (this.replyOpen.has(t.id)) this.buildReply(li, t);
         }
-        const dis = mk('button', 'card__dismiss');
+        const dis = mk('button', 'card__dismiss round-btn');
         dis.type = 'button';
         dis.setAttribute('aria-label', `Dismiss ${t.title}`);
+        dis.title = 'Dismiss';
         dis.append(icon('x'));
         li.append(dis);
       }
@@ -229,8 +229,11 @@
       if (err) input.setAttribute('aria-invalid', 'true');
       input.setAttribute('enterkeyhint', 'send');
       input.value = this.replyDraft.get(t.id) || '';
-      const send = mk('button', 'card__reply-send', 'Send');
+      const send = mk('button', 'card__reply-send round-btn');
       send.type = 'submit';
+      send.setAttribute('aria-label', 'Send follow-up');
+      send.title = 'Send';
+      send.append(icon('arrow-up'));
       send.disabled = !input.value.trim();
       input.addEventListener('input', () => {
         this.replyDraft.set(t.id, input.value);

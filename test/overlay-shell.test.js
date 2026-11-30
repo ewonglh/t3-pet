@@ -181,14 +181,14 @@ test('chipSide: the chips never need to widen the shell, so the deck placement i
 // #61: a two-digit count ("12 / 12") is wider than a chip, so the group's foot grows and a deck
 // that fitted its chips can need the left edge instead.
 test('chipSide: the caller can pass the group\'s real foot, wider than a single chip', () => {
-  const fitsChip = 1920 - 8 - CHIP - 384;   // room for a 26px foot on the right
+  const fitsChip = 1920 - 8 - CHIP - 384;   // room for a 28px foot on the right
   const fitsWide = 1920 - 8 - 44 - 384;     // room for a 40px count plus its gap on the right
   assert.equal(chipSide({ left: fitsChip, width: 384, w: 1920 }), 'right');
   assert.equal(chipSide({ left: fitsChip, width: 384, w: 1920, chip: 44 }), 'left');
   assert.equal(chipSide({ left: fitsWide, width: 384, w: 1920, chip: 44 }), 'right');
   // GAP_CHIP is the gap the caller adds to the group's width; CHIP is a chip plus that gap.
-  assert.equal(CHIP, 22 + GAP_CHIP);
-
+  // The chip is a round card button (--round-btn-size in design/tokens.css, 24px, #136).
+  assert.equal(CHIP, 24 + GAP_CHIP);
 });
 
 // #61: the bell must be at the same screen x with the stack open and closed, including next to a
