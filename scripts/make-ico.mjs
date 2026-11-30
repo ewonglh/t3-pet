@@ -1,14 +1,16 @@
 // Builds the app icon and tray icon source from Pip's spritesheet (the built-in pet), so there is
 // no separate icon file to keep in step. Writes build/icon.ico in sizes Windows uses for the exe,
 // taskbar and shortcuts, cropped to the painted area of Pip's first idle frame like the tray icon
-// (src/main/icon.js). Reads the sheet with a small PNG decoder, so there are no dependencies.
-// Usage: node scripts/make-ico.mjs
+// (src/main/icon.js): a square around it with a small, even margin, so Pip fills the icon (#110).
+// Reads the sheet with a small PNG decoder, so there are no dependencies.
+// Usage: node scripts/make-ico.mjs — or `npm run icon`.
 import { createRequire } from 'node:module';
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
 
 const require = createRequire(import.meta.url);
 const { FRAME_W, FRAME_H } = require('../src/shared/sheet-grid.js');
+const ICON = require('../src/shared/icon-crop.js');
 
 const SIZES = [16, 24, 32, 48, 64, 128, 256];
 
@@ -37,26 +39,6 @@ function decodePng(buf) {
   return { w, h, rgba: out };
 }
 
-// Smallest square around the painted pixels, as src/main/icon.js crops it: centred on the pixel
-// box, 4 px of margin, never outside the frame. Kept in step by hand with that file.
-function paintedSquare(rgba, w, h) {
-  let l = w, r = -1, t = h, b = -1;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      if (rgba[(y * w + x) * 4 + 3] < 16) continue;
-      if (x < l) l = x;
-      if (x > r) r = x;
-      if (y < t) t = y;
-      if (y > b) b = y;
-    }
-  }
-  if (r < 0) return { x: 0, y: 0, size: Math.min(w, h) };
-  const side = Math.min(Math.max(r - l + 1, b - t + 1) + 4, w, h);
-  const x = Math.max(0, Math.min(w - side, Math.round((l + r) / 2 - side / 2)));
-  const y = Math.max(0, Math.min(h - side, Math.round((t + b) / 2 - side / 2)));
-  return { x, y, size: side };
-}
-
 // Box-filter resample to size x size RGBA (a plain average over the source square; at the sizes
 // used here the pixel-art source is either near 1:1 or heavily downsampled, where it reads fine).
 function resize(square, size) {
@@ -82,9 +64,12 @@ function resize(square, size) {
 
 // The first idle frame, cropped: the tray icon and the exe icon show the same pose. Frame 0 is at
 // the sheet's top-left, so the frame's pixels are the sheet's at the same x and y; the buffer
-// keeps the full sheet and indexes with its stride.
+// keeps the full sheet and indexes with its stride. The crop comes from src/shared/icon-crop.js,
+// the same rules as the tray icon: a square around the painted pixels with a 5% margin a side.
+// Reading the frame with the frame's own width as the stride finds nothing painted, falls back to
+// the whole frame, and that is what made Pip tiny (#110).
 const sheet = decodePng(readFileSync(new URL('../assets/pets/pip/spritesheet.png', import.meta.url)));
-const square = paintedSquare(sheet.rgba, FRAME_W, FRAME_H);
+const square = ICON.iconSquare(ICON.paintedBox(sheet.rgba, sheet.w, FRAME_W, FRAME_H), FRAME_W, FRAME_H);
 const sized = SIZES.map((s) => ({ s, px: resize({ ...square, rgba: sheet.rgba, w: sheet.w }, s) }));
 
 // ICO container: PNG-encoded entries (Vista and later), one per size.
@@ -117,9 +102,9 @@ const dir = Buffer.alloc(entries.length * 16);
 let offset = 6 + dir.length;
 entries.forEach(({ s, data }, i) => {
   const d = dir.subarray(i * 16, i * 16 + 16);
-  d[0] = s === 256 ? 0 : s; // 256 is written as 0
+  d[0] = s === 256 ? 0 : s; // width; 256 is written as 0
   d[1] = s === 256 ? 0 : s; // height, same encoding as width
-  d[1] = 0; d[2] = 0; d[3] = 0; // colours, reserved
+  d[2] = 0; d[3] = 0; // palette colours, reserved
   d.writeUInt16LE(1, 4); d.writeUInt16LE(32, 6); // 1 icon, 32 bpp
   d.writeUInt32LE(data.length, 8); d.writeUInt32LE(offset, 12);
   offset += data.length;
