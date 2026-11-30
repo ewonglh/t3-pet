@@ -177,8 +177,14 @@
 
     press(r, i) {
       if (r.sub) { this.openSub(r, i); return; }
-      if (r.id.startsWith('pet:')) { this.host.act('pet', r.petKey); return; }
-      this.host.act(r.id);
+      this.act(r);
+    }
+
+    // Run one drawn row: the model says which id and pet key it carries, so a Switch pet row keeps
+    // its `pet:<key>` id and chooses that pet rather than falling through to "Pet it" (#107).
+    act(r) {
+      const a = M.action(r);
+      if (a) this.host.act(a.id, a.petKey);
     }
 
     // ---- submenu (Switch pet) ----------------------------------------------------------
@@ -201,7 +207,7 @@
         if (p.checked) { b.setAttribute('aria-checked', 'true'); b.append(icon('check', 'menu__check')); }
         else b.append(mk('span', 'menu__check', ''));
         b.append(mk('span', 'menu__label', p.label));
-        b.addEventListener('click', () => this.host.act('pet', p.petKey));
+        b.addEventListener('click', () => this.act(p));
         b.addEventListener('pointerenter', () => { this.subFocus = rows.indexOf(p); this.subPaint(); });
         return b;
       });
@@ -245,7 +251,7 @@
           break;
         case 'Enter': case ' ':
           e.preventDefault();
-          this.host.act('pet', this.subRows[this.subFocus].petKey);
+          this.act(this.subRows[this.subFocus]);
           break;
         case 'ArrowLeft':
           e.preventDefault();

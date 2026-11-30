@@ -11,6 +11,7 @@ const { readEnvironmentId } = require('./status/environment');
 const { trayImage } = require('./main/icon');
 const { buildThreadLink } = require('./main/thread-link');
 const { resolvePet, listPets, loadDefaultPet } = require('./main/pets');
+const petChoice = require('./shared/pet-choice');
 const { readSettings, writeSettings, SECTIONS, POLL_CHOICES, GAZE_MIN, GAZE_MAX } = require('./main/settings');
 const { createSettingsWindow } = require('./main/settings-window');
 const { createLiveService } = require('./main/live-service');
@@ -492,6 +493,7 @@ function loadPip() {
 }
 let chosenPet = null;
 let chosenKey = null; // folder name of the pet in use, or null for Pip
+let petLoadSent = 0; // the load number of the last pet sent, so a stale fallback request is ignored
 let installedPets = [];
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 let settings = { ...readSettings('') }; // replaced with what settings.json holds, at start-up
@@ -500,13 +502,25 @@ function saveSettings(what) {
   if (!writeSettings(settingsFile(), settings)) console.log(`[t3-pet] could not save the ${what}; it lasts until you quit`);
 }
 
+// Send a pet to the overlay, numbering it. The number comes back with a pet-fallback request, so a
+// failure for an older pet cannot replace a newer choice with Pip.
+function sendPet(pet) {
+  if (!pet) return;
+  petLoadSent += 1;
+  send('pet', { ...pet, load: petLoadSent });
+}
+
 function choosePet(key) {
-  const info = key ? loadPet(key) : null;
-  chosenPet = info ? { ...info, fallback: loadPip() } : loadPip();
-  chosenKey = info ? key : null;
+  // Pip is loaded only when the chosen pet is absent or failed, so a switch no longer logs Pip
+  // straight after the pet the user asked for (#107). The renderer asks for Pip itself if the sheet
+  // it was sent cannot be decoded (see the pet-fallback handler), so the second load waits until it
+  // is needed.
+  const picked = petChoice.pick(key, { load: loadPet, pip: loadPip });
+  chosenPet = picked.pet;
+  chosenKey = picked.key;
   settings = { ...settings, pet: chosenKey };
   saveSettings('pet choice');
-  send('pet', chosenPet);
+  sendPet(chosenPet);
   updateTray();
 }
 
@@ -761,6 +775,13 @@ ipcMain.on('menu-pick', (e, msg) => {
 ipcMain.on('menu-close', (e, reason) => {
   if (win && e.sender === win.webContents) closeOverlayMenu(String(reason || 'close'));
 });
+// The chosen pet's sheet failed to decode in the overlay (#107): load Pip now and send it, but only
+// if the renderer is still on the same load, so a newer choice is not replaced by an older failure.
+ipcMain.on('pet-fallback', (e, mine) => {
+  if (!win || e.sender !== win.webContents) return;
+  if (mine !== petLoadSent) return;
+  sendPet(loadPip()); // Pip, built-in; only now is it loaded
+});
 ipcMain.on('clickable', (e, on) => {
   // While the menu is open it owns the pointer; the overlay's own hover code cannot make the window
   // click-through underneath it.
@@ -783,7 +804,7 @@ ipcMain.on('ready', (e) => {
   send('paused', !following);
   send('settings', { gazeRadius: settings.gazeRadius, gravity: settings.gravity }); // hover radius and gravity
   send('theme', themeResolved());
-  if (chosenPet) send('pet', chosenPet);
+  if (chosenPet) sendPet(chosenPet);
   pushStatus();
   sendCards();
 });
@@ -801,9 +822,10 @@ app.whenReady().then(() => {
   testKeysOn = settings.testKeys || TEST_KEYS_ENV; // the env var still turns them on for one run
   if (settings.launchAtLogin) applyLoginItem(true); // keep Windows in step with the saved choice
   const spec = process.env.T3PET_PET || settings.pet;
-  chosenPet = loadPet(spec);
-  chosenKey = chosenPet && /^[\w.-]+$/.test(spec) ? spec : null; // a folder path is not in the menu
-  chosenPet = chosenPet ? { ...chosenPet, fallback: loadPip() } : loadPip();
+  // T3PET_PET wins for this run but is not saved, so it is not the remembered key.
+  const picked = petChoice.pick(spec, { load: loadPet, pip: loadPip });
+  chosenPet = picked.pet;
+  chosenKey = picked.key && /^[\w.-]+$/.test(spec) ? spec : null; // a folder path is not in the menu
   installedPets = listPets();
   cards = createCardStore({ file: path.join(app.getPath('userData'), 'cards.json') });
   settingsWin = createSettingsWindow({

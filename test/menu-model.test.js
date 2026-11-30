@@ -54,6 +54,20 @@ test('menu: rows carry the pet key back out, so the main process can choose a pe
   assert.equal(rows[1].petKey, 'boba');
 });
 
+test('menu: pressing a Switch pet row acts on that pet, never on "Pet it" (#107)', () => {
+  // A pet row keeps its `pet:<key>` id: the bare 'pet' id is the "Pet it" item.
+  const rows = M.petItems([{ key: 'boba', name: 'Boba' }], null);
+  assert.deepEqual(M.action(rows[1]), { id: 'pet:boba', petKey: 'boba' });
+  assert.deepEqual(M.action(rows[0]), { id: 'pet:builtin', petKey: null }); // Pip
+  // A top-level item carries its own id and no pet key.
+  assert.deepEqual(M.action(M.items().find((r) => r.id === 'pet')), { id: 'pet' });
+  assert.deepEqual(M.action(M.items().find((r) => r.id === 'pet-menu')), { id: 'pet-menu' });
+  // A separator or a row with no id runs nothing.
+  assert.equal(M.action({ sep: true }), null);
+  assert.equal(M.action({}), null);
+  assert.equal(M.action(null), null);
+});
+
 test('menu: Up and Down move and wrap at the ends, Home and End jump', () => {
   assert.equal(M.move(0, 'ArrowDown', 7), 1);
   assert.equal(M.move(6, 'ArrowDown', 7), 0); // wraps to the first

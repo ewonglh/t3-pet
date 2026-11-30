@@ -24,5 +24,8 @@ contextBridge.exposeInMainWorld('petAPI', {
   menu: (x, y) => ipcRenderer.send('menu-open', { x: Math.round(x), y: Math.round(y) }),
   menuPick: (id, petKey) => ipcRenderer.send('menu-pick', { id: String(id), petKey: petKey == null ? null : String(petKey) }),
   menuClose: (reason) => ipcRenderer.send('menu-close', String(reason)),
+  // The chosen pet's sheet could not be decoded here: ask for the built-in pet (#107). `mine` is
+  // the load number the renderer gave the failed pet, so a newer choice is not overwritten.
+  petFallback: (mine) => ipcRenderer.send('pet-fallback', mine),
   ready: () => ipcRenderer.send('ready'),
 });
