@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { listPets } = require('../src/main/pets');
-const { readSettings, writeSettings, SECTIONS, DEFAULTS, POLL_CHOICES, BUILTIN_FPS_KEY, FPS_MIN, FPS_MAX, fpsKeyFor, readPetFps } = require('../src/main/settings');
+const { readSettings, writeSettings, SECTIONS, DEFAULTS, POLL_CHOICES, BUILTIN_FPS_KEY, FPS_MIN, FPS_MAX, fpsKeyFor, readPetFps, petFpsFor, migratePetFps } = require('../src/main/settings');
 
 function fakePng(w, h) {
   const b = Buffer.alloc(33);
@@ -239,20 +239,41 @@ test('settings: petFps round-trips valid values, clamps to 1..30, and ignores ba
   assert.equal(fpsKeyFor(undefined), ':builtin');
   assert.equal(fpsKeyFor(''), ':builtin');
   assert.equal(fpsKeyFor(':builtin'), ':builtin');
+  assert.equal(fpsKeyFor(12), ':builtin', 'not a string');
+  // The key is the pet's display name (#130): spaces and non-ASCII are fine, ends are trimmed.
   assert.equal(fpsKeyFor('boba'), 'boba');
-  assert.equal(fpsKeyFor('invalid key!'), ':builtin');
+  assert.equal(fpsKeyFor('Boba Fett'), 'Boba Fett');
+  assert.equal(fpsKeyFor('  Mochi 猫 '), 'Mochi 猫');
+  assert.equal(fpsKeyFor('Pip'), 'Pip', 'an installed pet called Pip does not use the built-in key');
+  assert.notEqual(fpsKeyFor('Pip'), fpsKeyFor(null));
+  assert.equal(fpsKeyFor('   '), ':builtin');
+  assert.equal(fpsKeyFor('__proto__'), ':builtin');
+  assert.equal(fpsKeyFor('x'.repeat(200)), 'x'.repeat(80), 'capped at 80 characters');
 
   // readPetFps unit tests
   assert.deepEqual(readPetFps(null), {});
   assert.deepEqual(readPetFps([]), {});
   assert.deepEqual(readPetFps('string'), {});
   assert.deepEqual(readPetFps({ ':builtin': 12, 'boba': 24 }), { ':builtin': 12, 'boba': 24 });
+  assert.deepEqual(readPetFps({ 'Boba Fett': 9, 'Mochi 猫': 11 }), { 'Boba Fett': 9, 'Mochi 猫': 11 });
   // Clamping
   assert.deepEqual(readPetFps({ ':builtin': 0, 'boba': 35 }), { ':builtin': 1, 'boba': 30 });
   // Non-integers ignored
   assert.deepEqual(readPetFps({ ':builtin': 12.5, 'boba': '15', 'amy': NaN }), {});
-  // Bad keys dropped
-  assert.deepEqual(readPetFps({ '../evil': 10, 'has space': 10, 'boba': 10 }), { 'boba': 10 });
+  // Bad keys dropped: empty, too long, and __proto__
+  const longKey = 'k'.repeat(81);
+  const bad = JSON.parse(`{"": 10, "${longKey}": 10, "__proto__": 10, "boba": 10}`);
+  assert.deepEqual(readPetFps(bad), { 'boba': 10 });
+  assert.equal(Object.getPrototypeOf(readPetFps(bad)), Object.prototype);
+  // At most 200 entries
+  const many = {};
+  for (let i = 0; i < 250; i++) many[`pet ${i}`] = 10;
+  assert.equal(Object.keys(readPetFps(many)).length, 200);
+  // petFpsFor reads own keys only
+  assert.equal(petFpsFor({ boba: 7 }, 'boba'), 7);
+  assert.equal(petFpsFor({ boba: 7 }, 'constructor'), undefined);
+  assert.equal(petFpsFor({ boba: 7 }, 'toString'), undefined);
+  assert.equal(petFpsFor(undefined, 'boba'), undefined);
 
   // Persistence in settings.json
   const d = tmp();
@@ -263,12 +284,65 @@ test('settings: petFps round-trips valid values, clamps to 1..30, and ignores ba
     assert.deepEqual(readSettings(file).petFps, { ':builtin': 15, 'boba': 20 });
 
     // Partial updates and clamping in writeSettings
-    assert.equal(writeSettings(file, { petFps: { ':builtin': 0, 'boba': 40, 'bad key': 10 } }), true);
-    assert.deepEqual(readSettings(file).petFps, { ':builtin': 1, 'boba': 30 });
+    assert.equal(writeSettings(file, { petFps: { ':builtin': 0, 'boba': 40, 'Boba Fett': 10, '': 10 } }), true);
+    assert.deepEqual(readSettings(file).petFps, { ':builtin': 1, 'boba': 30, 'Boba Fett': 10 });
 
     // File with bad data
     fs.writeFileSync(file, JSON.stringify({ petFps: { ':builtin': 'fast', 'boba': 14 } }));
     assert.deepEqual(readSettings(file).petFps, { 'boba': 14 });
+
+    // A full set of long names still fits in the size limit and reads back whole
+    const full = {};
+    for (let i = 0; i < 200; i++) full[`${String(i).padStart(3, '0')}${'猫'.repeat(77)}`] = 12;
+    assert.equal(writeSettings(file, { petFps: full }), true);
+    assert.deepEqual(readSettings(file).petFps, full);
+  } finally { rm(d); }
+});
+
+test('settings: migratePetFps moves folder-name keys to pet names and keeps the rest (#130)', () => {
+  const installed = [
+    { key: 'boba', name: 'Boba Fett' },
+    { key: 'mochi', name: 'Mochi' },
+    { key: 'same', name: 'same' },
+  ];
+  // A folder key moves to the pet's name; Pip, an unknown key and a key already a name stay.
+  let r = migratePetFps({ ':builtin': 10, boba: 20, gone: 5, 'Boba Fett': 25 }, installed);
+  assert.equal(r.changed, true);
+  assert.deepEqual(r.petFps, { ':builtin': 10, gone: 5, 'Boba Fett': 25 }, 'the name already has a value: it wins, the folder key is dropped');
+  r = migratePetFps({ ':builtin': 10, boba: 20, mochi: 6, gone: 5 }, installed);
+  assert.equal(r.changed, true);
+  assert.deepEqual(r.petFps, { ':builtin': 10, 'Boba Fett': 20, Mochi: 6, gone: 5 });
+  // Running it again changes nothing
+  const again = migratePetFps(r.petFps, installed);
+  assert.equal(again.changed, false);
+  assert.deepEqual(again.petFps, r.petFps);
+  // A pet whose folder and name match needs no move
+  assert.equal(migratePetFps({ same: 8 }, installed).changed, false);
+  // Two pets with one name share the setting; the first folder's value is kept
+  const twins = [{ key: 'a', name: 'Twin' }, { key: 'b', name: 'Twin' }];
+  assert.deepEqual(migratePetFps({ a: 4, b: 9 }, twins).petFps, { Twin: 4 });
+  // A key that is another installed pet's name is left alone, so swapped names cannot flip back and forth
+  const swapped = [{ key: 'Cat', name: 'Dog' }, { key: 'Dog', name: 'Cat' }];
+  const s = migratePetFps({ Cat: 3, Dog: 7 }, swapped);
+  assert.equal(s.changed, false);
+  assert.deepEqual(s.petFps, { Cat: 3, Dog: 7 });
+  // Nothing installed, or odd input: nothing moves and nothing throws
+  assert.equal(migratePetFps({ boba: 20 }, []).changed, false);
+  assert.deepEqual(migratePetFps({ boba: 20 }, undefined).petFps, { boba: 20 });
+  assert.deepEqual(migratePetFps(null, installed), { petFps: {}, changed: false });
+});
+
+test('settings: an old settings.json with a folder key migrates when the pet is listed, and saves by name (#130)', () => {
+  const d = tmp();
+  const file = path.join(d, 'settings.json');
+  try {
+    fs.writeFileSync(file, JSON.stringify({ petFps: { ':builtin': 15, boba: 20 } }));
+    const read = readSettings(file);
+    assert.deepEqual(read.petFps, { ':builtin': 15, boba: 20 }, 'reading alone does not guess; the pet list is needed');
+    const { petFps, changed } = migratePetFps(read.petFps, [{ key: 'boba', name: 'Boba Fett' }]);
+    assert.equal(changed, true);
+    assert.equal(writeSettings(file, { ...read, petFps }), true);
+    assert.deepEqual(readSettings(file).petFps, { ':builtin': 15, 'Boba Fett': 20 });
   } finally { rm(d); }
 });
 

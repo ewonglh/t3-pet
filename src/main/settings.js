@@ -28,6 +28,7 @@ const { readIdleDelay, IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, IDLE_DEL
 //   src/shared/display-follow.js.
 // idleDelayMs: how long idle and sleep rest on frame 0 between plays (#118, #129). 0 to 10000
 //   in steps of 500; 2500 by default; 0 loops with no pause. See src/shared/sheet-timing.js.
+// petFps: frame rate per pet, keyed by the pet's display name; Pip is ':builtin' (#117, #130).
 const SECTIONS = ['general', 'pets', 'cards', 'keyboard', 'service', 'about'];
 // Panes this chain removed or renamed, and where an old saved section goes instead (#16). The
 // Appearance pane merged into General, and "Live data" is now "Connection" (same id, `service`).
@@ -59,7 +60,7 @@ const DEFAULTS = {
   petFps: {},
   idleDelayMs: IDLE_DELAY_DEFAULT,
 };
-const MAX_BYTES = 16 * 1024;
+const MAX_BYTES = 64 * 1024; // room for 200 per-pet frame rates with long names (#130)
 const MIN_W = 560;
 const MIN_H = 420;
 const MAX_W = 1600;
@@ -82,8 +83,22 @@ function readGaze(v) {
   return Math.max(GAZE_MIN, Math.min(GAZE_MAX, v));
 }
 
-function fpsKeyFor(petKey) {
-  return typeof petKey === 'string' && PET_KEY.test(petKey) ? petKey : BUILTIN_FPS_KEY;
+// The per-pet frame rate (#117, #130) is saved by the pet's display name (pet.json, as Settings shows
+// it), so it survives a folder rename or a reinstall. Pip, the built-in pet, uses ':builtin', which
+// an installed pet called "Pip" does not clash with. Two installed pets with the same name share a
+// setting. pets.js caps a name at 80 characters, so that is the key cap too: 200 entries of 80
+// characters (even 3 bytes each) fit in MAX_BYTES. '__proto__' is refused as a key.
+const FPS_KEY_MAX = 80;
+const FPS_ENTRIES_MAX = 200;
+function validFpsKey(k) {
+  return typeof k === 'string' && k.length > 0 && k.length <= FPS_KEY_MAX && k !== '__proto__';
+}
+
+// petName: the display name of the pet in use, or null for Pip. Anything else is Pip's key.
+function fpsKeyFor(petName) {
+  if (typeof petName !== 'string') return BUILTIN_FPS_KEY;
+  const k = petName.trim().slice(0, FPS_KEY_MAX);
+  return validFpsKey(k) ? k : BUILTIN_FPS_KEY;
 }
 
 function readPetFps(v) {
@@ -91,15 +106,41 @@ function readPetFps(v) {
   const out = {};
   let count = 0;
   for (const [k, n] of Object.entries(v)) {
-    if (count >= 200) break;
-    if (k === BUILTIN_FPS_KEY || PET_KEY.test(k)) {
-      if (Number.isInteger(n)) {
-        out[k] = Math.max(FPS_MIN, Math.min(FPS_MAX, n));
-        count++;
-      }
+    if (count >= FPS_ENTRIES_MAX) break;
+    if (validFpsKey(k) && Number.isInteger(n)) {
+      out[k] = Math.max(FPS_MIN, Math.min(FPS_MAX, n));
+      count++;
     }
   }
   return out;
+}
+
+// The saved frame rate for a key, or undefined. Own keys only, so a name like "constructor" cannot
+// read something off Object.prototype.
+function petFpsFor(petFps, key) {
+  return petFps && Object.hasOwn(petFps, key) ? petFps[key] : undefined;
+}
+
+// Before #130 the keys were folder names. Move a key that is an installed pet's folder name to that
+// pet's name. Unknown keys stay (a pet that is not installed now keeps its value). A key that is also
+// the name of some installed pet is left alone, since it is probably already a name. When the name
+// already has a value, that value wins and the folder key is dropped. Safe to run again: once moved,
+// there is nothing left to match. installed: [{ key, name }] as listPets() returns.
+// Returns { petFps, changed }.
+function migratePetFps(petFps, installed) {
+  const out = { ...readPetFps(petFps) };
+  const list = Array.isArray(installed) ? installed : [];
+  const names = new Set(list.map((p) => fpsKeyFor(p && p.name)));
+  let changed = false;
+  for (const p of list) {
+    if (!p || typeof p.key !== 'string') continue;
+    const to = fpsKeyFor(p.name);
+    if (p.key === to || !Object.hasOwn(out, p.key) || names.has(p.key)) continue;
+    if (!Object.hasOwn(out, to)) out[to] = out[p.key];
+    delete out[p.key];
+    changed = true;
+  }
+  return { petFps: out, changed };
 }
 
 // Only an integer inside the allowed range counts; anything else means "use the default size".
@@ -176,7 +217,7 @@ function writeSettings(file, settings) {
 
 module.exports = {
   DEFAULTS, SECTIONS, SECTION_MOVED, POLL_CHOICES, GAZE_MIN, GAZE_MAX, MIN_W, MIN_H, MAX_W, MAX_H,
-  BUILTIN_FPS_KEY, FPS_MIN, FPS_MAX, fpsKeyFor, readPetFps,
+  BUILTIN_FPS_KEY, FPS_MIN, FPS_MAX, fpsKeyFor, readPetFps, petFpsFor, migratePetFps,
   IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, IDLE_DELAY_DEFAULT, readIdleDelay,
   readSettings, writeSettings,
 };
