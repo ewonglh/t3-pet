@@ -271,3 +271,30 @@ test('settings: petFps round-trips valid values, clamps to 1..30, and ignores ba
     assert.deepEqual(readSettings(file).petFps, { 'boba': 14 });
   } finally { rm(d); }
 });
+
+test('settings: idleDelayMs defaults to 2500, round-trips, clamps to 0..10000 and rounds to 500 (#118)', () => {
+  const d = tmp();
+  const file = path.join(d, 'settings.json');
+  try {
+    assert.equal(DEFAULTS.idleDelayMs, 2500);
+    assert.equal(readSettings(file).idleDelayMs, 2500, 'no file: default');
+    for (const ms of [0, 500, 2500, 10000]) {
+      assert.equal(writeSettings(file, { idleDelayMs: ms }), true);
+      assert.equal(readSettings(file).idleDelayMs, ms, `${ms} round-trips`);
+    }
+    fs.writeFileSync(file, JSON.stringify({ idleDelayMs: -1 }));
+    assert.equal(readSettings(file).idleDelayMs, 0, 'clamped up');
+    fs.writeFileSync(file, JSON.stringify({ idleDelayMs: 60000 }));
+    assert.equal(readSettings(file).idleDelayMs, 10000, 'clamped down');
+    fs.writeFileSync(file, JSON.stringify({ idleDelayMs: 1700 }));
+    assert.equal(readSettings(file).idleDelayMs, 1500, 'rounded to a step');
+    for (const bad of ['2500', null, true, {}]) {
+      fs.writeFileSync(file, JSON.stringify({ idleDelayMs: bad }));
+      assert.equal(readSettings(file).idleDelayMs, 2500, `${JSON.stringify(bad)} gives the default`);
+    }
+    assert.equal(writeSettings(file, { idleDelayMs: 99999 }), true);
+    assert.equal(readSettings(file).idleDelayMs, 10000, 'a write is clamped too');
+    assert.equal(writeSettings(file, { pet: null }), true);
+    assert.equal(readSettings(file).idleDelayMs, 2500, 'missing on write: default');
+  } finally { rm(d); }
+});

@@ -172,6 +172,7 @@
       state.petFps = { ...next.petFps };
     }
     renderFps();
+    if (Number.isFinite(next.idleDelayMs)) renderIdlePause(next.idleDelayMs);
     if (next.keys) keys.render(next.keys);
     const off = next.testKeys === false;
     if ('testKeys' in next) { setTestKeys(!off); if (next.test) testKeys.render(next.test); }
@@ -583,6 +584,37 @@
         }
       });
     }
+  })();
+
+  // Idle pause (#118): one global slider, 0 s to 10 s in half-second steps. 0 s means no pause. The
+  // reset button shows only when the value is not the default (2.5 s).
+  const IDLE_DEFAULT_MS = 2500;
+  function renderIdlePause(ms) {
+    state.idleDelayMs = ms;
+    const slider = $('idle-pause');
+    if (!slider) return;
+    const secs = ms / 1000;
+    slider.value = String(ms);
+    slider.setAttribute('aria-valuetext', `${secs} ${secs === 1 ? 'second' : 'seconds'}`);
+    $('idle-pause-val').textContent = `${secs} s`;
+    $('idle-pause-reset').hidden = ms === IDLE_DEFAULT_MS;
+  }
+  (function () {
+    const slider = $('idle-pause');
+    const reset = $('idle-pause-reset');
+    if (!slider) return;
+    let saveTimer = 0;
+    const save = () => { clearTimeout(saveTimer); api.update({ idleDelayMs: state.idleDelayMs }); };
+    slider.addEventListener('input', () => {
+      renderIdlePause(+slider.value);
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(save, 150);
+    });
+    slider.addEventListener('change', save);
+    reset.addEventListener('click', () => {
+      renderIdlePause(IDLE_DEFAULT_MS);
+      save();
+    });
   })();
 
   // The hover-radius setting: a range with a live preview. Dragging moves the ring at once and saves

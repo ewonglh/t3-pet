@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { ROW, ROW_FOR, rowFor } = require('../src/shared/pet-rows');
+const { ROW, ROW_FOR, ANIM_KIND, isIdleAnim, rowFor } = require('../src/shared/pet-rows');
 
 const ANIMS = ['idle', 'walk', 'run', 'sleep', 'working', 'waiting', 'done', 'error', 'picked', 'fall', 'land', 'petted', 'hurt', 'dizzy', 'ouch', 'wake'];
 
@@ -35,4 +35,22 @@ test('vertical motion jumps; petted and woken wave; hurt defaults to failed', ()
 
 test('unknown animations play idle', () => {
   assert.equal(rowFor('nonsense'), ROW.idle);
+});
+
+test('every animation has exactly one kind: idle, move or oneshot (#118)', () => {
+  assert.deepEqual(Object.keys(ANIM_KIND).sort(), Object.keys(ROW_FOR).sort(), 'ANIM_KIND and ROW_FOR cover the same names');
+  for (const [a, k] of Object.entries(ANIM_KIND)) assert.ok(['idle', 'move', 'oneshot'].includes(k), `${a} has kind ${k}`);
+  assert.equal(Object.keys(ANIM_KIND).length, 16);
+});
+
+test('stationary loops are idle, continuous movement is move, bounded reactions are oneshot (#118)', () => {
+  const kinds = (k) => Object.keys(ANIM_KIND).filter((a) => ANIM_KIND[a] === k).sort();
+  assert.deepEqual(kinds('idle'), ['error', 'idle', 'sleep', 'waiting', 'working']);
+  assert.deepEqual(kinds('move'), ['fall', 'picked', 'run', 'walk']);
+  assert.deepEqual(kinds('oneshot'), ['dizzy', 'done', 'hurt', 'land', 'ouch', 'petted', 'wake']);
+});
+
+test('isIdleAnim is true only for idle-kind animations, and false for unknown names (#118)', () => {
+  for (const a of Object.keys(ANIM_KIND)) assert.equal(isIdleAnim(a), ANIM_KIND[a] === 'idle', a);
+  for (const bad of ['nonsense', '', undefined, null, 'toString', '__proto__']) assert.equal(isIdleAnim(bad), false, String(bad));
 });
