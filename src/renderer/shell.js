@@ -9,6 +9,7 @@
   'use strict';
   const L = window.T3OverlayShell;
   const V = window.T3CardView;
+  const P = window.T3Presence;
   const SVG = 'http://www.w3.org/2000/svg';
 
   function icon(id) {
@@ -110,6 +111,8 @@
       this.el.className = 't3-shell';
       this.el.dataset.state = 'idle';
       this.el.dataset.view = 'none';
+      // The shell fades in and out as one (#150): data-phase is gone, in or out (src/shared/presence.js).
+      this.presence = new window.T3Presenter(this.el);
 
       this.pill = document.createElement('div');
       this.pill.className = 'pill';
@@ -187,7 +190,12 @@
       this.deck.className = 't3-shell__deck';
       this.deck.append(this.stack, this.chips);
 
-      this.el.append(this.pill, this.deck); // pill first: next to the pet (column-reverse above it)
+      // The pill sits in a wrapper that fades and scales (#150): the pill's own transform is the sideways
+      // placement written each frame (pillShift), so the animation lives one element out.
+      this.pillWrap = document.createElement('div');
+      this.pillWrap.className = 't3-shell__pill';
+      this.pillWrap.appendChild(this.pill);
+      this.el.append(this.pillWrap, this.deck); // pill first: next to the pet (column-reverse above it)
       root.appendChild(this.el);
 
       // The status dot (#141): what shows at rest instead of the pill. It lives in the root, not in
@@ -223,15 +231,23 @@
     petHover(on) { this.overPet = !!on; this.update(); }
 
     pointer(x, y) {
+      this.lastPt = { x, y }; // so recheck() can ask again without the pointer moving
       // A swipe can carry the pointer off the shell; the window must stay clickable for the
       // release, so the shell keeps the leave timer from firing and does not close mid-drag (#58).
       if (this.cardSwiping) return;
-      if (this.view === 'none') { this.overShell = false; this.overStack = false; this.updateKeys(); return; }
+      if (!this.presence.takesPointer) { this.overShell = false; this.overStack = false; this.updateKeys(); return; }
       const over = this.overShellAt(x, y);
       if (over !== this.overShell) { this.overShell = over; this.update(); }
       // The keys are live only over the open stack (pet, pill or cards), never over the bare pill.
       const overStack = this.state === 'expanded' && (this.overShell || this.overPet);
       if (overStack !== this.overStack) { this.overStack = overStack; this.updateKeys(); }
+    }
+
+    // The pointer has not moved, but something under it has just started to hide, which the pointer
+    // alone would not report until it next moved (the cursor poll only sends changes). Ask again, so a
+    // fading element stops taking the pointer from the moment it starts to hide (#150).
+    recheck() {
+      if (this.lastPt) this.pointer(this.lastPt.x, this.lastPt.y);
     }
 
     // A card is being dragged sideways (#58). While it is, the window stays clickable (the pointer
@@ -251,7 +267,7 @@
         this.syncHold();
         this.overStack = this.state === 'expanded' && (this.overPet || this.overShell);
         this.updateKeys();
-        this.host.setClickable(this.overPet || (this.view !== 'none' && this.overShell));
+        this.host.setClickable(this.overPet || (this.presence.takesPointer && this.overShell));
       }
     }
 
@@ -285,6 +301,7 @@
     // again so the window is clickable only if the pointer is over the pet or the shell.
     replyFocus(on) {
       this.host.replyFocus(on);
+      this.recheck(); // a bar that is fading out no longer counts as under the pointer (#150)
       this.updateKeys();
       this.syncHold(); // typing with the pointer elsewhere must not let the pet walk off with the bar
       if (!on) this.update();
@@ -389,8 +406,10 @@
     // The pet calls this after each frame it draws, so the shell follows it while it settles.
     frame() {
       this.updateView();
-      if (this.view !== 'none') this.place();
-      else if (this.dotOn) this.placeDot();
+      // A fading pill still follows the pet until it is gone (#150), and the dot that takes over
+      // follows it from its first frame, so neither lags while the other fades.
+      if (this.presence.rendered) this.place();
+      if (this.dotOn) this.placeDot();
     }
 
     // ---- internals ---------------------------------------------------------------------
@@ -413,7 +432,7 @@
         // bell (or an important update's own state) changes that (#101).
         if (!this.leaveTimer) this.leaveTimer = setTimeout(() => { this.leaveTimer = 0; this.set('leave'); }, L.LEAVE_MS);
       }
-      this.host.setClickable(this.overPet || (this.view !== 'none' && this.overShell));
+      this.host.setClickable(this.overPet || (this.presence.takesPointer && this.overShell));
       this.syncHold();
     }
 
@@ -453,8 +472,8 @@
 
     // What shows follows from the state and dragging; at rest only the status dot shows (#141).
     // The deck (the cards, with the chips beside them) is one row; shell.css fades and lifts it in
-    // and out with transform and opacity only (#49). The pill itself is not animated: it appears at
-    // once, so hovering is immediate and its buttons never move.
+    // and out with transform and opacity only (#49). The pill fades and scales from the pet (#150),
+    // and takes the pointer from the moment it is up and loses it from the moment it starts to hide.
     updateView() {
       const drag = !!this.pet.drag;
       const view = L.view(this.state, { drag });
@@ -464,8 +483,11 @@
       this.view = view;
       this.el.dataset.view = view;
       this.cards.setShown(view === 'deck'); // folding the stack closes the follow-up bar (#137)
+      // Fade the shell in or out (#150). From this line a hiding shell takes no pointer, so what is
+      // only fading out never blocks click-through; it is still placed (frame) until it is gone.
+      this.presence.set(view !== 'none');
       if (view === 'none') { this.overShell = false; this.overStack = false; this.updateKeys(); }
-      this.host.setClickable(this.overPet || (view !== 'none' && this.overShell));
+      this.host.setClickable(this.overPet || (this.presence.takesPointer && this.overShell));
       this.place();
     }
 
@@ -542,7 +564,7 @@
     }
 
     place() {
-      if (this.view === 'none') return;
+      if (!this.presence.rendered) return;
       const box = this.pet.petBox(true);
       const width = this.el.offsetWidth;
       const p = L.place({
@@ -572,7 +594,15 @@
     // like dismiss and reply stay clickable) or, while the stack is open, over the chips, which
     // hang outside that box (#61, #119).
     overShellAt(x, y) {
-      if (L.contains(this.el.getBoundingClientRect(), x, y, 8)) return true;
+      // A follow-up bar that is fading out is still laid out but takes no pointer (#150), so the
+      // shell's box is trimmed back to the cards' box on its side while it goes.
+      const hiding = this.cards.barPhase === 'out';
+      const rect = P.hitRect({
+        shell: this.el.getBoundingClientRect(),
+        rest: hiding ? this.cards.root.getBoundingClientRect() : null,
+        edge: this.stack.dataset.bar, hiding,
+      });
+      if (L.contains(rect, x, y, 8)) return true;
       return this.view === 'deck' && !this.chips.hidden && L.contains(this.chips.getBoundingClientRect(), x, y, 4);
     }
 

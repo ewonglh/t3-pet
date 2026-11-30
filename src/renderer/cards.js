@@ -83,6 +83,7 @@
 
     get length() { return this.cards.length; }
     get front() { return this.cards[this.cur] ? this.cards[this.cur].data : null; }
+    get barPhase() { return this.bar.pres.phase; } // 'gone', 'in' or 'out' (a fading bar takes no pointer)
 
     // Whether the socket is connected (#25): when it changes, the Stop and Reply affordances are
     // added or removed on the cards already shown, and the follow-up bar is closed (its text is
@@ -280,7 +281,6 @@
     // and it gives the window back whenever the bar is no longer wanted, whatever closed it.
     buildBar(slot) {
       const form = mk('form', 'reply-bar');
-      form.hidden = true;
       form.setAttribute('role', 'group');
       const input = mk('input', 'reply-bar__input');
       input.type = 'text';
@@ -315,7 +315,10 @@
       close.append(icon('x'));
       form.append(input, err, send, queue, steer, close);
       slot.append(form);
-      this.bar = { form, input, err, send, queue, steer, close, id: null };
+      // The bar fades in and out (#150): data-phase is gone, in or out (src/shared/presence.js). It is
+      // 'gone' (display: none) until it is first wanted. When it leaves the layout the stack is placed
+      // again (host.changed), as a shell above the pet is placed by its height.
+      this.bar = { form, input, err, send, queue, steer, close, id: null, pres: new window.T3Presenter(form, () => this.host.changed()) };
 
       input.addEventListener('input', () => {
         const id = this.bar.id;
@@ -386,7 +389,10 @@
       const want = V.replyBarWanted({ front: c && c.data, open: !!c && this.replyOpen.has(c.id), shown: this.shown, canCommand: this.canCommand });
       if (!want) {
         b.id = null;
-        b.form.hidden = true;
+        // It fades out where it is, and takes no pointer from here (#150). Focus is not part of the
+        // animation: the input lets go and the window is given back at once (setBarOn).
+        b.pres.set(false);
+        if (document.activeElement === b.input) b.input.blur();
         this.setBarOn(false);
         return;
       }
@@ -395,9 +401,13 @@
         b.input.value = this.replyDraft.get(c.id) || '';
       }
       b.form.setAttribute('aria-label', `${c.data.live ? 'Message to' : 'Follow-up to'} ${c.data.title || 'this thread'}`);
-      b.form.hidden = false;
+      // Reopening mid-fade reverses from where it is. A bar that enters the layout grows the shell, so
+      // it is placed again at once: above the pet, the shell's top moves with its height, and waiting
+      // for the next pet frame would show the pill and cards 19px low for a moment.
+      const entered = b.pres.set(true);
       this.paintBar();
       this.setBarOn(true);
+      if (entered) this.host.changed();
     }
 
     // Tell the host the bar went up or down; going up also takes the caret.
