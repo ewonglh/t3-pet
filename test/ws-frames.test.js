@@ -200,21 +200,65 @@ test('interruptCommand builds run.interrupt with the required fields, and option
   assert.equal('holdQueue' in f, false);
 });
 
-test('messageDispatchCommand fills the required fields with the defaults the desktop client uses', () => {
+test('messageDispatchCommand fills the required fields with the values T3\'s web client sends', () => {
   const cmd = F.messageDispatchCommand({ commandId: 'c', threadId: 'th', messageId: 'm', text: 'hello' });
-  assert.equal(cmd.type, 'message.dispatch');
-  assert.equal(cmd.commandId, 'c');
-  assert.equal(cmd.threadId, 'th');
-  assert.equal(cmd.messageId, 'm');
-  assert.equal(cmd.text, 'hello');
-  assert.deepEqual(cmd.attachments, []);
-  assert.equal(cmd.createdBy, 'user');
-  assert.equal(cmd.creationSource, 'desktop');
+  // The whole frame, so a new or renamed field shows up here.
+  assert.deepEqual(cmd, {
+    type: 'message.dispatch',
+    commandId: 'c',
+    threadId: 'th',
+    messageId: 'm',
+    text: 'hello',
+    attachments: [],
+    createdBy: 'user',
+    creationSource: 'web',
+    dispatchMode: { type: 'start_immediately' },
+  });
   // An override wins; a non-array attachments becomes [].
-  const o = F.messageDispatchCommand({ commandId: 'c', threadId: 't', messageId: 'm', text: 'x', attachments: 'no', createdBy: 'agent', creationSource: 'api' });
+  const o = F.messageDispatchCommand({ commandId: 'c', threadId: 't', messageId: 'm', text: 'x', attachments: 'no', createdBy: 'agent', creationSource: 'mcp' });
   assert.deepEqual(o.attachments, []);
   assert.equal(o.createdBy, 'agent');
-  assert.equal(o.creationSource, 'api');
+  assert.equal(o.creationSource, 'mcp');
+});
+
+test('messageDispatchCommand always sends a valid dispatchMode', () => {
+  const base = { commandId: 'c', threadId: 't', messageId: 'm', text: 'x' };
+  const valid = ['start_immediately', 'queue_after_active', 'steer_active'];
+  const inputs = [
+    undefined, null, 'start_immediately', 'queue_after_active',
+    { type: 'start_immediately' }, { type: 'queue_after_active' },
+    { type: 'steer_active', targetRunId: 'r1' },
+  ];
+  for (const dispatchMode of inputs) {
+    const cmd = F.messageDispatchCommand({ ...base, dispatchMode });
+    assert.ok(cmd.dispatchMode && valid.includes(cmd.dispatchMode.type), `dispatchMode present for ${JSON.stringify(dispatchMode)}`);
+  }
+  // No argument at all still builds a command with one.
+  assert.deepEqual(F.messageDispatchCommand().dispatchMode, { type: 'start_immediately' });
+  // The default is a copy: changing one command must not change the next.
+  const a = F.messageDispatchCommand(base);
+  a.dispatchMode.type = 'queue_after_active';
+  assert.equal(F.messageDispatchCommand(base).dispatchMode.type, 'start_immediately');
+  assert.equal(F.DEFAULT_DISPATCH_MODE.type, 'start_immediately');
+});
+
+test('messageDispatchCommand accepts the queue and steer modes #125 needs', () => {
+  const base = { commandId: 'c', threadId: 't', messageId: 'm', text: 'x' };
+  assert.deepEqual(F.messageDispatchCommand({ ...base, dispatchMode: 'queue_after_active' }).dispatchMode, { type: 'queue_after_active' });
+  assert.deepEqual(
+    F.messageDispatchCommand({ ...base, dispatchMode: { type: 'steer_active', targetRunId: 'run-1', extra: 1 } }).dispatchMode,
+    { type: 'steer_active', targetRunId: 'run-1' },
+  );
+});
+
+test('messageDispatchCommand refuses values the contract does not have', () => {
+  const base = { commandId: 'c', threadId: 't', messageId: 'm', text: 'x' };
+  assert.throws(() => F.messageDispatchCommand({ ...base, dispatchMode: { type: 'steer_active' } }), /targetRunId/);
+  assert.throws(() => F.messageDispatchCommand({ ...base, dispatchMode: { type: 'steer_active', targetRunId: '' } }), /targetRunId/);
+  assert.throws(() => F.messageDispatchCommand({ ...base, dispatchMode: 'later' }), /dispatchMode/);
+  assert.throws(() => F.messageDispatchCommand({ ...base, dispatchMode: {} }), /dispatchMode/);
+  assert.throws(() => F.messageDispatchCommand({ ...base, creationSource: 'desktop' }), /creationSource/);
+  assert.throws(() => F.messageDispatchCommand({ ...base, createdBy: 'robot' }), /createdBy/);
 });
 
 test('dispatchRequestFrame wraps a command as dispatchCommand', () => {

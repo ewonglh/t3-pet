@@ -60,13 +60,56 @@ function interruptCommand({ commandId, threadId, runId, reason, holdQueue } = {}
   return cmd;
 }
 
-// message.dispatch needs more than the text: a messageId, an empty attachments list, and the actor
-// and source the desktop client sends. Those two are not confirmed by the spike, so they are
-// parameters with defaults the caller can override; a wrong shape shows as a failed command, not as
-// a corrupt thread.
+// message.dispatch needs more than the text: a messageId, an empty attachments list, the actor and
+// source (OrchestrationV2CreationFields) and a dispatchMode. All three of the last are required by
+// T3's contract, so the builder always sends a valid one and throws a RangeError for a value the
+// contract does not have, rather than sending a command the server will refuse.
+// Contract: packages/contracts/src/orchestrationV2.ts in pingdotgg/t3code (the actor and source
+// enums near the top, and the `dispatchMode` union in the message.dispatch struct).
+const CREATED_BY = Object.freeze(['user', 'agent', 'system']);
+const CREATION_SOURCES = Object.freeze(['web', 'mobile', 'mcp', 'provider', 'server']);
+// What T3's own web client sends: createdBy 'user', creationSource 'web'. The pet is neither a web
+// nor a mobile client, but 'web' is the value the contract's user-typed messages carry; 'mcp',
+// 'provider' and 'server' mark agent-made work and may be treated differently by the server.
 const DEFAULT_CREATED_BY = 'user';
-const DEFAULT_CREATION_SOURCE = 'desktop';
-function messageDispatchCommand({ commandId, threadId, messageId, text, attachments = [], createdBy, creationSource } = {}) {
+const DEFAULT_CREATION_SOURCE = 'web';
+
+// The dispatchMode a plain message to an idle thread gets from T3's web client (client-runtime
+// commands.ts, `startThreadTurn`): start_immediately. defer_start and restart_active are valid in
+// the contract but not used by the pet.
+const DEFAULT_DISPATCH_MODE = Object.freeze({ type: 'start_immediately' });
+
+// A dispatchMode in the shape the contract wants, or a RangeError. `mode` is a type name, or an
+// object with a type (and a targetRunId for steer_active). Missing means the idle-thread default.
+//   start_immediately   start a run now (the thread is idle)
+//   queue_after_active  wait behind the run that is going (#125 Queue)
+//   steer_active        feed the active run; needs targetRunId (#125 Steer)
+function dispatchModeOf(mode) {
+  if (mode === undefined || mode === null) return { ...DEFAULT_DISPATCH_MODE };
+  const type = typeof mode === 'string' ? mode : mode && mode.type;
+  switch (type) {
+    case 'start_immediately':
+    case 'queue_after_active':
+      return { type };
+    case 'steer_active': {
+      const targetRunId = typeof mode === 'object' ? mode.targetRunId : undefined;
+      if (typeof targetRunId !== 'string' || !targetRunId) {
+        throw new RangeError('dispatchMode steer_active needs a targetRunId');
+      }
+      return { type, targetRunId };
+    }
+    default:
+      throw new RangeError(`unsupported dispatchMode: ${String(type)}`);
+  }
+}
+
+function messageDispatchCommand({
+  commandId, threadId, messageId, text, attachments = [], createdBy, creationSource, dispatchMode,
+} = {}) {
+  const by = createdBy || DEFAULT_CREATED_BY;
+  const source = creationSource || DEFAULT_CREATION_SOURCE;
+  if (!CREATED_BY.includes(by)) throw new RangeError(`unsupported createdBy: ${String(by)}`);
+  if (!CREATION_SOURCES.includes(source)) throw new RangeError(`unsupported creationSource: ${String(source)}`);
   return {
     type: 'message.dispatch',
     commandId,
@@ -74,8 +117,9 @@ function messageDispatchCommand({ commandId, threadId, messageId, text, attachme
     messageId,
     text: typeof text === 'string' ? text : '',
     attachments: Array.isArray(attachments) ? attachments : [],
-    createdBy: createdBy || DEFAULT_CREATED_BY,
-    creationSource: creationSource || DEFAULT_CREATION_SOURCE,
+    createdBy: by,
+    creationSource: source,
+    dispatchMode: dispatchModeOf(dispatchMode),
   };
 }
 
@@ -364,6 +408,8 @@ module.exports = {
   interruptFrame,
   isLive,
   isSettled,
+  DEFAULT_DISPATCH_MODE,
+  dispatchModeOf,
   messageDispatchCommand,
   pingFrame,
   pongFrame,

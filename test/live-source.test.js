@@ -224,8 +224,28 @@ test('dispatch sends a message.dispatch with the text, a message id and empty at
   assert.equal(sent.payload.threadId, 'a');
   assert.ok(sent.payload.messageId);
   assert.deepEqual(sent.payload.attachments, []);
+  assert.deepEqual(sent.payload.dispatchMode, { type: 'start_immediately' });
+  assert.equal(sent.payload.createdBy, 'user');
+  assert.equal(sent.payload.creationSource, 'web');
   h.push({ _tag: 'Exit', requestId: sent.id, exit: { _tag: 'Success', value: { sequence: 10 } } });
   assert.deepEqual(await p, { sequence: 10 });
+});
+
+test('dispatch passes a queue or steer mode through, and rejects one the contract lacks', async () => {
+  const { src, h } = await readySource();
+  const q = src.dispatch({ threadId: 'a', text: 'next', dispatchMode: 'queue_after_active' });
+  const sentQ = h.frames[h.frames.length - 1];
+  assert.deepEqual(sentQ.payload.dispatchMode, { type: 'queue_after_active' });
+  h.push({ _tag: 'Exit', requestId: sentQ.id, exit: { _tag: 'Success', value: { sequence: 11 } } });
+  await q;
+  const s = src.dispatch({ threadId: 'a', text: 'now', dispatchMode: { type: 'steer_active', targetRunId: 'r1' } });
+  const sentS = h.frames[h.frames.length - 1];
+  assert.deepEqual(sentS.payload.dispatchMode, { type: 'steer_active', targetRunId: 'r1' });
+  h.push({ _tag: 'Exit', requestId: sentS.id, exit: { _tag: 'Success', value: { sequence: 12 } } });
+  await s;
+  const before = h.frames.length;
+  await assert.rejects(() => src.dispatch({ threadId: 'a', text: 'x', dispatchMode: 'later' }), /dispatchMode/);
+  assert.equal(h.frames.length, before, 'nothing is sent for an invalid mode');
 });
 
 test('a command refuses when not connected, and dispatch refuses empty text', async () => {
