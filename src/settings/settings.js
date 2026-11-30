@@ -171,6 +171,8 @@
     if (next.petFps && typeof next.petFps === 'object') {
       state.petFps = { ...next.petFps };
     }
+    if (typeof next.fpsKey === 'string') state.fpsKey = next.fpsKey;
+    if (Number.isInteger(next.fpsDefault)) state.fpsDefault = next.fpsDefault;
     renderFps();
     if (Number.isFinite(next.idleDelayMs)) renderIdlePause(next.idleDelayMs);
     if (next.keys) keys.render(next.keys);
@@ -487,6 +489,8 @@
       const pet = shown[i];
       if (pet) {
         state.pet = pet.key || null;
+        state.fpsKey = pet.fpsKey;
+        state.fpsDefault = pet.defaultFps;
         renderFps();
         update({ pet: pet.key || null });
       }
@@ -527,16 +531,23 @@
   });
 
   // Frame rate (#117): per-pet frames per second slider.
+  // Saved by the pet's name, not its folder (#130). The main process says which key the pet in use
+  // saves under (state.fpsKey) and its own default rate (state.fpsDefault), so a pet loaded from a path
+  // works too. Choosing a tile sets both from the tile at once, before the main process answers.
+  function currentFpsKey() {
+    return typeof state.fpsKey === 'string' && state.fpsKey ? state.fpsKey : ':builtin';
+  }
   function currentPetDefaultFps() {
-    const key = state.pet || null;
-    const pet = (state.pets || []).find((p) => (p.key || null) === key);
-    return pet && Number.isInteger(pet.defaultFps) ? pet.defaultFps : 8;
+    return Number.isInteger(state.fpsDefault) ? state.fpsDefault : 8;
+  }
+  function ownFps(key) {
+    return state.petFps && Object.hasOwn(state.petFps, key) ? state.petFps[key] : undefined;
   }
 
   function renderFps() {
-    const key = state.pet || ':builtin';
+    const key = currentFpsKey();
     const defaultFps = currentPetDefaultFps();
-    const custom = state.petFps ? state.petFps[key] : undefined;
+    const custom = ownFps(key);
     const v = Number.isInteger(custom) ? custom : defaultFps;
     const slider = $('fps');
     if (slider) {
@@ -559,7 +570,7 @@
       api.update({ petFps: { ...state.petFps } });
     };
     slider.addEventListener('input', () => {
-      const key = state.pet || ':builtin';
+      const key = currentFpsKey();
       const v = +slider.value;
       if (!state.petFps) state.petFps = {};
       state.petFps[key] = v;
@@ -574,8 +585,8 @@
     if (reset) {
       reset.addEventListener('click', () => {
         clearTimeout(saveTimer);
-        const key = state.pet || ':builtin';
-        if (state.petFps && key in state.petFps) {
+        const key = currentFpsKey();
+        if (ownFps(key) !== undefined) {
           const next = { ...state.petFps };
           delete next[key];
           state.petFps = next;

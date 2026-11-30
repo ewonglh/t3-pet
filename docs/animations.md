@@ -64,4 +64,4 @@ A number applies to every row. An object names rows (`idle`, `running-right`, `r
 
 Pip, the built-in pet, sets its own speeds in its `pet.json`. The rules live in `src/shared/sheet-timing.js`.
 
-Settings > Pet includes a **Frame rate** slider (1 to 30 fps) that overrides playback speed per pet (#117). Built-in Pip and installed pets each store their own frame rate; clicking the reset button restores the pet's default frame rate.
+Settings > Pet includes a **Frame rate** slider (1 to 30 fps) that overrides playback speed per pet (#117). Built-in Pip and installed pets each store their own frame rate; clicking the reset button restores the pet's default frame rate. The rate is saved under the pet's display name from `pet.json` (Pip uses `:builtin`), not its folder name, so it survives a folder rename or a reinstall, and a pet loaded with `T3PET_PET` from a path has its own. Two installed pets with the same name share one rate. Rates saved under a folder name before #130 move to the pet's name the next time the pet list is read; keys for pets that are not installed are kept.

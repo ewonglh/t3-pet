@@ -12,7 +12,7 @@ const { trayImage } = require('./main/icon');
 const { buildThreadLink } = require('./main/thread-link');
 const { resolvePet, listPets, loadDefaultPet } = require('./main/pets');
 const petChoice = require('./shared/pet-choice');
-const { readSettings, writeSettings, SECTIONS, POLL_CHOICES, GAZE_MIN, GAZE_MAX, BUILTIN_FPS_KEY, FPS_MIN, FPS_MAX, fpsKeyFor, readPetFps, IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, readIdleDelay } = require('./main/settings');
+const { readSettings, writeSettings, SECTIONS, POLL_CHOICES, GAZE_MIN, GAZE_MAX, BUILTIN_FPS_KEY, FPS_MIN, FPS_MAX, fpsKeyFor, readPetFps, petFpsFor, migratePetFps, IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, readIdleDelay } = require('./main/settings');
 const { overrideFps, DEFAULT_FPS } = require('./shared/sheet-timing');
 const { createSettingsWindow } = require('./main/settings-window');
 const { createLiveService } = require('./main/live-service');
@@ -465,7 +465,18 @@ async function openApp() {
 }
 
 // Rescan for newly installed pets whenever the menu is about to be used.
-function rescanPets() { installedPets = listPets(); updateTray(); }
+function rescanPets() { installedPets = listPets(); migrateFps(); updateTray(); }
+
+// The saved frame rates were keyed by folder name before #130. Move any that match an installed pet
+// to its name, and save only when something moved. The settings window is told, so its copy of the
+// map does not write the old keys back.
+function migrateFps() {
+  const { petFps, changed } = migratePetFps(settings.petFps, installedPets);
+  if (!changed) return;
+  settings = { ...settings, petFps };
+  saveSettings('frame rates');
+  if (settingsWin) settingsWin.sendState();
+}
 
 // ---- pet ----------------------------------------------------------------------------------
 // A Petdex/Codex pet: picked in the tray Pet menu (remembered in settings.json), or given with
@@ -506,13 +517,18 @@ function saveSettings(what) {
   if (!writeSettings(settingsFile(), settings)) console.log(`[t3-pet] could not save the ${what}; it lasts until you quit`);
 }
 
+// The key a pet's frame rate is saved under: its display name, or ':builtin' for Pip (#130). Not the
+// folder name, so it survives a rename, and a pet loaded from a path (T3PET_PET) has its own.
+function petFpsKey(pet) {
+  return fpsKeyFor(pet && !pet.builtin ? pet.name : null);
+}
+
 // Send a pet to the overlay, numbering it. The number comes back with a pet-fallback request, so a
 // failure for an older pet cannot replace a newer choice with Pip.
 function sendPet(pet) {
   if (!pet) return;
   petLoadSent += 1;
-  const key = pet.builtin ? null : chosenKey;
-  const fps = overrideFps(pet.baseFps || pet.fps, pet.rows, settings.petFps[fpsKeyFor(key)]);
+  const fps = overrideFps(pet.baseFps || pet.fps, pet.rows, petFpsFor(settings.petFps, petFpsKey(pet)));
   send('pet', { name: pet.name, rows: pet.rows, fps, dataUrl: pet.dataUrl, gazeUrl: pet.gazeUrl, builtin: pet.builtin, load: petLoadSent });
 }
 
@@ -598,6 +614,8 @@ function settingsState() {
     pollMs: settings.pollMs,
     gazeRadius: settings.gazeRadius,
     petFps: settings.petFps,
+    fpsKey: petFpsKey(chosenPet), // the key the Frame rate slider saves under, for the pet in use
+    fpsDefault: petDefaultFps(chosenPet),
     fpsRange: [FPS_MIN, FPS_MAX],
     idleDelayMs: settings.idleDelayMs,
     idleDelayRange: [IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP],
@@ -635,9 +653,9 @@ function updateSettings(patch) {
   if ('petFps' in patch && patch.petFps && typeof patch.petFps === 'object') {
     next.petFps = readPetFps(patch.petFps);
     if (chosenPet) {
-      const activeKey = chosenPet && !chosenPet.builtin ? chosenKey : null;
-      const oldFps = overrideFps(chosenPet.baseFps || chosenPet.fps, chosenPet.rows, settings.petFps[fpsKeyFor(activeKey)]);
-      const newFps = overrideFps(chosenPet.baseFps || chosenPet.fps, chosenPet.rows, next.petFps[fpsKeyFor(activeKey)]);
+      const activeKey = petFpsKey(chosenPet);
+      const oldFps = overrideFps(chosenPet.baseFps || chosenPet.fps, chosenPet.rows, petFpsFor(settings.petFps, activeKey));
+      const newFps = overrideFps(chosenPet.baseFps || chosenPet.fps, chosenPet.rows, petFpsFor(next.petFps, activeKey));
       if (oldFps.some((v, i) => v !== newFps[i])) {
         fpsChanged = true;
         activeFps = newFps;
@@ -720,13 +738,18 @@ function updateSettings(patch) {
 function petTiles() {
   const pip = loadDefaultPet();
   const pipFps = Math.max(FPS_MIN, Math.min(FPS_MAX, Math.round((pip && pip.ok && pip.fps && pip.fps[0]) || DEFAULT_FPS)));
-  const tiles = [{ key: null, name: 'Pip (built-in)', dataUrl: petPicture(pip), defaultFps: pipFps }];
+  const tiles = [{ key: null, name: 'Pip (built-in)', dataUrl: petPicture(pip), defaultFps: pipFps, fpsKey: fpsKeyFor(null) }];
   for (const p of installedPets) {
     const loaded = resolvePet(p.key);
     const defaultFps = Math.max(FPS_MIN, Math.min(FPS_MAX, Math.round((loaded && loaded.ok && loaded.fps && loaded.fps[0]) || DEFAULT_FPS)));
-    tiles.push({ key: p.key, name: p.name, dataUrl: petPicture(loaded), defaultFps });
+    tiles.push({ key: p.key, name: p.name, dataUrl: petPicture(loaded), defaultFps, fpsKey: fpsKeyFor(p.name) });
   }
   return tiles;
+}
+// The pet's own default frame rate (before any override), for the Frame rate slider.
+function petDefaultFps(pet) {
+  const base = pet && (pet.baseFps || pet.fps);
+  return Math.max(FPS_MIN, Math.min(FPS_MAX, Math.round((Array.isArray(base) && base[0]) || DEFAULT_FPS)));
 }
 function petPicture(pet) {
   if (!pet || !pet.ok) return null;
@@ -898,6 +921,7 @@ app.whenReady().then(() => {
   chosenPet = picked.pet;
   chosenKey = picked.key && /^[\w.-]+$/.test(spec) ? spec : null; // a folder path is not in the menu
   installedPets = listPets();
+  migrateFps(); // #130: saved frame rates move from folder names to pet names
   cards = createCardStore({ file: path.join(app.getPath('userData'), 'cards.json') });
   settingsWin = createSettingsWindow({
     settings: () => settings,
