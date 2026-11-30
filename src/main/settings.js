@@ -7,6 +7,7 @@ const { DEFAULT_KEYS, DEFAULT_TEST_KEYS, withDefaults } = require('../shared/key
 const theme = require('../shared/theme');
 const displayFollow = require('../shared/display-follow');
 const { readIdleDelay, IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, IDLE_DELAY_DEFAULT } = require('../shared/sheet-timing');
+const { readPetScale, PET_SCALE_MIN, PET_SCALE_MAX, PET_SCALE_STEP, PET_SCALE_DEFAULT } = require('../shared/pet-scale');
 
 // pet: folder name of the chosen pet, or null for Pip, the built-in pet.
 // follow: whether the pet follows the cursor. Off until the user turns it on.
@@ -29,6 +30,8 @@ const { readIdleDelay, IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, IDLE_DEL
 // idleDelayMs: how long stationary loops rest on frame 0 between plays (#118, #139). 0 to 10000
 //   in steps of 500; 2500 by default; 0 loops with no pause. See src/shared/sheet-timing.js.
 // petFps: frame rate per pet, keyed by the pet's display name; Pip is ':builtin' (#117, #130).
+// petScale: how big the pet is drawn (#142): 0.5 to 2 in steps of 0.25, 1 by default. One size for
+//   every pet. See src/shared/pet-scale.js.
 const SECTIONS = ['general', 'pets', 'cards', 'keyboard', 'service', 'about'];
 // Panes this chain removed or renamed, and where an old saved section goes instead (#16). The
 // Appearance pane merged into General, and "Live data" is now "Connection" (same id, `service`).
@@ -59,6 +62,7 @@ const DEFAULTS = {
   display: 'never',
   petFps: {},
   idleDelayMs: IDLE_DELAY_DEFAULT,
+  petScale: PET_SCALE_DEFAULT,
 };
 const MAX_BYTES = 64 * 1024; // room for 200 per-pet frame rates with long names (#130)
 const MIN_W = 560;
@@ -185,6 +189,7 @@ function readSettings(file) {
       display: readDisplay(raw.display),
       petFps: readPetFps(raw.petFps),
       idleDelayMs: readIdleDelay(raw.idleDelayMs),
+      petScale: readPetScale(raw.petScale),
     };
   } catch {
     return structuredClone(DEFAULTS);
@@ -211,6 +216,7 @@ function writeSettings(file, settings) {
       display: readDisplay(settings.display),
       petFps: readPetFps(settings.petFps),
       idleDelayMs: readIdleDelay(settings.idleDelayMs),
+      petScale: readPetScale(settings.petScale),
     };
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(out, null, 2));
@@ -225,5 +231,6 @@ module.exports = {
   DEFAULTS, SECTIONS, SECTION_MOVED, POLL_CHOICES, GAZE_MIN, GAZE_MAX, MIN_W, MIN_H, MAX_W, MAX_H,
   BUILTIN_FPS_KEY, FPS_MIN, FPS_MAX, fpsKeyFor, readPetFps, petFpsFor, migratePetFps,
   IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, IDLE_DELAY_DEFAULT, readIdleDelay,
+  PET_SCALE_MIN, PET_SCALE_MAX, PET_SCALE_STEP, PET_SCALE_DEFAULT, readPetScale,
   readSettings, writeSettings,
 };

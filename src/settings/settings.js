@@ -175,6 +175,7 @@
     if (Number.isInteger(next.fpsDefault)) state.fpsDefault = next.fpsDefault;
     renderFps();
     if (Number.isFinite(next.idleDelayMs)) renderIdlePause(next.idleDelayMs);
+    if (Number.isFinite(next.petScale)) renderSize(next.petScale);
     if (next.keys) keys.render(next.keys);
     const off = next.testKeys === false;
     if ('testKeys' in next) { setTestKeys(!off); if (next.test) testKeys.render(next.test); }
@@ -624,6 +625,38 @@
     slider.addEventListener('change', save);
     reset.addEventListener('click', () => {
       renderIdlePause(IDLE_DEFAULT_MS);
+      save();
+    });
+  })();
+
+  // Size (#142): one global slider, 50% to 200% in 25% steps, applied live. The setting is saved as
+  // a multiplier (`petScale`, 0.5 to 2); the slider works in whole percent. The reset button shows
+  // only when the value is not 100%.
+  const SIZE_DEFAULT_PCT = 100;
+  function renderSize(scale) {
+    const pct = Math.round(scale * 100);
+    state.petScale = scale;
+    const slider = $('size');
+    if (!slider) return;
+    slider.value = String(pct);
+    slider.setAttribute('aria-valuetext', `${pct} percent`);
+    $('size-val').textContent = `${pct}%`;
+    $('size-reset').hidden = pct === SIZE_DEFAULT_PCT;
+  }
+  (function () {
+    const slider = $('size');
+    const reset = $('size-reset');
+    if (!slider) return;
+    let saveTimer = 0;
+    const save = () => { clearTimeout(saveTimer); api.update({ petScale: state.petScale }); };
+    slider.addEventListener('input', () => {
+      renderSize(+slider.value / 100);
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(save, 150);
+    });
+    slider.addEventListener('change', save);
+    reset.addEventListener('click', () => {
+      renderSize(SIZE_DEFAULT_PCT / 100);
       save();
     });
   })();

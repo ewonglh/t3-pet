@@ -12,7 +12,7 @@ const { trayImage } = require('./main/icon');
 const { buildThreadLink } = require('./main/thread-link');
 const { resolvePet, listPets, loadDefaultPet } = require('./main/pets');
 const petChoice = require('./shared/pet-choice');
-const { readSettings, writeSettings, SECTIONS, POLL_CHOICES, GAZE_MIN, GAZE_MAX, BUILTIN_FPS_KEY, FPS_MIN, FPS_MAX, fpsKeyFor, readPetFps, petFpsFor, migratePetFps, IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, readIdleDelay } = require('./main/settings');
+const { readSettings, writeSettings, SECTIONS, POLL_CHOICES, GAZE_MIN, GAZE_MAX, BUILTIN_FPS_KEY, FPS_MIN, FPS_MAX, fpsKeyFor, readPetFps, petFpsFor, migratePetFps, IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, readIdleDelay, PET_SCALE_MIN, PET_SCALE_MAX, PET_SCALE_STEP, readPetScale } = require('./main/settings');
 const { overrideFps, DEFAULT_FPS } = require('./shared/sheet-timing');
 const { createSettingsWindow } = require('./main/settings-window');
 const { createLiveService } = require('./main/live-service');
@@ -620,6 +620,8 @@ function settingsState() {
     fpsRange: [FPS_MIN, FPS_MAX],
     idleDelayMs: settings.idleDelayMs,
     idleDelayRange: [IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP],
+    petScale: settings.petScale,
+    petScaleRange: [PET_SCALE_MIN, PET_SCALE_MAX, PET_SCALE_STEP],
     pollChoices: POLL_CHOICES,
     gazeRange: [GAZE_MIN, GAZE_MAX],
     section: settings.section,
@@ -702,6 +704,14 @@ function updateSettings(patch) {
     if (ms !== next.idleDelayMs) {
       next.idleDelayMs = ms;
       send('settings', { idleDelayMs: ms });
+    }
+  }
+  // The pet's size (#142) applies at once. Only a number counts; it is clamped and rounded to a step.
+  if ('petScale' in patch && typeof patch.petScale === 'number' && Number.isFinite(patch.petScale)) {
+    const scale = readPetScale(patch.petScale);
+    if (scale !== next.petScale) {
+      next.petScale = scale;
+      send('settings', { petScale: scale });
     }
   }
   // The theme (#19) applies at once, to both windows, without a restart.
@@ -944,8 +954,8 @@ ipcMain.on('ready', (e) => {
   lastCursor = { x: NaN, y: NaN };
   sendDisplay('init');
   send('paused', !following);
-  // hover radius, gravity and idle pause: a restarted overlay gets the saved values
-  send('settings', { gazeRadius: settings.gazeRadius, gravity: settings.gravity, idleDelayMs: settings.idleDelayMs });
+  // hover radius, gravity, idle pause and size: a restarted overlay gets the saved values
+  send('settings', { gazeRadius: settings.gazeRadius, gravity: settings.gravity, idleDelayMs: settings.idleDelayMs, petScale: settings.petScale });
   send('theme', themeResolved());
   if (chosenPet) sendPet(chosenPet);
   pushStatus();
