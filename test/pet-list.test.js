@@ -372,3 +372,39 @@ test('settings: idleDelayMs defaults to 2500, round-trips, clamps to 0..10000 an
     assert.equal(readSettings(file).idleDelayMs, 2500, 'missing on write: default');
   } finally { rm(d); }
 });
+
+test('settings: new installs float and never follow a display; saved values are kept (#140)', () => {
+  const d = tmp();
+  const file = path.join(d, 'settings.json');
+  try {
+    assert.deepEqual([DEFAULTS.gravity, DEFAULTS.display], [false, 'never']);
+    const fresh = readSettings(file);
+    assert.deepEqual([fresh.gravity, fresh.display], [false, 'never'], 'no file: the defaults');
+    fs.writeFileSync(file, '{}');
+    const bare = readSettings(file);
+    assert.deepEqual([bare.gravity, bare.display], [false, 'never'], 'a file without these keys: the defaults');
+    fs.writeFileSync(file, JSON.stringify({ pet: 'boba', follow: true }));
+    const other = readSettings(file);
+    assert.deepEqual([other.gravity, other.display, other.follow], [false, 'never', true], 'other keys do not change them');
+    for (const display of ['cursor', 'window', 'never']) {
+      for (const gravity of [true, false]) {
+        fs.writeFileSync(file, JSON.stringify({ gravity, display }));
+        const kept = readSettings(file);
+        assert.deepEqual([kept.gravity, kept.display], [gravity, display], `saved ${gravity} / ${display} is kept`);
+        assert.equal(writeSettings(file, kept), true);
+        const again = readSettings(file);
+        assert.deepEqual([again.gravity, again.display], [gravity, display], `${gravity} / ${display} round-trips`);
+      }
+    }
+    for (const bad of ['nonsense', null, 3, {}, 'true']) {
+      fs.writeFileSync(file, JSON.stringify({ gravity: bad, display: bad }));
+      const odd = readSettings(file);
+      assert.deepEqual([odd.gravity, odd.display], [false, 'never'], `${JSON.stringify(bad)} gives the defaults`);
+    }
+    fs.writeFileSync(file, 'not json');
+    assert.deepEqual([readSettings(file).gravity, readSettings(file).display], [false, 'never'], 'a broken file: the defaults');
+    assert.equal(writeSettings(file, { pet: null }), true);
+    const written = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.deepEqual([written.gravity, written.display], [false, 'never'], 'missing on write: the defaults');
+  } finally { rm(d); }
+});

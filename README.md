@@ -99,18 +99,18 @@ instead. Pip has gaze frames; most Petdex pets do not (see [Pets](#pets)).
 
 ### Gravity
 
-On by default, the pet stands on the bottom edge of the screen, walks after the pointer and falls
-when dropped. Throw it hard into an edge, or drop it from high up, and it is hurt and plays its
-failed row; five quick clicks knock it out.
+Off by default, the pet floats in the middle of the screen, drifting and bobbing, never landing, so
+it never falls or gets hurt, and it keeps looking at your pointer while it drifts.
 
-With gravity off it floats in the middle of the screen, drifting and bobbing, never landing, so it
-never falls or gets hurt, and it keeps looking at your pointer while it drifts.
+With gravity on, the pet stands on the bottom edge of the screen, walks after the pointer (if
+Follow cursor is on) and falls when dropped. Throw it hard into an edge, or drop it from high up,
+and it is hurt and plays its failed row; five quick clicks knock it out.
 
 ### Display following
 
 The pet lives on one screen at a time, always whole. Settings > General > Display, or the tray's
-Display submenu, picks which: the screen your pointer is on (the default), the screen of the active
-window, or never move until you drag it. The active-window option asks Windows for the foreground
+Display submenu, picks which: never move until you drag it (the default), the screen your pointer is on, or
+the screen of the active window. The active-window option asks Windows for the foreground
 window, so it is Windows only.
 
 ## Settings

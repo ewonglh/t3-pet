@@ -71,7 +71,7 @@
       this.w = 800; this.h = 600;
       this.x = 400; this.alt = 0; this.vx = 0; this.vy = 0;
       this.mode = 'ground';
-      this.gravity = true; // #37: on (default) walks, falls and can be hurt; off floats (see float.js)
+      this.gravity = false; // #37: off (default, #140) floats; on walks, falls and can be hurt (see float.js)
       this.cursor = { x: 0, y: 0, has: false, movedAt: performance.now() };
       this.status = { state: 'idle', title: '', key: '', since: 0 };
       this.paused = false;
