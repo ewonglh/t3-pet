@@ -617,21 +617,31 @@
         if (Math.abs(dx) < SWIPE_AXIS_PX) return;
         s.drag = true;
         s.lastX = e.clientX; s.lastT = e.timeStamp; s.vx = 0;
+        // Grabbing a card that is still springing back (#102) starts from where it is, not from 0:
+        // read its on-screen offset before the transition is switched off.
+        s.base = this.visualX(s.el);
+        s.el.classList.remove('is-springing');
         s.el.classList.add('is-swiping');
-        s.el.style.setProperty('--swipe-x', '0px');
+        s.el.style.setProperty('--swipe-x', `${Math.round(s.base)}px`);
         this.host.drag(true);
       }
       // Track velocity for a flick, smoothed over the last few moves.
       const dt = e.timeStamp - s.lastT;
       if (dt > 0) s.vx = s.vx * 0.6 + (e.clientX - s.lastX) / dt * 0.4;
       s.lastX = e.clientX; s.lastT = e.timeStamp;
-      s.x = dx; s.y = dy;
+      const x = (s.base || 0) + dx; // the card's own offset: where it was grabbed, plus the drag
+      s.x = x; s.y = dy;
       // A little resistance past the threshold, so the card does not fly off under the pointer.
-      const over = Math.abs(dx) >= V.SWIPE_DISMISS_PX;
-      const shown = over ? Math.sign(dx) * (V.SWIPE_DISMISS_PX + (Math.abs(dx) - V.SWIPE_DISMISS_PX) * SWIPE_RESIST) : dx;
+      const over = Math.abs(x) >= V.SWIPE_DISMISS_PX;
+      const shown = over ? Math.sign(x) * (V.SWIPE_DISMISS_PX + (Math.abs(x) - V.SWIPE_DISMISS_PX) * SWIPE_RESIST) : x;
       s.el.style.setProperty('--swipe-x', `${Math.round(shown)}px`);
       s.el.classList.toggle('is-armed', over); // past the threshold: the card leans, ready to go
       if (e.cancelable) e.preventDefault(); // no text selection while dragging
+    }
+
+    // The card's current sideways offset on screen, mid-transition included.
+    visualX(el) {
+      try { return new DOMMatrixReadOnly(getComputedStyle(el).transform).m41 || 0; } catch { return 0; }
     }
 
     swipeUp() {

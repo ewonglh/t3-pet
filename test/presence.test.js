@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { next, takesPointer, rendered, needsStartFrame, hitRect } = require('../src/shared/presence.js');
+const { next, takesPointer, rendered, needsStartFrame, hitRect, hitBox } = require('../src/shared/presence.js');
 
 test('next: wanted is always in; unwanted leaves through out, and only a settled fade is gone', () => {
   assert.equal(next('gone', { want: true }), 'in');
@@ -69,4 +69,22 @@ test('hitRect: never grows the box, never inverts it, and ignores an empty rest 
   const high = { left: 100, right: 484, top: 10, bottom: 50 };
   const r = hitRect({ shell, rest: high, edge: 'below', hiding: true });
   assert.ok(r.bottom >= r.top);
+});
+
+test('hitBox: a hiding deck leaves only the pill to take the pointer', () => {
+  const pill = { left: 250, right: 334, top: 200, bottom: 238 };
+  const box = hitBox({ shell, pill, stack: cards, deckPhase: 'out', barPhase: 'gone', edge: 'below' });
+  assert.deepEqual(box, pill);
+  // Over the fading cards: outside. Over the pill: inside.
+  assert.ok(!(box.top <= 300 && 300 <= box.bottom));
+  assert.ok(box.top <= 220 && 220 <= box.bottom);
+});
+
+test('hitBox: a deck that is showing, or gone, uses the shell box; a hiding bar is still trimmed', () => {
+  const pill = { left: 250, right: 334, top: 200, bottom: 238 };
+  assert.deepEqual(hitBox({ shell, pill, stack: cards, deckPhase: 'in', barPhase: 'in', edge: 'below' }), shell);
+  assert.deepEqual(hitBox({ shell, pill, stack: cards, deckPhase: 'gone', barPhase: 'gone', edge: 'below' }), shell);
+  assert.deepEqual(hitBox({ shell, pill, stack: cards, deckPhase: 'in', barPhase: 'out', edge: 'below' }), { left: 100, right: 484, top: 200, bottom: 355 });
+  // No pill box to fall back on: the shell box stands rather than an empty one.
+  assert.deepEqual(hitBox({ shell, pill: null, stack: null, deckPhase: 'out', barPhase: 'gone', edge: 'below' }), shell);
 });

@@ -195,6 +195,9 @@
       this.pillWrap = document.createElement('div');
       this.pillWrap.className = 't3-shell__pill';
       this.pillWrap.appendChild(this.pill);
+      // The deck fades in and out the same way (#102). It is display: none only once it has finished
+      // fading, so the shell is placed again then (above the pet its top follows its height).
+      this.deckPres = new window.T3Presenter(this.deck, () => this.place());
       this.el.append(this.pillWrap, this.deck); // pill first: next to the pet (column-reverse above it)
       root.appendChild(this.el);
 
@@ -485,9 +488,11 @@
       // Fade the shell in or out (#150). From this line a hiding shell takes no pointer, so what is
       // only fading out never blocks click-through; it is still placed (frame) until it is gone.
       this.presence.set(view !== 'none');
+      this.deckPres.set(view === 'deck');
       if (view === 'none') { this.overShell = false; this.overStack = false; this.updateKeys(); }
       this.host.setClickable(this.overPet || (this.presence.takesPointer && this.overShell));
       this.place();
+      this.recheck(); // a deck that has just started to close no longer counts as under a parked pointer (#102)
     }
 
     // The status dot (#141): shown only at rest (no pill, no deck) and only when there is something
@@ -593,13 +598,15 @@
     // like dismiss and reply stay clickable) or, while the stack is open, over the chips, which
     // hang outside that box (#61, #119).
     overShellAt(x, y) {
-      // A follow-up bar that is fading out is still laid out but takes no pointer (#150), so the
-      // shell's box is trimmed back to the cards' box on its side while it goes.
-      const hiding = this.cards.barPhase === 'out';
-      const rect = P.hitRect({
+      // A deck or a follow-up bar that is fading out is still laid out but takes no pointer (#102,
+      // #150), so the box shrinks back to what is left while it goes (see P.hitBox).
+      const deckPhase = this.deckPres.phase, barPhase = this.cards.barPhase;
+      const fading = deckPhase === 'out' || barPhase === 'out';
+      const rect = P.hitBox({
         shell: this.el.getBoundingClientRect(),
-        rest: hiding ? this.cards.root.getBoundingClientRect() : null,
-        edge: this.stack.dataset.bar, hiding,
+        pill: fading ? this.pill.getBoundingClientRect() : null,
+        stack: barPhase === 'out' ? this.cards.root.getBoundingClientRect() : null,
+        deckPhase, barPhase, edge: this.stack.dataset.bar,
       });
       if (L.contains(rect, x, y, 8)) return true;
       return this.view === 'deck' && !this.chips.hidden && L.contains(this.chips.getBoundingClientRect(), x, y, 4);

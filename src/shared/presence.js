@@ -51,5 +51,14 @@
     return box;
   }
 
-  return { PHASES, next, takesPointer, rendered, needsStartFrame, hitRect };
+  // The box that counts as "over the shell" (#102), given every fading part. While the deck is
+  // hiding only the pill is left to take the pointer, so the box is the pill's own; otherwise it is
+  // the shell's box with a hiding bar trimmed off (hitRect). `pill` and `stack` are the pill's and
+  // the cards' boxes, `deckPhase` and `barPhase` the phases of the deck and the bar.
+  function hitBox({ shell, pill, stack, deckPhase, barPhase, edge }) {
+    if (deckPhase === 'out' && pill && pill.bottom > pill.top) return { left: pill.left, right: pill.right, top: pill.top, bottom: pill.bottom };
+    return hitRect({ shell, rest: stack, edge, hiding: barPhase === 'out' });
+  }
+
+  return { PHASES, next, takesPointer, rendered, needsStartFrame, hitRect, hitBox };
 });
