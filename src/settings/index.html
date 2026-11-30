@@ -112,6 +112,10 @@
             <div class="row__text"><div class="row__label" id="l-gravity">Gravity</div><p class="row__hint">Off: the pet floats.</p></div>
             <div class="row__ctl"><button class="switch" role="switch" aria-checked="true" aria-labelledby="l-gravity" type="button" id="gravity"></button></div>
           </div>
+          <div class="row" data-setting="size">
+            <div class="row__text"><div class="row__label"><label for="size">Size</label></div><p class="row__hint">How big the pet is on screen. Sizes other than 100% can show uneven pixels.</p></div>
+            <div class="row__ctl"><button type="button" class="reset" id="size-reset" aria-label="Reset size to 100%" hidden><svg class="icon" style="width:15px;height:15px"><use href="#i-rotate-ccw"/></svg></button><span class="val" id="size-val">100%</span><input id="size" type="range" min="50" max="200" step="25" value="100" aria-valuetext="100 percent"></div>
+          </div>
           <div class="row" data-setting="fps">
             <div class="row__text"><div class="row__label"><label for="fps">Frame rate</label></div><p class="row__hint">Frames per second for the chosen pet.</p></div>
             <div class="row__ctl"><button type="button" class="reset" id="fps-reset" aria-label="Reset frame rate to the pet's default" hidden><svg class="icon" style="width:15px;height:15px"><use href="#i-rotate-ccw"/></svg></button><span class="val" id="fps-val">8 fps</span><input id="fps" type="range" min="1" max="30" step="1" value="8" aria-valuetext="8 frames per second"></div>

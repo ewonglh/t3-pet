@@ -5,6 +5,7 @@
 (function () {
   'use strict';
   const A = window.T3Anims, G = window.T3SheetGrid, P = window.T3PetRows, ST = window.T3SheetTiming, Z = window.T3Gaze, F = window.T3Float, PR = window.T3Press;
+  const PS = window.T3PetScale || { readPetScale: (v) => (typeof v === 'number' && v > 0 ? v : 1) }; // preview.html may not load it
 
   // Ground shadow canvas, in art pixels (drawn at 3x, like the 192 px sheet frame at 1:1).
   const SH_W = 44, SH_H = 8;
@@ -72,6 +73,7 @@
       this.x = 400; this.alt = 0; this.vx = 0; this.vy = 0;
       this.mode = 'ground';
       this.gravity = false; // #37: off (default, #140) floats; on walks, falls and can be hurt (see float.js)
+      this.scale = 1; // #142: the size setting, 0.5 to 2; everything drawn or measured goes through u()
       this.cursor = { x: 0, y: 0, has: false, movedAt: performance.now() };
       this.status = { state: 'idle', title: '', key: '', since: 0 };
       this.paused = false;
@@ -128,6 +130,37 @@
       if (!Number.isFinite(px)) return;
       CFG.gazeRadius = clamp(px, 80, 400);
       this.kick();
+    }
+
+    // The size setting (#142), from the settings window via the main process: 0.5 to 2 in steps of
+    // 0.25. Takes effect at once. The drawing, hit box, shadow, gaze radius and walking speed all
+    // follow u(), so they scale together. A size other than 1 is drawn nearest-neighbour (the stage
+    // is scaled by CSS, so `image-rendering` is the switch; the frame itself is drawn 1:1): in-between
+    // sizes get uneven pixels, which is accepted. At 1 it keeps the smooth scaling it always had.
+    setScale(v) {
+      const next = PS.readPetScale(v);
+      if (next === this.scale) return;
+      this.scale = next;
+      this.stage.style.imageRendering = next === 1 ? 'auto' : 'pixelated';
+      this.fit();
+      this.kick();
+    }
+
+    // Keep the whole pet inside the window, on its feet: after a size change a bigger pet could
+    // overhang an edge or, floating, poke out of the top. Ground mode keeps its feet where they are.
+    fit() {
+      if (!this.sized) return;
+      const b = this.petBox(true);
+      const half = (b.r - b.l) / 2;
+      if (half * 2 < this.w) this.x = clamp(this.x, half, this.w - half);
+      this.alt = clamp(this.alt, 0, this.maxAlt());
+    }
+
+    // The highest the feet can be with the head still inside the window (0 with no sheet to measure).
+    maxAlt() {
+      if (!this.sheet) return Infinity;
+      const b = this.petBox(true);
+      return Math.max(0, this.groundY() - (b.b - b.t) - 4);
     }
 
     // Gravity on or off (#37), from the settings window via the main process. On is today's
@@ -273,11 +306,14 @@
 
     // ---- internals --------------------------------------------------------------------
     k() { return this.u() / 3; } // distance scale relative to the 3x design size
+    // The size of one art pixel in CSS px. The 100% size is snapped to whole device pixels, as it
+    // always was, and the size setting (#142) multiplies that, unsnapped, so the steps are exact
+    // fractions of it (125% is 1.25 times 100%, not 1.25 rounded to a device pixel).
     u() {
       const dpr = window.devicePixelRatio || 1;
       const base = this.host.scale ? this.host.scale() : 3;
       const dev = Math.max(2, Math.round(base * dpr));
-      return dev / dpr;
+      return (dev / dpr) * this.scale;
     }
     snap(v) { const dpr = window.devicePixelRatio || 1; return Math.round(v * dpr) / dpr; }
     groundY() { return this.h - CFG.footPad; }
@@ -303,6 +339,7 @@
     setSheet(sheet) {
       this.sheet = sheet || null;
       this.stage.style.visibility = this.sheet ? '' : 'hidden';
+      this.fit(); // a bigger pet's box is only known once its sheet is
       this.kick();
     }
 
@@ -367,6 +404,10 @@
       const T = this.timers;
       for (const k of ['land', 'wake', 'petted', 'hurt', 'ouch', 'drag', 'fall']) T[k] += dt;
       const u = this.u(), k = u / 3;
+      // How hard a fall or a wall hurts depends on the speed of the hit, not on how big the pet is
+      // drawn (#142): speeds that scale with the pet (k) would make a 200% pet unhurtable. This is k
+      // for the screen's pixel density alone.
+      const kHurt = k / this.scale;
       const ground = this.groundY();
       const c = this.cursor;
 
@@ -388,21 +429,21 @@
       }
 
       if (this.mode === 'fall') {
-        this.vy -= CFG.gravity * dt; // vy: upward speed
+        this.vy -= CFG.gravity * dt; // vy: upward speed. Not scaled by size (#142): a drop takes as long at any size
         this.alt += this.vy * dt;
         this.x += this.vx * dt;
         this.vx *= Math.exp(-dt * 0.8);
         for (const side of [-1, 1]) {
           const edge = side < 0 ? 20 * k : this.w - 20 * k;
           if (side * (this.x - edge) <= 0) continue;
-          if (Math.abs(this.vx) > CFG.hurtWallSpeed * k && T.hurt > 0.5) this.bonk(side);
+          if (Math.abs(this.vx) > CFG.hurtWallSpeed * kHurt && T.hurt > 0.5) this.bonk(side);
           this.x = edge; this.vx = -side * Math.abs(this.vx) * 0.5;
         }
         if (this.alt <= 0) {
           const impact = -this.vy;
           this.alt = 0; this.vy = 0; this.vx *= 0.25;
           this.mode = 'ground';
-          if (impact > CFG.hurtFloorSpeed * k && T.hurt > 0.5 && !this.softLanding) this.bonk(0);
+          if (impact > CFG.hurtFloorSpeed * kHurt && T.hurt > 0.5 && !this.softLanding) this.bonk(0);
           else if (T.hurt > this.dur('hurt')) T.land = 0;
           this.softLanding = false;
         }
@@ -421,8 +462,11 @@
         // A pet asleep or held (pill open) still bobs; only its travel stops. Easing towards the
         // drift point keeps a window resize or the switch to floating from jumping it.
         const still = this.paused || this.asleep || this.hold || this.hover;
-        const goalX = still ? this.x : p.x;
-        const goalAlt = still ? this.alt : Math.max(0, p.alt);
+        // The drift point is chosen without knowing the pet's size, so a bigger pet is kept inside
+        // the window here (#142): its box within the edges, its head below the top.
+        const b = this.petBox(true), half = (b.r - b.l) / 2;
+        const goalX = still ? this.x : clamp(p.x, Math.min(half, this.w / 2), Math.max(this.w - half, this.w / 2));
+        const goalAlt = still ? this.alt : clamp(Math.max(0, p.alt), 0, this.maxAlt());
         const e = 1 - Math.exp(-dt * 2.5);
         this.x += (goalX - this.x) * e;
         this.alt += (goalAlt - this.alt) * e;
