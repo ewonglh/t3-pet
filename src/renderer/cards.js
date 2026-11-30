@@ -43,15 +43,18 @@
       this.swipe = null; // { id, el, x0, y0, x, drag } while a card is dragged sideways
       this.canCommand = false; // the live socket is connected, so Stop and follow-up exist (#25)
       this.pendingStop = new Set(); // thread tokens whose Stop was pressed, waiting for the result
-      this.replyOpen = new Set(); // card ids whose reply field is open
+      this.replyOpen = new Set(); // card ids whose follow-up bar is open (only the front card's shows)
       this.replyDraft = new Map(); // card id -> unsent text
       this.replyError = new Map(); // card id -> a failed-send message
-      this.replyFocused = new Set(); // card ids whose reply field has taken focus once
+      this.replyPending = new Map(); // thread token -> { id, text } of a follow-up sent, awaiting its result
+      this.shown = false; // the deck is on screen; a folded stack closes the bar (setShown)
+      this.barOn = false; // the bar is up, so the window has been made focusable (host.replyFocus)
 
       this.root = mk('div', 'stack');
       this.root.setAttribute('role', 'list');
       this.root.setAttribute('aria-label', 'Threads');
       slot.append(this.root);
+      this.buildBar(slot);
 
       this.root.addEventListener('click', (e) => {
         // A swipe that dismissed (or snapped back) a card must not also open it.
@@ -62,7 +65,6 @@
         if (e.target.closest('.card__dismiss')) this.dismiss(i);
         else if (e.target.closest('.card__stop')) this.stop(i);
         else if (e.target.closest('.card__reply')) this.reply(i);
-        else if (e.target.closest('.card__reply-form')) return; // the field's own clicks
         else if (i === this.cur) this.host.open(this.cards[i].id);
         else if (i > this.cur) this.go(i); // a card peeking out behind comes to the front
       });
@@ -80,14 +82,25 @@
     get front() { return this.cards[this.cur] ? this.cards[this.cur].data : null; }
 
     // Whether the socket is connected (#25): when it changes, the Stop and Reply affordances are
-    // added or removed on the cards already shown, and any open reply field is closed (its text is
+    // added or removed on the cards already shown, and the follow-up bar is closed (its text is
     // kept in replyDraft, so nothing typed is lost if the socket comes back).
     setCanCommand(on) {
       on = !!on;
       if (on === this.canCommand) return;
       this.canCommand = on;
-      if (!on) { this.pendingStop.clear(); for (const id of this.replyOpen) this.replyFocused.delete(id); this.replyOpen.clear(); }
+      if (!on) { this.pendingStop.clear(); this.replyOpen.clear(); this.replyError.clear(); }
       for (const c of this.cards) this.fill(c.el, c.data);
+      this.syncBar();
+    }
+
+    // The deck was shown or folded (shell.js). Folding the stack closes the bar, so the window is
+    // given back; the draft stays for next time.
+    setShown(on) {
+      on = !!on;
+      if (on === this.shown) return;
+      this.shown = on;
+      if (!on) this.closeAllReplies();
+      else this.syncBar();
     }
 
     // list: [{ id, title, status, completedAt, snippet, read, thread }], newest first, with an
@@ -122,6 +135,7 @@
       // A new card arriving goes to the front, so it is seen.
       if (next.length && !oldIds.includes(next[0].id) && !first) this.cur = 0;
       for (const c of next) if (!c.el.isConnected) this.root.appendChild(c.el);
+      for (const id of [...this.replyOpen]) if (!next.some((c) => c.id === id)) { this.replyOpen.delete(id); this.replyError.delete(id); }
       void this.root.offsetWidth; // commit the entering state before animating to the real one
       this.render();
     }
@@ -194,8 +208,8 @@
         if (stopping) stop.classList.add('is-busy');
         li.append(stop);
       }
-      // A follow-up (#25): a completed card with a thread, and only while connected. It opens a
-      // one-line field laid over the card, so the deck geometry does not change.
+      // A follow-up (#25): a completed card with a thread, and only while connected. Reply opens
+      // the follow-up bar beside the front card (#137), so the card itself does not change.
       if (!live) {
         if (t.thread && this.canCommand) {
           const reply = mk('button', 'card__reply round-btn');
@@ -205,7 +219,6 @@
           reply.setAttribute('aria-expanded', String(this.replyOpen.has(t.id)));
           reply.append(icon('message-square'));
           li.append(reply);
-          if (this.replyOpen.has(t.id)) this.buildReply(li, t);
         }
         const dis = mk('button', 'card__dismiss round-btn');
         dis.type = 'button';
@@ -216,40 +229,122 @@
       }
     }
 
-    // The reply field: an input and a Send button over the card. Enter sends, Escape closes.
-    buildReply(li, t) {
-      const form = mk('form', 'card__reply-form');
-      form.setAttribute('aria-label', `Follow-up to ${t.title || 'this thread'}`);
-      const err = this.replyError.get(t.id) || '';
-      if (err) form.dataset.error = 'true';
-      const input = mk('input', 'card__reply-input');
+    // The follow-up bar (#137): its own pill below the front card (above it when the deck is above
+    // the pet), not a field laid over the card. Built once and reused for whichever card is in front:
+    // an input, a round Send button and a round close button. Enter sends, Escape and the X close.
+    // The window is click-through and focusable: false, so while the bar is up the main process is
+    // asked (host.replyFocus) to make it focusable and focused; syncBar is the one place that asks,
+    // and it gives the window back whenever the bar is no longer wanted, whatever closed it.
+    buildBar(slot) {
+      const form = mk('form', 'reply-bar');
+      form.hidden = true;
+      form.setAttribute('role', 'group');
+      const input = mk('input', 'reply-bar__input');
       input.type = 'text';
       input.maxLength = 2000;
-      input.placeholder = err || 'Send a follow-up…';
-      if (err) input.setAttribute('aria-invalid', 'true');
+      input.placeholder = 'Send a follow-up…';
       input.setAttribute('enterkeyhint', 'send');
-      input.value = this.replyDraft.get(t.id) || '';
-      const send = mk('button', 'card__reply-send round-btn');
+      input.setAttribute('aria-label', 'Follow-up message');
+      input.autocomplete = 'off';
+      input.spellcheck = false;
+      const err = mk('span', 'reply-bar__error');
+      err.setAttribute('role', 'alert');
+      err.hidden = true;
+      const send = mk('button', 'reply-bar__send round-btn');
       send.type = 'submit';
       send.setAttribute('aria-label', 'Send follow-up');
       send.title = 'Send';
       send.append(icon('arrow-up'));
-      send.disabled = !input.value.trim();
+      const close = mk('button', 'reply-bar__close round-btn');
+      close.type = 'button';
+      close.setAttribute('aria-label', 'Close follow-up');
+      close.title = 'Close';
+      close.append(icon('x'));
+      form.append(input, err, send, close);
+      slot.append(form);
+      this.bar = { form, input, err, send, close, id: null };
+
       input.addEventListener('input', () => {
-        this.replyDraft.set(t.id, input.value);
-        send.disabled = !input.value.trim();
-        if (this.replyError.has(t.id)) { this.replyError.delete(t.id); form.removeAttribute('data-error'); input.removeAttribute('aria-invalid'); input.placeholder = 'Send a follow-up…'; }
+        const id = this.bar.id;
+        if (id == null) return;
+        this.replyDraft.set(id, input.value);
+        if (this.replyError.has(id)) this.replyError.delete(id);
+        this.paintBar();
       });
-      input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); this.closeReply(t.id); } });
+      form.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && this.bar.id != null) { e.preventDefault(); e.stopPropagation(); this.closeReply(this.bar.id); }
+      });
       form.addEventListener('submit', (e) => {
         e.preventDefault();
+        const c = this.cards.find((x) => x.id === this.bar.id);
         const text = input.value.trim();
-        if (text) this.submitReply(t, text);
+        if (c && text) this.submitReply(c.data, text);
       });
-      form.append(input, send);
-      li.append(form);
-      // Focus once, when the field first appears, not on every re-render.
-      if (!this.replyFocused.has(t.id)) { this.replyFocused.add(t.id); setTimeout(() => { try { input.focus(); } catch {} }, 0); }
+      close.addEventListener('click', () => { if (this.bar.id != null) this.closeReply(this.bar.id); });
+      // The window can take focus a moment after the bar appears; put the caret in when it does.
+      window.addEventListener('focus', () => { if (this.barOn) this.focusInput(); });
+    }
+
+    // The bar's text, error and Send state, from the front card's draft and error.
+    paintBar() {
+      const b = this.bar;
+      const id = b.id;
+      const e = id == null ? '' : this.replyError.get(id) || '';
+      b.form.toggleAttribute('data-error', !!e);
+      b.err.hidden = !e;
+      b.err.textContent = e;
+      b.err.title = e;
+      if (e) b.input.setAttribute('aria-invalid', 'true'); else b.input.removeAttribute('aria-invalid');
+      b.send.disabled = !b.input.value.trim();
+    }
+
+    // Show, move or hide the bar so it matches the front card. Called after every change that can
+    // matter: a card or the front changing, Reply, close, send, the stack folding, the socket going.
+    syncBar() {
+      const b = this.bar;
+      const c = this.cards[this.cur];
+      const want = V.replyBarWanted({ front: c && c.data, open: !!c && this.replyOpen.has(c.id), shown: this.shown, canCommand: this.canCommand });
+      if (!want) {
+        b.id = null;
+        b.form.hidden = true;
+        this.setBarOn(false);
+        return;
+      }
+      if (b.id !== c.id) {
+        b.id = c.id;
+        b.input.value = this.replyDraft.get(c.id) || '';
+        b.form.setAttribute('aria-label', `Follow-up to ${c.data.title || 'this thread'}`);
+      }
+      b.form.hidden = false;
+      this.paintBar();
+      this.setBarOn(true);
+    }
+
+    // Tell the host the bar went up or down; going up also takes the caret.
+    setBarOn(on) {
+      if (on === this.barOn) return;
+      this.barOn = on;
+      this.host.replyFocus(on);
+      if (on) this.focusInput();
+    }
+
+    // The window takes focus a little after the bar appears (the main process asks Windows for it),
+    // and a focus() before that can be lost, so try again a few times until the input has it.
+    focusInput() {
+      for (const ms of [0, 60, 200, 600]) {
+        setTimeout(() => {
+          if (!this.barOn || document.activeElement === this.bar.input) return;
+          try { this.bar.input.focus(); } catch {}
+        }, ms);
+      }
+    }
+
+    // The Reply buttons say whether their card's bar is open (aria-expanded).
+    refreshReplyButtons() {
+      for (const c of this.cards) {
+        const b = c.el.querySelector('.card__reply');
+        if (b) b.setAttribute('aria-expanded', String(this.replyOpen.has(c.id)));
+      }
     }
 
     // The user pressed Stop on the front card at index i: tell the main process by thread token.
@@ -261,45 +356,68 @@
       this.host.stop(c.data.thread);
     }
 
-    // The user pressed Reply: open the field (or close it if it is open).
+    // The user pressed Reply: open the bar (or close it if it is open).
     reply(i) {
       const c = this.cards[i];
       if (!c || !c.data.thread || !this.canCommand) return;
-      if (this.replyOpen.has(c.id)) this.closeReply(c.id);
-      else { this.replyOpen.add(c.id); this.replyError.delete(c.id); this.fill(c.el, c.data); }
+      if (this.replyOpen.has(c.id)) { this.closeReply(c.id); return; }
+      this.replyOpen.add(c.id);
+      this.replyError.delete(c.id);
+      this.refreshReplyButtons();
+      this.syncBar();
     }
 
+    // Sending closes the bar at once and puts the window back; the text is held until the result, so
+    // a refused send can bring it back (commandResult).
     submitReply(t, text) {
       this.replyError.delete(t.id);
+      this.replyPending.set(t.thread, { id: t.id, text });
       this.replyDraft.set(t.id, '');
-      this.host.send(t.thread, text);
       this.replyOpen.delete(t.id);
-      const c = this.cards.find((x) => x.id === t.id);
-      if (c) this.fill(c.el, c.data);
+      this.refreshReplyButtons();
+      this.syncBar();
+      this.host.send(t.thread, text);
     }
 
     closeReply(id) {
       this.replyOpen.delete(id);
       this.replyError.delete(id);
-      this.replyFocused.delete(id);
-      const c = this.cards.find((x) => x.id === id);
-      if (c) this.fill(c.el, c.data);
+      this.refreshReplyButtons();
+      this.syncBar();
     }
 
-    // A command's outcome (#25): clear Stop's busy state; on a failed reply, reopen the field with
-    // the message. `res` is { kind: 'stop' | 'send', token, ok, error }, token the card's opaque
-    // thread token echoed back from the main process.
+    // Every bar closed, drafts kept: the stack folded, the window lost focus, or the main process
+    // took the window back.
+    closeAllReplies() {
+      this.replyOpen.clear();
+      this.replyError.clear();
+      this.refreshReplyButtons();
+      this.syncBar();
+    }
+
+    // A command's outcome (#25): clear Stop's busy state; on a refused follow-up, put its text back
+    // as the draft and reopen the bar on that card with the message. `res` is
+    // { kind: 'stop' | 'send', token, ok, error }, token the card's opaque thread token echoed back
+    // from the main process.
     commandResult(res) {
       if (!res || !res.token) return;
       if (res.kind === 'stop') {
         this.pendingStop.delete(res.token);
         const live = this.cards.find((c) => c.data.live && c.data.thread === res.token);
         if (live) this.fill(live.el, live.data);
-      } else if (res.kind === 'send' && !res.ok) {
-        // Put the field back with the error, on the card for this thread (template text is kept in
-        // replyDraft, so what was typed is not lost).
-        const c = this.cards.find((x) => !x.data.live && x.data.thread === res.token);
-        if (c) { this.replyOpen.add(c.id); this.replyError.set(c.id, res.error || 'Could not send.'); this.fill(c.el, c.data); }
+      } else if (res.kind === 'send') {
+        const pending = this.replyPending.get(res.token);
+        this.replyPending.delete(res.token);
+        if (res.ok) return;
+        const i = this.cards.findIndex((x) => !x.data.live && x.data.thread === res.token);
+        if (i < 0) return;
+        const c = this.cards[i];
+        if (pending && !this.replyDraft.get(c.id)) this.replyDraft.set(c.id, pending.text);
+        this.replyOpen.add(c.id);
+        this.replyError.set(c.id, res.error || 'Could not send.');
+        this.cur = i; // the bar belongs to the front card
+        this.refreshReplyButtons();
+        this.render();
       }
     }
 
@@ -310,6 +428,7 @@
         c.el.setAttribute('aria-hidden', front ? 'false' : 'true');
         for (const b of c.el.querySelectorAll('button')) b.tabIndex = front ? 0 : -1;
       });
+      this.syncBar();
       this.host.changed();
     }
 

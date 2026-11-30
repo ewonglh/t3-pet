@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createCardStore, KEEP_MS } = require('../src/main/cards');
-const { relTime, depth, keepFront, stepIndex, keyEffect, swipeOutcome, wheelStepper, withLive } = require('../src/shared/card-view');
+const { relTime, depth, keepFront, stepIndex, keyEffect, swipeOutcome, wheelStepper, withLive, replyBarWanted } = require('../src/shared/card-view');
 
 const H = 3600 * 1000;
 const NOW = 1_800_000_000_000;
@@ -242,4 +242,20 @@ test('swipeOutcome: distance and flick decide dismiss or snap', () => {
   assert.equal(swipeOutcome({ x: 30, vx: -0.9 }), 'snap'); // flicked back the other way
   assert.equal(swipeOutcome({ x: 0, vx: 0.9 }), 'snap'); // no travel
   assert.equal(swipeOutcome({ x: 60, vx: 0.3 }), 'snap'); // moved but too slow
+});
+
+// #137: the follow-up bar belongs to the front completed card, and each way out of it is one of the
+// inputs going false. The renderer asks the main process to take the window's focus back whenever this
+// goes from true to false, so every close path has to show up here as false.
+test('replyBarWanted: only while the front completed card has its bar open, the deck is up and the socket is connected', () => {
+  const front = { id: 'a', thread: 'tok', live: false };
+  const all = { front, open: true, shown: true, canCommand: true };
+  assert.equal(replyBarWanted(all), true);
+  assert.equal(replyBarWanted({ ...all, open: false }), false); // Escape, the X, the Reply button again, or sending
+  assert.equal(replyBarWanted({ ...all, shown: false }), false); // the stack folded
+  assert.equal(replyBarWanted({ ...all, canCommand: false }), false); // the live socket dropped
+  assert.equal(replyBarWanted({ ...all, front: null }), false); // no card
+  assert.equal(replyBarWanted({ ...all, front: { ...front, live: true } }), false); // a live card has no follow-up
+  assert.equal(replyBarWanted({ ...all, front: { ...front, thread: null } }), false); // a card with no thread to send to
+  assert.equal(replyBarWanted({}), false);
 });

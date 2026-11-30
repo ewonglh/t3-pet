@@ -76,7 +76,7 @@
   const HANDOFF_MS = 2500; // how long a finished live card waits for its completed card
 
   // host: { setClickable(on), openApp(), openMenu(), openCard(id), dismissCard(id), openLive(),
-  //         stopCard(token), sendFollowUp(token, text) }.
+  //         stopCard(token), sendFollowUp(token, text), replyFocus(on) }.
   // pet: the PetController.
   class Shell {
     constructor(root, pet, host) {
@@ -163,6 +163,8 @@
         dismiss: (id) => this.host.dismissCard(id),
         stop: (token) => this.host.stopCard(token),
         send: (token, text) => this.host.sendFollowUp(token, text),
+        // The follow-up bar went up or down (#137): the window must be focusable while it is up.
+        replyFocus: (on) => this.replyFocus(on),
         // A card being swiped (#58) can take the pointer past the shell's edge; while it is, the
         // window stays clickable so the release still reaches it (see pointer()).
         drag: (on) => this.cardDrag(on),
@@ -243,7 +245,9 @@
     // Tell the main process whether the card keys should exist right now. It binds them as global
     // shortcuts while they are on and releases them off, which is what keeps other apps' keys.
     updateKeys() {
-      const on = this.overStack && !this.pet.drag;
+      // Not while the follow-up bar is up: Enter, Delete and the arrows must reach its input, not be
+      // taken as global shortcuts (#137).
+      const on = this.overStack && !this.pet.drag && !this.cards.barOn;
       if (on === this.keysOn) return;
       this.keysOn = on;
       this.el.dataset.keys = on ? 'on' : 'off';
@@ -263,11 +267,21 @@
       else if (effect === 'settle') this.cards.dismiss(this.cards.cur);
     }
 
-    // Whether the live socket is connected (#25): Stop and the follow-up field exist only then.
+    // The follow-up bar went up or down (#137). Up: the main process makes the window focusable and
+    // focused and the card keys step aside. Down: it gives both back, and the pointer is looked at
+    // again so the window is clickable only if the pointer is over the pet or the shell.
+    replyFocus(on) {
+      this.host.replyFocus(on);
+      this.updateKeys();
+      this.syncHold(); // typing with the pointer elsewhere must not let the pet walk off with the bar
+      if (!on) this.update();
+    }
+
+    // Whether the live socket is connected (#25): Stop and the follow-up bar exist only then.
     setCanCommand(on) { this.cards.setCanCommand(on); }
 
     // A command's outcome (#25), from the main process: clear Stop's busy state, or put a failed
-    // reply field back with its error.
+    // follow-up bar back with its error.
     commandResult(res) { this.cards.commandResult(res); }
 
     // list: cards from the main process, newest first. The badge counts the unread ones.
@@ -389,7 +403,7 @@
     // The pet stands still for the pill and stack only while the user is on them (#138); see
     // holdsPet. An open stack with the pointer elsewhere leaves the pet free to follow the cursor.
     syncHold() {
-      const hold = L.holdsPet({ state: this.state, overPet: this.overPet, overShell: this.overShell, swiping: this.cardSwiping });
+      const hold = L.holdsPet({ state: this.state, overPet: this.overPet, overShell: this.overShell, swiping: this.cardSwiping, replying: this.cards.barOn });
       if (hold !== this.pet.hold) this.pet.setHold(hold);
     }
 
@@ -426,6 +440,7 @@
       if (view === this.view) return;
       this.view = view;
       this.el.dataset.view = view;
+      this.cards.setShown(view === 'deck'); // folding the stack closes the follow-up bar (#137)
       if (view === 'none') { this.overShell = false; this.overStack = false; this.updateKeys(); }
       this.host.setClickable(this.overPet || (view !== 'none' && this.overShell));
       this.place();
@@ -479,6 +494,9 @@
         width, height: this.el.offsetHeight, reserve: this.reserve(),
       });
       if (this.el.dataset.side !== p.side) { this.el.dataset.side = p.side; this.labelBell(); }
+      // The follow-up bar goes on the outer side of the front card (#137).
+      const barEdge = L.replyBarEdge(p.side);
+      if (this.stack.dataset.bar !== barEdge) this.stack.dataset.bar = barEdge;
       this.el.style.transform = `translate3d(${Math.round(p.left)}px,${Math.round(p.top)}px,0)`;
       // Keep the pill where its own placement puts it, however wide the deck makes the shell, so
       // opening the stack never moves its buttons, even at a screen edge (#61).
@@ -503,7 +521,9 @@
     }
 
     // Height when expanded: the pill, one gap, then the deck (front card plus the peeking edges
-    // behind it). The chips sit beside the front card, inside its height, so they add nothing (#61).
+    // behind it, or the follow-up bar if that is taller, which is always reserved so opening it
+    // does not move anything, #137). The chips sit beside the front card, inside its height, so
+    // they add nothing (#61).
     reserve() {
       const css = getComputedStyle(this.el);
       const num = (name, fallback) => parseFloat(css.getPropertyValue(name)) || fallback;
@@ -513,6 +533,7 @@
         gap,
         card: num('--card-height', 64),
         step: num('--stack-step-y', 7),
+        bar: num('--reply-bar-height', 36),
       });
     }
   }

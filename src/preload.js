@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-const CHANNELS = ['display', 'cursor', 'status', 'paused', 'command', 'pet', 'cards', 'key', 'settings', 'menu', 'theme', 'command-result'];
+const CHANNELS = ['display', 'cursor', 'status', 'paused', 'command', 'pet', 'cards', 'key', 'settings', 'menu', 'theme', 'command-result', 'reply'];
 
 contextBridge.exposeInMainWorld('petAPI', {
   on(channel, cb) {
@@ -19,6 +19,9 @@ contextBridge.exposeInMainWorld('petAPI', {
   stopCard: (token) => ipcRenderer.send('card-stop', String(token)),
   // A follow-up on a completed card (#25): the card's thread token and the text.
   sendFollowUp: (token, text) => ipcRenderer.send('card-send', { token: String(token), text: String(text || '') }),
+  // The follow-up bar needs keys (#137): ask the main process to make the overlay window focusable
+  // and focused while the bar is up, and to put it back (focusable: false, click-through) when it goes.
+  replyFocus: (on) => ipcRenderer.send('reply-focus', !!on),
   // The right-click menu: ask for one, then choose an item. The main process runs it, so the menu
   // and the tray share one implementation (src/main/menu.js).
   menu: (x, y) => ipcRenderer.send('menu-open', { x: Math.round(x), y: Math.round(y) }),

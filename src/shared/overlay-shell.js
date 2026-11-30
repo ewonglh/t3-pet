@@ -69,8 +69,10 @@
   // again once a thread finished. It is held only while the user is on it: the pointer over the pet,
   // or over a shown pill or stack, or a card being swiped (the pointer can leave the shell mid-swipe).
   // Idle has nothing to protect, so it never holds.
-  function holdsPet({ state, overPet = false, overShell = false, swiping = false } = {}) {
-    if (swiping) return true;
+  // The follow-up bar (#137) holds it too (`replying`): the user is typing, possibly with the pointer
+  // elsewhere, and the bar would otherwise walk off with the shell.
+  function holdsPet({ state, overPet = false, overShell = false, swiping = false, replying = false } = {}) {
+    if (swiping || replying) return true;
     return state !== 'idle' && !!(overPet || overShell);
   }
 
@@ -129,9 +131,19 @@
   // The shell's height when the stack is open, used to pick a side before it opens so it never
   // flips mid-way: the pill, one gap, and the deck (front card plus the peeking edges behind it).
   // The chips sit beside the front card, inside its height, so they add nothing here (#61).
-  function reserveHeight({ pill = 38, gap = 4, card = 64, step = 7, behind = 3 } = {}) {
-    return pill + gap + card + behind * step;
+  // The follow-up bar (#137) hangs off the front card on its outer side and overlaps the peeking
+  // edges behind it, so it needs `bar + gap` below the card where the peek needs `behind * step`:
+  // the deck is as tall as the larger. It is always reserved, open or not, so opening the bar never
+  // changes the side the shell picked and the pill and pet do not jump.
+  function reserveHeight({ pill = 38, gap = 4, card = 64, step = 7, behind = 3, bar = 0 } = {}) {
+    return pill + gap + card + Math.max(behind * step, bar ? gap + bar : 0);
   }
 
-  return { STATES, GAP, MARGIN, LEAVE_MS, CHIP, GAP_CHIP, nextState, newCardId, liveStartedWaiting, holdsPet, view, place, pillShift, chipSide, contains, reserveHeight };
+  // The follow-up bar sits directly beyond the front card, on the side the cards behind peek away
+  // to: below the card when the shell is below the pet, above it when the shell is above.
+  function replyBarEdge(side) {
+    return side === 'above' ? 'above' : 'below';
+  }
+
+  return { STATES, GAP, MARGIN, LEAVE_MS, CHIP, GAP_CHIP, nextState, newCardId, liveStartedWaiting, holdsPet, view, place, pillShift, chipSide, contains, reserveHeight, replyBarEdge };
 });

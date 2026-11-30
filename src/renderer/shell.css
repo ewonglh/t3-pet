@@ -130,21 +130,37 @@
 :root[data-motion="reduce"] .card__stop { transition: none; }
 :root[data-motion="reduce"] .card__stop.is-busy .icon { animation: none; }
 
-/* The follow-up field: a one-line input and Send over the card, so the card does not change height.
-   Its own surface is nearly opaque: it covers the card's title and snippet underneath, so the field
-   reads as a field, not as overlaid text. */
-.card__reply-form {
-  position: absolute; inset: 0; z-index: 4; display: flex; align-items: center; gap: var(--space-2);
-  padding: 0 var(--space-3) 0 12px; border-radius: inherit;
-  background: color-mix(in srgb, var(--popover) 94%, transparent);
+/* The follow-up bar (#137): its own pill, as wide as the card and one line tall, directly beyond the
+   front card: below it when the shell is below the pet, above it when the shell is above (shell.js
+   sets data-bar on the stack slot from replyBarEdge). It overlaps the cards peeking out behind the
+   front one, so it sits right against the card instead of past the peek. overlay-shell.js
+   reserveHeight always reserves its room, open or not, so opening it moves neither the pill nor the
+   pet. The input, Send and close are the shared round card button (.round-btn, #136). */
+.t3-shell__stack[data-bar="above"] { flex-direction: column-reverse; }
+.reply-bar {
+  position: relative; z-index: 12; box-sizing: border-box; flex: none;
+  width: var(--card-width); height: var(--reply-bar-height);
+  display: flex; align-items: center; gap: var(--space-2);
+  padding: 0 5px 0 var(--space-4); margin: calc(var(--space-1) - 3 * var(--stack-step-y)) 0 0;
+  border-radius: var(--radius-pill);
+  background: var(--card-surface); border: 1px solid var(--card-border);
+  box-shadow: var(--card-highlight), var(--card-shadow);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
 }
-.card__reply-input {
+.t3-shell__stack[data-bar="above"] .reply-bar { margin: 0 0 calc(var(--space-1) - 3 * var(--stack-step-y)); }
+.reply-bar[hidden] { display: none; }
+.reply-bar__input {
   flex: 1 1 0; min-width: 0; border: 0; background: transparent; color: var(--card-foreground);
-  font: var(--weight-regular) var(--text-base)/1.3 var(--font-sans); padding: 4px 0; outline: none;
+  font: var(--weight-regular) var(--text-base)/1.3 var(--font-sans); padding: 0; outline: none;
+  user-select: text; -webkit-user-select: text;
 }
-.card__reply-input::placeholder { color: var(--muted-foreground); }
-.card__reply-form[data-error="true"] .card__reply-input::placeholder { color: var(--error-foreground); }
-.card__reply-form[data-error="true"] { box-shadow: inset 0 0 0 1px var(--error); }
-.card__reply-input:focus-visible { box-shadow: var(--focus-ring); }
+.reply-bar__input::placeholder { color: var(--muted-foreground); }
+.reply-bar__error {
+  flex: 0 1 auto; min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--text-sm); color: var(--error-foreground);
+}
+.reply-bar__error[hidden] { display: none; }
+.reply-bar[data-error] { box-shadow: var(--card-highlight), var(--card-shadow), inset 0 0 0 1px var(--error); }
+.reply-bar:has(.reply-bar__input:focus-visible) { box-shadow: var(--card-highlight), var(--card-shadow), var(--focus-ring); }
+.reply-bar[data-error]:has(.reply-bar__input:focus-visible) { box-shadow: var(--card-highlight), var(--card-shadow), inset 0 0 0 1px var(--error), var(--focus-ring); }

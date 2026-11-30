@@ -109,5 +109,15 @@
     return [{ id: LIVE_ID, live: true, state: live.state, title: live.title || '', more: live.more || 0, subagents: live.subagents || 0, thread: live.thread || null }, ...rest];
   }
 
-  return { BEHIND, LIVE_ID, SWIPE_DISMISS_PX, SWIPE_FLICK_PX_PER_MS, SWIPE_FLICK_MIN_PX, relTime, depth, keepFront, stepIndex, keyEffect, swipeOutcome, wheelStepper, withLive };
+  // The follow-up bar (#137) belongs to the front card and exists only while every one of these
+  // holds. Each way out of it is one of them turning false: the card is no longer in front, the stack
+  // folded (`shown`), the live socket dropped (`canCommand`), or the user closed it (`open`). The
+  // renderer asks this after every change, and the main process is told to take the window's focus
+  // back whenever the answer goes from yes to no, so no close path can leave the window focusable.
+  // `front` is the front card's data, `open` is whether that card's id is in the open set.
+  function replyBarWanted({ front, open, shown, canCommand }) {
+    return !!(front && !front.live && front.thread && open && shown && canCommand);
+  }
+
+  return { BEHIND, LIVE_ID, SWIPE_DISMISS_PX, SWIPE_FLICK_PX_PER_MS, SWIPE_FLICK_MIN_PX, relTime, depth, keepFront, stepIndex, keyEffect, swipeOutcome, wheelStepper, withLive, replyBarWanted };
 });

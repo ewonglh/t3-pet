@@ -79,6 +79,8 @@ Focus: every control shows a two-tone ring (background gap, then the accent), an
 
 Round card buttons (#136): Stop, Reply, dismiss, the browse chips and the follow-up bar's Send and close are one shared style, `.round-btn` in `design/pet.css` (24px, `--round-btn-size`, a 12px Lucide icon). Hover adds the pill buttons' `--pill-hover` tint on top of the surface; no border change, no outline, no red on Stop. The focus ring shows on `:focus-visible` only.
 
+Follow-up bar (#137): a pill the width of the card and 36px tall (`--reply-bar-height`), on the outer side of the front card (below it when the stack is below the pet, above it when above; `replyBarEdge` in `src/shared/overlay-shell.js`). It overlaps the cards peeking out behind the front one, so it sits 4px from the card. The text input, then a round Send and a round close (the shared `.round-btn`). A refused send shows its message in red inside the bar, and the bar gets a red inset ring. The input shows the focus ring on the whole bar.
+
 ## Open questions
 
 1. Overlay focus: the focus-on-hover model needs the overlay window to become focusable while the pointer is over the stack and to release focus on leave. Check this does not steal typing focus from T3 mid-sentence (consider only taking focus after a short hover delay).

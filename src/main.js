@@ -89,8 +89,9 @@ function createWindow() {
   if (process.platform === 'darwin') win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.once('ready-to-show', () => win.showInactive());
-  win.on('closed', () => { win = null; });
-  win.webContents.on('render-process-gone', () => { ready = false; if (win) win.reload(); });
+  win.on('closed', () => { win = null; replyFocus = false; });
+  win.on('blur', releaseReplyFocus); // focus went elsewhere: the follow-up bar closes and the window is given back (#137)
+  win.webContents.on('render-process-gone', () => { ready = false; if (win) { replyFocus = false; win.setFocusable(false); win.setIgnoreMouseEvents(true, { forward: true }); win.reload(); } });
 }
 
 function sendDisplay(reason) {
@@ -798,6 +799,7 @@ function refreshOverlayMenu() {
 function openOverlayMenu(at) {
   if (!win || win.isDestroyed()) return;
   rescanPets();
+  releaseReplyFocus(); // the menu takes the keyboard from the follow-up bar
   menuOpen = true;
   win.setIgnoreMouseEvents(false); // the menu needs the pointer
   win.setFocusable(true);
@@ -816,7 +818,53 @@ function closeOverlayMenu(reason) {
   send('menu', { open: false, reason });
 }
 
+// ---- follow-up bar focus (#137) -------------------------------------------------------------
+// The follow-up bar has a text input, and the overlay is click-through and focusable: false, so it
+// would never get a key. Same pattern as the menu: while the bar is up the window is made clickable,
+// focusable and focused (the click on Reply is the input event Windows needs to give it the
+// keyboard), and every way out of the bar puts all three back. The renderer asks with `reply-focus`
+// (on or off) from one place, and only shows the bar while the socket is connected (the status it
+// gets carries canCommand), but this process does not trust it alone: it also gives the window
+// back when the window loses focus, when the menu opens, when the live socket drops and when the
+// renderer reloads, and tells the renderer to close its bar. A window left focusable or clickable
+// would block the desktop.
+let replyFocus = false;
+function setReplyFocus(on) {
+  on = !!on;
+  if (!win || win.isDestroyed() || on === replyFocus) return;
+  if (on && menuOpen) { send('reply', { open: false }); return; } // the menu owns the keyboard: the bar must not stay up
+  replyFocus = on;
+  if (on) {
+    clearTimeout(lendTimer); // a pending lendForeground would make the window unfocusable again
+    win.setIgnoreMouseEvents(false); // the bar needs the pointer
+    win.setFocusable(true);
+    win.focus();
+    setKeysActive(false); // Enter, Delete and the arrows are for the input, not the card shortcuts
+  } else {
+    win.setIgnoreMouseEvents(true, { forward: true });
+    if (win.isFocused()) win.blur(); // hand the keyboard back to whatever had it
+    win.setFocusable(false);
+    // blur() does not always take the foreground off the overlay on Windows, and keys would then go
+    // to a window with nothing to type into until the next click. If it is still the focused window a
+    // moment later, hide and show it again without activating it, which passes the foreground on.
+    setTimeout(() => {
+      if (!win || win.isDestroyed() || replyFocus || menuOpen || !win.isFocused()) return;
+      win.blur();
+      if (win.isFocused()) { win.hide(); win.showInactive(); }
+    }, 120);
+  }
+}
+// Take the window back and tell the renderer to close its bar.
+function releaseReplyFocus() {
+  if (!replyFocus) return;
+  setReplyFocus(false);
+  send('reply', { open: false });
+}
+
 // ---- ipc ----------------------------------------------------------------------------------
+ipcMain.on('reply-focus', (e, on) => {
+  if (win && e.sender === win.webContents) setReplyFocus(on === true);
+});
 ipcMain.on('live-open', (e) => {
   if (win && e.sender === win.webContents) openLive();
 });
@@ -891,6 +939,7 @@ ipcMain.on('asleep', (_e, v) => {
 ipcMain.on('ready', (e) => {
   if (!win || e.sender !== win.webContents) return;
   ready = true;
+  if (replyFocus) setReplyFocus(false); // a reloaded renderer starts with no bar up
   lastSent = '';
   lastCursor = { x: NaN, y: NaN };
   sendDisplay('init');
@@ -942,7 +991,7 @@ app.whenReady().then(() => {
   t3 = createLiveService({ userDataPath: app.getPath('userData'), safeStorage, log: (m) => console.log(m), pollMs: settings.pollMs });
   t3.onActivityChange((s) => { live = s && s.state !== 'idle' ? s : null; pushStatus(); });
   t3.onRunCompleted((run) => { if (cards.add(run)) sendCards(); });
-  t3.onModeChange(() => updateTray());
+  t3.onModeChange(() => { updateTray(); if (!canCommand()) releaseReplyFocus(); });
   // The pairing state (#23): the socket connecting, connected or failed. The settings window shows
   // it; the overlay needs it too, because Stop and the follow-up field exist only while connected
   // (#25). Nothing here ever carries the token.
