@@ -52,6 +52,7 @@
 <script src="src/shared/sheet-timing.js"></script>
 <script src="src/shared/gaze.js"></script>
 <script src="src/shared/float.js"></script>
+<script src="src/shared/press.js"></script>
 <script src="src/renderer/spritesheet.js"></script>
 <script src="src/renderer/pet.js"></script>
 <script>
@@ -126,6 +127,7 @@
   });
   play.addEventListener('mousedown', (e) => { if (pet.pointerDown()) { play.classList.add('drag'); e.preventDefault(); } });
   window.addEventListener('mouseup', () => { pet.pointerUp(); play.classList.remove('drag'); });
+  window.addEventListener('blur', () => { pet.cancelPress(); play.classList.remove('drag'); });
   const titles = { working: 'Add a T3 Code Screen Pet', waiting: 'Fix login redirect', done: 'Refactor sqlite poller', error: 'Migrate auth to v2' };
   const btns = document.getElementById('stateBtns');
   for (const st of ['idle', 'working', 'waiting', 'done', 'error']) {
