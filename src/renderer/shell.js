@@ -486,10 +486,11 @@
       if (this.chips.dataset.side !== side) this.chips.dataset.side = side;
     }
 
-    // The pointer is over the shell when it is over the shell's box or, while the stack is open,
-    // over the chips, which hang outside that box (#61).
+    // The pointer is over the shell when it is over the shell's box (pad 8 so -7px corner badges
+    // like dismiss and reply stay clickable) or, while the stack is open, over the chips, which
+    // hang outside that box (#61, #119).
     overShellAt(x, y) {
-      if (L.contains(this.el.getBoundingClientRect(), x, y, 4)) return true;
+      if (L.contains(this.el.getBoundingClientRect(), x, y, 8)) return true;
       return this.view === 'deck' && !this.chips.hidden && L.contains(this.chips.getBoundingClientRect(), x, y, 4);
     }
 
