@@ -343,13 +343,19 @@ class LiveStatusSource extends StatusSource {
     return this.call(F.TAGS.dispatchCommand, F.interruptCommand({ commandId, threadId, runId: id, reason, holdQueue }));
   }
 
-  // Send a follow-up message to a thread (message.dispatch).
-  dispatch({ threadId, text, messageId = randomUUID(), commandId = randomUUID(), createdBy, creationSource } = {}) {
+  // Send a follow-up message to a thread (message.dispatch). dispatchMode defaults to the idle-thread
+  // mode (start_immediately); #125 passes queue_after_active or steer_active. A value the contract
+  // does not have rejects the promise instead of reaching the server.
+  dispatch({ threadId, text, messageId = randomUUID(), commandId = randomUUID(), createdBy, creationSource, dispatchMode } = {}) {
     if (!this.ready) return Promise.reject(new Error('not connected'));
     if (typeof text !== 'string' || !text.trim()) return Promise.reject(new Error('the message is empty'));
-    return this.call(F.TAGS.dispatchCommand, F.messageDispatchCommand({
-      commandId, threadId, messageId, text, createdBy, creationSource,
-    }));
+    let command;
+    try {
+      command = F.messageDispatchCommand({ commandId, threadId, messageId, text, createdBy, creationSource, dispatchMode });
+    } catch (err) {
+      return Promise.reject(err);
+    }
+    return this.call(F.TAGS.dispatchCommand, command);
   }
 }
 

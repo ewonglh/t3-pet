@@ -109,9 +109,12 @@ Input is the `OrchestrationV2Command` union. The pet needs two variants:
 
 // Send a follow-up message (#25)
 { type: "message.dispatch", commandId, threadId, messageId, text, attachments,
-  createdBy, creationSource, ... }
+  createdBy, creationSource, dispatchMode, ... }
 //   messageId: a fresh UUID; attachments: [] when there are none;
-//   createdBy and creationSource are required; use the same actor/source the desktop client uses.
+//   createdBy ("user" | "agent" | "system") and creationSource ("web" | "mobile" | "mcp" |
+//   "provider" | "server") are required; dispatchMode is required too: { type: "start_immediately" }
+//   for an idle thread (what T3's web client sends), { type: "queue_after_active" }, or
+//   { type: "steer_active", targetRunId }. The pet sends "user" and "web".
 ```
 
 Output: `{ sequence }`. Every command needs a client-generated `commandId`, used to deduplicate and
@@ -224,8 +227,8 @@ x can call `thread.settle` after marking the card dismissed.
    the owner must paste a token once, #23 is "off by default until a token is set", not "works
    automatically". Tokens can expire (`--ttl`); the app must handle a `401` by falling back, not by
    spinning.
-3. **`message.dispatch` has many required fields** (`createdBy`, `creationSource`, `messageId`,
-   `attachments`, command envelope). Sending a follow-up is more than a `text` field; #25 must build
+3. **`message.dispatch` has many required fields** (`createdBy`, `creationSource`, `dispatchMode`,
+   `messageId`, `attachments`, command envelope). Sending a follow-up is more than a `text` field; #25 must build
    the full command exactly as the desktop client does, and test it against a real server.
 4. **Settled state is auto-managed.** Filtering settled threads also hides threads T3 settled by
    itself after inactivity, not only ones you dismissed. That matches "done and moved on", but it
@@ -265,6 +268,9 @@ resolve on the `Exit`. The card gets a Stop button (`run.interrupt`, for the thr
 a follow-up field (`message.dispatch`); both exist only while the socket is connected. The renderer
 sends the card's opaque thread token, never an id.
 
-The two `message.dispatch` actor fields the spike could not confirm (`createdBy`, `creationSource`)
-default to `user` and `desktop` in `messageDispatchCommand` and can be overridden once a real server
-shows the right values.
+`messageDispatchCommand` checked against T3's contract (#133): `createdBy` and `creationSource`
+default to `user` and `web` (the spike's guess of `desktop` is not in the contract's enum), and
+`dispatchMode` defaults to `start_immediately`, which is what T3's web client sends for a plain
+message (`startThreadTurn` in `packages/client-runtime/src/operations/commands.ts`). The builder also
+takes `queue_after_active` and `steer_active` (with `targetRunId`) for #125, and throws a
+`RangeError` for anything else, so a bad value fails before it reaches the server.
