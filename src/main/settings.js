@@ -22,10 +22,10 @@ const { readIdleDelay, IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, IDLE_DEL
 // window: the settings window's last inner size in CSS px, or null for the default.
 // theme: 'auto' (Match system), 'light' or 'dark'. Applies to the pill, cards, menu and settings
 //   window. See src/shared/theme.js.
-// gravity: on (default) the pet walks a floor, falls and can be hurt; off it floats (drifts and
-//   bobs in 2D, never falls). See src/shared/float.js.
-// display: which display the pet follows: 'cursor' (default), 'window' or 'never' (#62). See
-//   src/shared/display-follow.js.
+// gravity: off (default, #140) the pet floats (drifts and bobs in 2D, never falls); on it walks a
+//   floor, falls and can be hurt. A file with no gravity key means off. See src/shared/float.js.
+// display: which display the pet follows: 'never' (default, #140), 'cursor' or 'window' (#62). A
+//   file with no display key means 'never'. See src/shared/display-follow.js.
 // idleDelayMs: how long stationary loops rest on frame 0 between plays (#118, #139). 0 to 10000
 //   in steps of 500; 2500 by default; 0 loops with no pause. See src/shared/sheet-timing.js.
 // petFps: frame rate per pet, keyed by the pet's display name; Pip is ':builtin' (#117, #130).
@@ -55,8 +55,8 @@ const DEFAULTS = {
   section: 'general',
   window: null,
   theme: 'auto',
-  gravity: true,
-  display: 'cursor',
+  gravity: false,
+  display: 'never',
   petFps: {},
   idleDelayMs: IDLE_DELAY_DEFAULT,
 };
@@ -158,6 +158,12 @@ function readKeys(v, defaults) {
   return withDefaults(v, defaults);
 }
 
+// A saved display mode is kept as it is; a missing or unknown one means the default, 'never' (#140).
+// displayFollow.read has its own fallback ('cursor') for values from the menu, so it is not used here.
+function readDisplay(v) {
+  return displayFollow.MODES.includes(v) ? v : DEFAULTS.display;
+}
+
 function readSettings(file) {
   try {
     if (fs.statSync(file).size > MAX_BYTES) return structuredClone(DEFAULTS);
@@ -175,8 +181,8 @@ function readSettings(file) {
       section: readSection(raw.section),
       window: readWindow(raw.window),
       theme: theme.read(raw.theme),
-      gravity: raw.gravity !== false, // on unless the file says otherwise
-      display: displayFollow.read(raw.display),
+      gravity: raw.gravity === true, // off unless the file says otherwise (#140)
+      display: readDisplay(raw.display),
       petFps: readPetFps(raw.petFps),
       idleDelayMs: readIdleDelay(raw.idleDelayMs),
     };
@@ -201,8 +207,8 @@ function writeSettings(file, settings) {
       section: readSection(settings.section),
       window: readWindow(settings.window),
       theme: theme.read(settings.theme),
-      gravity: settings.gravity !== false,
-      display: displayFollow.read(settings.display),
+      gravity: settings.gravity === true,
+      display: readDisplay(settings.display),
       petFps: readPetFps(settings.petFps),
       idleDelayMs: readIdleDelay(settings.idleDelayMs),
     };

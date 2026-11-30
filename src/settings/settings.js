@@ -6,7 +6,7 @@
   'use strict';
   const api = window.settingsAPI;
   const root = document.documentElement;
-  const state = { section: 'general', theme: 'auto', gravity: true, display: 'cursor', petFps: {} };
+  const state = { section: 'general', theme: 'auto', gravity: false, display: 'never', petFps: {} };
 
   const $ = (id) => document.getElementById(id);
 

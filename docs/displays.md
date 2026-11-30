@@ -10,12 +10,13 @@ Settings > Pet > **Display**, and the tray's **Display** submenu. Saved as `disp
 
 | Value | The pet moves to | |
 |---|---|---|
-| `cursor` | the display the pointer is on | the default; this was the behaviour before the setting |
+| `cursor` | the display the pointer is on | the behaviour before the setting existed |
 | `window` | the display of the foreground window | Windows, one monitor |
-| `never` | nowhere; it stays until dragged | it still re-fits if its own display changes |
+| `never` | nowhere; it stays until dragged | the default for new installs (#140); it still re-fits if its own display changes |
 
-**Default is `cursor`**: it is what the app already did, so nobody who never opens this setting
-sees a change, and it is the simplest rule (no extra helper, no background process).
+**Default is `never`** (owner decision, 30/11/2026, #140): a new install keeps the pet where it starts,
+with no background process. A `settings.json` that already has a `display` value keeps it; only a file
+with no `display` key, or an unknown value, gets `never`.
 
 ## How the active window is found
 
