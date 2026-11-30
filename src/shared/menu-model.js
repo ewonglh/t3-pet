@@ -54,6 +54,14 @@
     return list.map((p) => ({ id: p.key === null ? 'pet:builtin' : `pet:${p.key}`, label: p.name, petKey: p.key, checked: (p.key ?? null) === (chosenKey ?? null) }));
   }
 
+  // What pressing a drawn row runs: its own id, plus the pet key for a Switch pet row. A pet row
+  // keeps its `pet:<key>` id, because that is what the main process reads as "choose this pet"; the
+  // bare 'pet' id is the "Pet it" item and would pet the active pet instead of switching (#107).
+  function action(row) {
+    if (!row || row.sep || typeof row.id !== 'string') return null;
+    return row.id.startsWith('pet:') ? { id: row.id, petKey: row.petKey ?? null } : { id: row.id };
+  }
+
   // Roving focus: where a key moves the highlighted row. items: the rows the keyboard can land on,
   // in order. At the ends Up/Down wrap (a menu with no wrap traps the reader), Home/End jump.
   // Returns the next index, or `cur` unchanged for a key the menu does not handle.
@@ -80,5 +88,5 @@
     return rows.findIndex(isItem);
   }
 
-  return { ITEMS, items, petItems, move, firstRow };
+  return { ITEMS, items, petItems, action, move, firstRow };
 });
