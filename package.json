@@ -15,7 +15,7 @@
   },
   "license": "MIT",
   "devDependencies": {
-    "electron": "44.7.2",
+    "electron": "44.11.6",
     "electron-builder": "^26.18.0"
   },
   "build": {
