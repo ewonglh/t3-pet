@@ -32,6 +32,22 @@
     ouch: 'failed',
   };
 
+  // What an animation does with the pet's body, for the idle pause (#118). Every name in ROW_FOR has
+  // exactly one kind (enforced in test/pet-rows.test.js):
+  //   idle    a stationary loop. It plays its row once, rests on frame 0 for the idle pause, repeats.
+  //   move    continuous movement or being carried. It loops with no pause.
+  //   oneshot a bounded reaction. It plays its row once and the controller moves on.
+  const ANIM_KIND = {
+    idle: 'idle', sleep: 'idle', waiting: 'idle', working: 'idle', error: 'idle',
+    walk: 'move', run: 'move', picked: 'move', fall: 'move',
+    land: 'oneshot', petted: 'oneshot', wake: 'oneshot', hurt: 'oneshot', dizzy: 'oneshot', ouch: 'oneshot', done: 'oneshot',
+  };
+
+  // Unknown names are not idle: they play idle's row, but never pause.
+  function isIdleAnim(anim) {
+    return ANIM_KIND[anim] === 'idle';
+  }
+
   // anim: name from PetController.pickAnim; ctx.facing is -1, 0 or 1 (direction of travel).
   // Unknown names play idle.
   function rowFor(anim, ctx = {}) {
@@ -40,5 +56,5 @@
     return ROW[name];
   }
 
-  return { ROW, ROW_FOR, rowFor };
+  return { ROW, ROW_FOR, ANIM_KIND, isIdleAnim, rowFor };
 });

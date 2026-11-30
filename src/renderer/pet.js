@@ -4,7 +4,7 @@
 // Coordinates are CSS px relative to the container; the host feeds it cursor positions.
 (function () {
   'use strict';
-  const A = window.T3Anims, G = window.T3SheetGrid, P = window.T3PetRows, Z = window.T3Gaze, F = window.T3Float, PR = window.T3Press;
+  const A = window.T3Anims, G = window.T3SheetGrid, P = window.T3PetRows, ST = window.T3SheetTiming, Z = window.T3Gaze, F = window.T3Float, PR = window.T3Press;
 
   // Ground shadow canvas, in art pixels (drawn at 3x, like the 192 px sheet frame at 1:1).
   const SH_W = 44, SH_H = 8;
@@ -87,6 +87,8 @@
       this.raf = 0; this.timer = 0;
       this.frame = null;
       this.sheet = null;
+      this.idleDelayMs = ST.IDLE_DELAY_DEFAULT; // #118, replaced by the saved setting once the overlay is ready
+      this.animName = ''; this.animSince = 0;
       this.kick();
     }
 
@@ -311,6 +313,14 @@
       }
     }
 
+    // The idle pause (#118), in ms: how long a stationary animation rests on frame 0 between plays.
+    // 0 loops with no pause. Takes effect on the next frame, with any frame rate.
+    setIdleDelay(ms) {
+      if (!Number.isFinite(ms)) return;
+      this.idleDelayMs = ST.readIdleDelay(ms);
+      this.kick();
+    }
+
     // steady: leave out the animation's own hops, so things placed against the pet (the cards)
     // stay put while it celebrates. Falling and being carried still move it.
     petBox(steady = false) {
@@ -512,8 +522,29 @@
     render(now) {
       const u = this.u();
       const [name, t, ctx] = this.pickAnim(now);
+      // The idle clock starts afresh each time the animation changes, so a cycle always begins on
+      // frame 0 (#118).
+      if (name !== this.animName) { this.animName = name; this.animSince = now; }
       const f = A.frame(name, t, ctx);
       this.frame = f;
+
+      // Which frame of the row to draw. A stationary animation (pet-rows.js, ANIM_KIND) plays its row
+      // once, then rests on frame 0 for the idle pause, then repeats; the rest of them loop.
+      let row = 0, col = 0;
+      if (this.sheet) {
+        const sh = this.sheet;
+        row = sh.usableRow(P.rowFor(name, ctx));
+        if (P.isIdleAnim(name)) {
+          const cyc = ST.idleCycle((now - this.animSince) / 1000, sh.frames(row), sh.fps(row), this.idleDelayMs);
+          col = cyc.col;
+          if (cyc.resting) {
+            // Still: no hop, no squash, and no 60 fps redraw. Wake at the end of the pause (and at
+            // least once a second, so sleeping and state changes are noticed).
+            f.offsetY = 0; f.smooth = false; f.fps = 1; f.resting = true; f.waitMs = cyc.waitMs;
+            f.pose = Object.assign({}, f.pose, { squash: 0 });
+          }
+        } else col = Math.floor(t * sh.fps(row)) % sh.frames(row);
+      }
       const sit = !!f.pose.sit;
 
       // pet: the current frame of the sheet, feet on the ground
@@ -521,10 +552,8 @@
       const lift = (f.offsetY + (this.mode === 'float' ? F.bob(now, this.seed) : 0)) * u;
       if (this.sheet) {
         const sh = this.sheet, s = u / 3, box = sh.box;
-        const row = sh.usableRow(P.rowFor(name, ctx));
-        const col = Math.floor(t * sh.fps(row)) % sh.frames(row);
         const gaze = this.gazeFrame(name);
-        if (gaze < 0) { sh.draw(this.sctx, row, col); f.fps = Math.max(f.fps || 0, sh.fps(row)); }
+        if (gaze < 0) { sh.draw(this.sctx, row, col); if (!f.resting) f.fps = Math.max(f.fps || 0, sh.fps(row)); }
         else sh.drawGaze(this.sctx, gaze);
         f.gaze = gaze;
         // feet (lowest painted pixel of the idle row) on the ground, body centred on x
@@ -565,7 +594,11 @@
       if (this.raf || this.timer) return;
       const f = this.frame;
       if (this.moving() || (f && f.smooth)) this.raf = requestAnimationFrame((n) => this.loop(n));
-      else this.timer = setTimeout(() => this.loop(performance.now()), 1000 / ((f && f.fps) || 8));
+      else {
+        // At rest (the idle pause) the wait ends when the pause does, if that is sooner.
+        const ms = Math.min(1000 / ((f && f.fps) || 8), f && f.resting ? Math.max(16, f.waitMs + 1) : Infinity);
+        this.timer = setTimeout(() => this.loop(performance.now()), ms);
+      }
     }
 
     kick() {

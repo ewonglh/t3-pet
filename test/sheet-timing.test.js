@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { DEFAULT_FPS, FPS_SETTING_MIN, FPS_SETTING_MAX, overrideFps, rowFps, oneShotSeconds } = require('../src/shared/sheet-timing');
+const { DEFAULT_FPS, FPS_SETTING_MIN, FPS_SETTING_MAX, IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, IDLE_DELAY_DEFAULT, overrideFps, rowFps, oneShotSeconds, readIdleDelay, idleCycle } = require('../src/shared/sheet-timing');
 const { ROW } = require('../src/shared/pet-rows');
 const { loadPetFolder } = require('../src/main/pets');
 
@@ -93,4 +93,62 @@ test('overrideFps returns a copy of baseFps or default array when override is in
   // When baseFps is not an array, falls back to DEFAULT_FPS
   assert.deepEqual(overrideFps(null, 9, 0), new Array(9).fill(DEFAULT_FPS));
   assert.deepEqual(overrideFps(undefined, 9, 'fast'), new Array(9).fill(DEFAULT_FPS));
+});
+
+test('readIdleDelay clamps to 0..10000, rounds to 500 and defaults otherwise (#118)', () => {
+  assert.equal(IDLE_DELAY_DEFAULT, 2500);
+  assert.equal(readIdleDelay(2500), 2500);
+  assert.equal(readIdleDelay(0), 0);
+  assert.equal(readIdleDelay(10000), 10000);
+  assert.equal(readIdleDelay(-500), 0, 'clamped up');
+  assert.equal(readIdleDelay(99999), 10000, 'clamped down');
+  assert.equal(readIdleDelay(Infinity), IDLE_DELAY_DEFAULT, 'infinity is not a number to trust');
+  assert.equal(readIdleDelay(1234), 1000, 'rounds to the nearest step');
+  assert.equal(readIdleDelay(1250), 1500);
+  for (let ms = IDLE_DELAY_MIN; ms <= IDLE_DELAY_MAX; ms += IDLE_DELAY_STEP) assert.equal(readIdleDelay(ms), ms, `step ${ms}`);
+  for (const bad of ['2500', null, undefined, NaN, {}, [], true]) assert.equal(readIdleDelay(bad), IDLE_DELAY_DEFAULT, String(bad));
+});
+
+test('idleCycle plays the row once, rests on frame 0, then repeats (#118)', () => {
+  // 4 frames at 4 fps = 1 s of play, then a 2 s pause: a 3 s cycle.
+  const at = (t) => idleCycle(t, 4, 4, 2000);
+  assert.deepEqual([0, 0.26, 0.51, 0.76].map((t) => at(t).col), [0, 1, 2, 3]);
+  assert.ok([0, 0.26, 0.51, 0.76].every((t) => !at(t).resting), 'playing');
+  for (const t of [1.0, 1.5, 2.9]) assert.deepEqual([at(t).col, at(t).resting], [0, true], `rests at ${t}`);
+  assert.deepEqual([at(3).col, at(3).resting], [0, false], 'the next cycle starts on frame 0');
+  assert.equal(at(3.26).col, 1);
+  assert.equal(at(4.01).resting, true);
+  assert.equal(at(6.51).col, 2, 'cycles keep repeating');
+});
+
+test('idleCycle with no pause is the plain loop and never rests (#118)', () => {
+  for (const delay of [0, -100, NaN, undefined]) {
+    for (let k = 0; k < 80; k++) {
+      const t = (k + 0.5) / 16; // never exactly on a frame boundary
+      const c = idleCycle(t, 6, 8, delay);
+      assert.equal(c.resting, false);
+      assert.equal(c.col, Math.floor(t * 8) % 6, `t=${t} delay=${delay}`);
+    }
+  }
+});
+
+test('idleCycle works at any frame rate, including #117 overrides (#118)', () => {
+  for (const fps of [1, 3, 8, 12, 30]) {
+    const play = 5 / fps;
+    assert.equal(idleCycle(0, 5, fps, 2500).col, 0);
+    assert.equal(idleCycle(play - 0.001, 5, fps, 2500).col, 4, `last frame at ${fps} fps`);
+    assert.deepEqual([idleCycle(play + 0.001, 5, fps, 2500).col, idleCycle(play + 0.001, 5, fps, 2500).resting], [0, true], `rests at ${fps} fps`);
+    assert.equal(idleCycle(play + 2.5 + 0.001, 5, fps, 2500).resting, false, `repeats at ${fps} fps`);
+  }
+});
+
+test('idleCycle reports the wait until the next change, and survives odd input (#118)', () => {
+  const rest = idleCycle(1.5, 4, 4, 2000); // 0.5 s into a pause that ends at 3 s
+  assert.equal(rest.resting, true);
+  assert.ok(Math.abs(rest.waitMs - 1500) < 1e-6, String(rest.waitMs));
+  const play = idleCycle(0.1, 4, 4, 2000); // frame 0 lasts until 0.25 s
+  assert.ok(Math.abs(play.waitMs - 150) < 1e-6, String(play.waitMs));
+  assert.deepEqual([idleCycle(5, 1, 8, 2500).col, idleCycle(5, 0, 8, 2500).col, idleCycle(-3, 4, 8, 2500).col], [0, 0, 0], 'one frame, no frames, negative time');
+  assert.equal(idleCycle(NaN, 4, 8, 2500).col, 0);
+  assert.equal(idleCycle(0.3, 4, NaN, 2500).col, 2, 'a bad fps plays at the default');
 });

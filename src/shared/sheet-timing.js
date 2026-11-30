@@ -55,5 +55,42 @@
     return Math.max(1, frames) / (valid(fps) ? fps : DEFAULT_FPS);
   }
 
-  return { DEFAULT_FPS, MIN_FPS, MAX_FPS, FPS_SETTING_MIN, FPS_SETTING_MAX, rowFps, oneShotSeconds, overrideFps };
+  // Idle pause (#118): how long a stationary animation rests on frame 0 between plays of its row.
+  // 0 means no pause, so the row loops as before.
+  const IDLE_DELAY_MIN = 0;
+  const IDLE_DELAY_MAX = 10000;
+  const IDLE_DELAY_STEP = 500;
+  const IDLE_DELAY_DEFAULT = 2500;
+
+  // Any value to a valid idle pause in ms: a multiple of the step from min to max. A number is
+  // clamped and rounded to the nearest step; anything else (string, NaN, null) gives the default.
+  function readIdleDelay(v) {
+    if (typeof v !== 'number' || !Number.isFinite(v)) return IDLE_DELAY_DEFAULT;
+    const clamped = Math.max(IDLE_DELAY_MIN, Math.min(IDLE_DELAY_MAX, v));
+    return Math.round(clamped / IDLE_DELAY_STEP) * IDLE_DELAY_STEP;
+  }
+
+  // Where a stationary animation is, t seconds into its clock. It plays frames 0 to frames-1 once at
+  // fps, then rests on frame 0 for delayMs, then repeats. Returns { col, resting, waitMs }: the
+  // column to draw, whether it is in the pause, and ms until the next frame change. With no delay
+  // it is the plain loop and never rests.
+  function idleCycle(t, frames, fps, delayMs) {
+    const n = Math.max(1, Math.floor(frames) || 1);
+    const rate = valid(fps) ? fps : DEFAULT_FPS;
+    const delay = Math.max(0, Number.isFinite(delayMs) ? delayMs : 0) / 1000;
+    const play = n / rate;
+    const clock = Math.max(0, Number.isFinite(t) ? t : 0);
+    const at = clock % (play + delay); // with no delay this is just the loop
+    if (at < play) {
+      const col = Math.min(n - 1, Math.floor(at * rate));
+      return { col, resting: false, waitMs: ((col + 1) / rate - at) * 1000 };
+    }
+    return { col: 0, resting: true, waitMs: (play + delay - at) * 1000 };
+  }
+
+  return {
+    DEFAULT_FPS, MIN_FPS, MAX_FPS, FPS_SETTING_MIN, FPS_SETTING_MAX,
+    IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, IDLE_DELAY_DEFAULT,
+    rowFps, oneShotSeconds, overrideFps, readIdleDelay, idleCycle,
+  };
 });

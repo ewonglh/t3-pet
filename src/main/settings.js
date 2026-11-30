@@ -6,6 +6,7 @@ const { PET_KEY } = require('./pets');
 const { DEFAULT_KEYS, DEFAULT_TEST_KEYS, withDefaults } = require('../shared/keymap');
 const theme = require('../shared/theme');
 const displayFollow = require('../shared/display-follow');
+const { readIdleDelay, IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, IDLE_DELAY_DEFAULT } = require('../shared/sheet-timing');
 
 // pet: folder name of the chosen pet, or null for Pip, the built-in pet.
 // follow: whether the pet follows the cursor. Off until the user turns it on.
@@ -25,6 +26,8 @@ const displayFollow = require('../shared/display-follow');
 //   bobs in 2D, never falls). See src/shared/float.js.
 // display: which display the pet follows: 'cursor' (default), 'window' or 'never' (#62). See
 //   src/shared/display-follow.js.
+// idleDelayMs: how long a stationary animation rests on frame 0 between plays (#118). 0 to 10000
+//   in steps of 500; 2500 by default; 0 loops with no pause. See src/shared/sheet-timing.js.
 const SECTIONS = ['general', 'pets', 'cards', 'keyboard', 'service', 'about'];
 // Panes this chain removed or renamed, and where an old saved section goes instead (#16). The
 // Appearance pane merged into General, and "Live data" is now "Connection" (same id, `service`).
@@ -54,6 +57,7 @@ const DEFAULTS = {
   gravity: true,
   display: 'cursor',
   petFps: {},
+  idleDelayMs: IDLE_DELAY_DEFAULT,
 };
 const MAX_BYTES = 16 * 1024;
 const MIN_W = 560;
@@ -133,6 +137,7 @@ function readSettings(file) {
       gravity: raw.gravity !== false, // on unless the file says otherwise
       display: displayFollow.read(raw.display),
       petFps: readPetFps(raw.petFps),
+      idleDelayMs: readIdleDelay(raw.idleDelayMs),
     };
   } catch {
     return structuredClone(DEFAULTS);
@@ -158,6 +163,7 @@ function writeSettings(file, settings) {
       gravity: settings.gravity !== false,
       display: displayFollow.read(settings.display),
       petFps: readPetFps(settings.petFps),
+      idleDelayMs: readIdleDelay(settings.idleDelayMs),
     };
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(out, null, 2));
@@ -171,5 +177,6 @@ function writeSettings(file, settings) {
 module.exports = {
   DEFAULTS, SECTIONS, SECTION_MOVED, POLL_CHOICES, GAZE_MIN, GAZE_MAX, MIN_W, MIN_H, MAX_W, MAX_H,
   BUILTIN_FPS_KEY, FPS_MIN, FPS_MAX, fpsKeyFor, readPetFps,
+  IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, IDLE_DELAY_DEFAULT, readIdleDelay,
   readSettings, writeSettings,
 };
