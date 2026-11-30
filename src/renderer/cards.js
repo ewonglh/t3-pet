@@ -140,6 +140,7 @@
       const waiting = live && t.state === 'waiting';
       li.dataset.status = live ? (waiting ? 'waiting' : 'working') : failed ? 'failed' : 'done';
       li.toggleAttribute('data-live', live);
+      if (live && t.thread && this.canCommand) li.dataset.stoppable = 'true'; else delete li.dataset.stoppable;
       // A forced state from the tray has no thread: nothing to open.
       if (live && !t.thread) li.setAttribute('aria-disabled', 'true'); else li.removeAttribute('aria-disabled');
 
@@ -172,21 +173,24 @@
       }
       if (!live && t.snippet) line.append(mk('span', 'card__snippet', t.snippet));
       body.append(line);
-      const end = mk('span', 'card__end');
-      const open = mk('span', 'card__open', 'Open ');
-      open.setAttribute('aria-hidden', 'true'); // decorative affordance; the button's text covers it
-      open.append(icon('arrow-up-right'));
-      end.append(mk('span', 'card__time', live ? '' : V.relTime(t.completedAt, Date.now())), open);
-      main.append(sr, st, body, end);
+      main.append(sr, st, body);
+      if (!live) {
+        const end = mk('span', 'card__end');
+        const open = mk('span', 'card__open', 'Open ');
+        open.setAttribute('aria-hidden', 'true');
+        open.append(icon('arrow-up-right'));
+        end.append(mk('span', 'card__time', V.relTime(t.completedAt, Date.now())), open);
+        main.append(end);
+      }
       li.replaceChildren(main);
-      // Stop (#25): only a live card with a thread, and only while the socket is connected. It goes
-      // where the x sits on a completed card.
+      // Stop (#25, #119): only a live card with a thread, and only while the socket is connected.
+      // Sits on the right side inside the card.
       if (live && t.thread && this.canCommand) {
         const stop = mk('button', 'card__stop');
         stop.type = 'button';
         stop.setAttribute('aria-label', `Stop ${t.title || 'this thread'}`);
         const stopping = this.pendingStop.has(t.thread);
-        stop.append(icon(stopping ? 'loader-circle' : 'square'));
+        stop.append(icon(stopping ? 'loader-circle' : 'square'), mk('span', 'card__stop-label', stopping ? 'Stopping…' : 'Stop'));
         stop.disabled = stopping;
         if (stopping) stop.classList.add('is-busy');
         li.append(stop);
@@ -430,7 +434,8 @@
     tick() {
       const now = Date.now();
       for (const c of this.cards) {
-        if (!c.data.live) c.el.querySelector('.card__time').textContent = V.relTime(c.data.completedAt, now);
+        const tm = c.el.querySelector('.card__time');
+        if (tm) tm.textContent = V.relTime(c.data.completedAt, now);
       }
     }
   }

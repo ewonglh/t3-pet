@@ -96,40 +96,53 @@
   font-size: var(--text-sm);
 }
 
-/* Live data (#25): Stop on the live card and Reply on a completed card. Both exist only while the
-   socket is connected (cards.js), so the deck geometry is unchanged when it is not. Stop sits where
-   a completed card's x sits (top-left); Reply sits top-right, clear of the x and the Open hint. */
-.card__stop, .card__reply {
-  position: absolute; top: -7px; z-index: 3; height: 20px; min-width: 20px; padding: 0 4px;
+/* Live data (#25): Stop on the live card (#119) and Reply on a completed card. Both exist only
+   while the socket is connected (cards.js). Reply sits top-right (corner badge on completed cards);
+   Stop sits vertically centred on the right side inside the live card. */
+.card__reply {
+  position: absolute; top: -7px; right: -7px; z-index: 3; height: 20px; min-width: 20px; padding: 0 4px;
   display: inline-flex; align-items: center; gap: 3px; border-radius: var(--radius-pill);
   border: 1px solid var(--card-border); background: var(--popover); color: var(--foreground); cursor: pointer;
   box-shadow: 0 2px 6px rgb(0 0 0 / 25%);
   opacity: 0; transform: scale(0.8); pointer-events: none;
   transition: opacity var(--dur-fade) linear, transform var(--dur-move) var(--ease-out);
 }
-.card__stop { left: -7px; }
-.card__reply { right: -7px; }
-.card__stop .icon, .card__reply .icon { width: 12px; height: 12px; stroke-width: 2.5; }
-.card__stop[disabled] { cursor: default; opacity: 0.7; }
-.card__stop .is-busy .icon, .card__stop.is-busy .icon { animation: card-spin 1s linear infinite; }
-/* A destructive action gets the error colour on hover, the same as the close button elsewhere. */
-.card__stop:hover { border-color: var(--error); color: var(--error-foreground); }
+.card__reply .icon { width: 12px; height: 12px; stroke-width: 2.5; }
 .card__reply:hover { border-color: var(--primary); }
-/* Show them on the front card while the pointer or keyboard is over the open deck, matching how the
-   x and Open appear. Back cards never show them (pet.css hides .card__main on non-front cards, and
-   these are siblings of it, so hide them the same way). */
-.stack:is(:hover, :focus-within, [data-active]) .card[data-d="0"] .card__stop,
 .stack:is(:hover, :focus-within, [data-active]) .card[data-d="0"] .card__reply,
-.card:hover .card__stop, .card:hover .card__reply,
-.card:focus-within .card__stop, .card:focus-within .card__reply { opacity: 1; transform: none; pointer-events: auto; }
-.card__stop:focus-visible, .card__reply:focus-visible { box-shadow: var(--focus-ring); opacity: 1; transform: none; pointer-events: auto; }
-.stack .card:not([data-d="0"]) .card__stop,
+.card:hover .card__reply,
+.card:focus-within .card__reply { opacity: 1; transform: none; pointer-events: auto; }
+.card__reply:focus-visible { box-shadow: var(--focus-ring); opacity: 1; transform: none; pointer-events: auto; }
 .stack .card:not([data-d="0"]) .card__reply { opacity: 0; pointer-events: none; }
+
+.card[data-stoppable="true"] .card__main { padding-right: 88px; }
+.card__stop {
+  position: absolute; right: var(--space-3); top: 50%; z-index: 3;
+  transform: translateY(-50%);
+  height: 28px; padding: 0 10px;
+  display: inline-flex; align-items: center; gap: 5px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--card-border);
+  background: var(--control-surface); color: var(--card-foreground);
+  font: var(--weight-medium) var(--text-xs)/1 var(--font-sans);
+  cursor: pointer;
+  transition: background var(--dur-fast) linear, border-color var(--dur-fast) linear, color var(--dur-fast) linear, opacity var(--dur-fade) linear;
+}
+.card__stop .icon { width: 11px; height: 11px; stroke-width: 2; }
+.card__stop:not(.is-busy) .icon { fill: currentColor; }
+.card__stop:hover:not([disabled]) { background: color-mix(in srgb, var(--error) 14%, transparent); border-color: var(--error); color: var(--error-foreground); }
+.card__stop:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.card__stop[disabled] { cursor: default; opacity: 0.7; }
+.card__stop.is-busy .icon { animation: card-spin 1s linear infinite; }
+.stack .card:not([data-d="0"]) .card__stop { opacity: 0; pointer-events: none; }
+
 @media (prefers-reduced-motion: reduce) {
-  .card__stop, .card__reply { transition: none; }
+  .card__reply { transition: none; }
+  .card__stop { transition: none; }
   .card__stop.is-busy .icon { animation: none; }
 }
-:root[data-motion="reduce"] .card__stop, :root[data-motion="reduce"] .card__reply { transition: none; }
+:root[data-motion="reduce"] .card__reply { transition: none; }
+:root[data-motion="reduce"] .card__stop { transition: none; }
 :root[data-motion="reduce"] .card__stop.is-busy .icon { animation: none; }
 
 /* The follow-up field: a one-line input and Send over the card, so the card does not change height.
