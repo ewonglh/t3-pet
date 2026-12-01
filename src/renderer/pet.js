@@ -87,6 +87,7 @@
       this.seed = Math.random() * 100;
       this.last = performance.now();
       this.raf = 0; this.timer = 0;
+      this.bobClock = LR.bobClock(); // #155: the bob stops while a floating pet rests
       this.capped = false; // the pending timer is a capped-rate frame (#154), not the slow rest timer
       this.loopAt = 0; // when the last loop started
       this.frame = null;
@@ -461,8 +462,9 @@
           this.host.setAsleep && this.host.setAsleep(true);
         }
         const p = F.point(now, this.seed, this.w, this.h);
-        // A pet asleep or held (pill open) still bobs; only its travel stops. Easing towards the
-        // drift point keeps a window resize or the switch to floating from jumping it.
+        // A pet asleep, held (pill open) or hovered stops travelling, and also stops bobbing and drops to
+        // the slow timer (#155; see loop-rate.js). Easing towards the drift point keeps a window resize
+        // or the switch to floating from jumping it.
         const still = this.paused || this.asleep || this.hold || this.hover;
         // The drift point is chosen without knowing the pet's size, so a bigger pet is kept inside
         // the window here (#142): its box within the edges, its head below the top.
@@ -595,7 +597,8 @@
 
       // pet: the current frame of the sheet, feet on the ground
       const ground = this.groundY();
-      const lift = (f.offsetY + (this.mode === 'float' ? F.bob(now, this.seed) : 0)) * u;
+      const bobT = this.mode === 'float' ? this.bobClock.at(now, LR.floatRests(this.rate())) : now;
+      const lift = (f.offsetY + (this.mode === 'float' ? F.bob(bobT, this.seed) : 0)) * u;
       if (this.sheet) {
         const sh = this.sheet, s = u / 3, box = sh.box;
         const gaze = this.gazeFrame(name);
@@ -619,10 +622,13 @@
       this.host.frame && this.host.frame();
     }
 
-    moving() {
-      if (this.mode === 'float') return true; // always drifting or bobbing
-      return this.mode !== 'ground' || this.chasing || Math.abs(this.vx) > 0.5;
+    // What loop-rate.js needs to know. A floating pet moves (drifts, bobs) unless it rests: asleep,
+    // held or hovered (#155).
+    rate(smooth = false) {
+      return { mode: this.mode, chasing: this.chasing, vx: this.vx, smooth, asleep: this.asleep, hold: this.hold, hover: this.hover, press: !!this.press };
     }
+
+    moving() { return LR.isMoving(this.rate()); }
 
     loop(now) {
       this.raf = 0; this.timer = 0;
@@ -641,7 +647,7 @@
     schedule() {
       if (this.raf || this.timer) return;
       const f = this.frame;
-      const fps = LR.loopFps({ mode: this.mode, chasing: this.chasing, vx: this.vx, smooth: !!(f && f.smooth) });
+      const fps = LR.loopFps(this.rate(!!(f && f.smooth)));
       if (fps > 0) {
         this.capped = true;
         this.timer = setTimeout(() => this.loop(performance.now()), LR.frameDelay(fps, performance.now() - this.loopAt));
