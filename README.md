@@ -95,7 +95,8 @@ n / total count take an accent outline while they are live. All four are rebinda
 
 A pet with gaze frames looks at your pointer while it stands still, inside a hover radius (220 px by
 default, 80 to 400 in Settings > Pets). Walking, asleep or in the air, it looks where it is going
-instead. Pip has gaze frames; most Petdex pets do not (see [Pets](#pets)).
+instead. Pip has gaze frames, and so does a Petdex v2 pet (a sheet with 11 rows), which turns in 16
+directions; most other Petdex pets do not (see [Pets](#pets)).
 
 ### Gravity
 
@@ -142,7 +143,9 @@ here.
 
 Gaze frames are a t3-pet extension: the Petdex format has no looking around, so a pet may name an
 optional `gazePath` in `pet.json`, a 3 by 3 image of 192 by 208 px frames (576 by 624 px in all)
-that differ from idle only in where the head and eyes point. Pip ships with one. See `docs/pets.md`.
+that differ from idle only in where the head and eyes point. Pip ships with one. A Petdex v2 sheet
+needs no `gazePath`: its rows 9 and 10 are 16 look directions, used as the gaze, and `gazePath` wins
+if both are present. See `docs/pets.md`.
 
 ## Limits
 

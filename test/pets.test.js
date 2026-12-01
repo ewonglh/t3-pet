@@ -153,3 +153,37 @@ test('Pip, the built-in pet, loads as a nine-row sheet with no warnings', () => 
   assert.equal(p.fps.length, 9);
   assert.ok(p.bytes.length > 1000);
 });
+
+test('hasLookRows accepts a v2 sheet whose rows 9 and 10 hold different frames', () => {
+  const rows = G.V2_ROWS, width = G.FRAME_W * G.COLS, height = G.FRAME_H * rows;
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  const paint = (row, col, x, y, v = 255) => {
+    const i = (((row * G.FRAME_H + y) * width) + col * G.FRAME_W + x) * 4;
+    rgba[i] = v; rgba[i + 3] = 255;
+  };
+  for (const row of [9, 10]) for (let c = 0; c < G.COLS; c++) paint(row, c, 50, 60, row * 10 + c); // each frame differs
+  const scan = G.scanSheet(rgba, width, height, rows);
+  assert.equal(scan.framesPerRow[9], 8);
+  assert.equal(scan.framesPerRow[10], 8);
+  assert.equal(G.hasLookRows(rgba, width, rows, scan.framesPerRow), true);
+});
+
+test('hasLookRows refuses a standard sheet, short rows and two identical rows', () => {
+  const rows = G.V2_ROWS, width = G.FRAME_W * G.COLS, height = G.FRAME_H * rows;
+  const make = () => new Uint8ClampedArray(width * height * 4);
+  const paint = (rgba, row, col, v) => {
+    const i = (((row * G.FRAME_H + 60) * width) + col * G.FRAME_W + 50) * 4;
+    rgba[i] = v; rgba[i + 3] = 255;
+  };
+  // The same art on rows 9 and 10 (some Petdex v2 pets do this): not look directions.
+  const dup = make();
+  for (let c = 0; c < G.COLS; c++) { paint(dup, 9, c, c + 1); paint(dup, 10, c, c + 1); }
+  assert.equal(G.hasLookRows(dup, width, rows, G.scanSheet(dup, width, height, rows).framesPerRow), false);
+  // One frame missing on row 10.
+  const short = make();
+  for (let c = 0; c < G.COLS; c++) { paint(short, 9, c, c + 1); if (c < 7) paint(short, 10, c, c + 20); }
+  assert.equal(G.hasLookRows(short, width, rows, G.scanSheet(short, width, height, rows).framesPerRow), false);
+  // A nine-row sheet has no such rows.
+  const std = new Uint8ClampedArray(width * G.FRAME_H * G.STANDARD_ROWS * 4);
+  assert.equal(G.hasLookRows(std, width, G.STANDARD_ROWS, new Array(9).fill(8)), false);
+});

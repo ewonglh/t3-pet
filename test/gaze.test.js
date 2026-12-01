@@ -132,3 +132,61 @@ test('Pip, the built-in pet, ships a valid gaze image', () => {
   assert.equal(p.gaze.mime, 'image/png');
   assert.ok(p.gaze.bytes.length > 1000);
 });
+
+// The v2 sheet's look rows (rows 9 and 10, 16 directions). The order was worked out from real v2
+// pets (docs/pets.md): frame i faces i * 22.5 degrees clockwise from up.
+
+test('look directions run clockwise from up: 0 up, 4 right, 8 down, 12 left', () => {
+  assert.equal(Gaze.RING_STEPS, 16);
+  assert.deepEqual([0, 4, 8, 12].map(Gaze.ringDegrees), [-90, 0, 90, 180]);
+  assert.equal(Gaze.ringDegrees(2), -45); // up-right
+  assert.equal(Gaze.ringDegrees(15), -112.5); // just left of up
+  assert.deepEqual(Gaze.ringCell(0), { row: 9, col: 0 });
+  assert.deepEqual(Gaze.ringCell(7), { row: 9, col: 7 });
+  assert.deepEqual(Gaze.ringCell(8), { row: 10, col: 0 });
+  assert.deepEqual(Gaze.ringCell(15), { row: 10, col: 7 });
+});
+
+test('ringFrameForAngle picks the nearest of 16 directions, and agrees with ringDegrees', () => {
+  const rad = (d) => (d * Math.PI) / 180;
+  const at = (d) => Gaze.ringFrameForAngle(rad(d));
+  assert.equal(at(-90), 0); // up
+  assert.equal(at(0), 4); // right
+  assert.equal(at(90), 8); // down
+  assert.equal(at(180), 12); // left
+  assert.equal(at(-180), 12); // the same direction as 180
+  assert.equal(at(-45), 2); // up-right
+  assert.equal(at(45), 6); // down-right
+  assert.equal(at(135), 10); // down-left
+  assert.equal(at(-135), 14); // up-left
+  // Every direction maps back to itself, including the wrap from 15 round to 0.
+  for (let i = 0; i < 16; i++) assert.equal(at(Gaze.ringDegrees(i)), i);
+  // Within half a step (11.25 degrees) of a direction, that direction wins; either side of it.
+  assert.equal(at(-90 + 11), 0);
+  assert.equal(at(-90 - 11), 0);
+  assert.equal(at(-90 + 12), 1);
+  assert.equal(at(-90 - 12), 15);
+  // Always one of the 16, for any angle (including beyond +-360).
+  for (let d = -720; d <= 720; d += 3.7) {
+    const i = at(d);
+    assert.ok(Number.isInteger(i) && i >= 0 && i < 16, `angle ${d} gave ${i}`);
+  }
+});
+
+test('ringFrameForCursor turns towards the cursor, with an idle dead zone', () => {
+  const f = (cx, cy, near = 0) => Gaze.ringFrameForCursor(100, 100, cx, cy, near);
+  assert.equal(f(100, 0), 0); // cursor above: up
+  assert.equal(f(200, 100), 4); // right
+  assert.equal(f(100, 200), 8); // below: down
+  assert.equal(f(0, 100), 12); // left
+  assert.equal(f(200, 0), 2); // up-right
+  assert.equal(f(200, 200), 6); // down-right
+  assert.equal(f(0, 200), 10); // down-left
+  assert.equal(f(0, 0), 14); // up-left
+  assert.equal(f(150, 0), 1); // between up and up-right, closer to up-right (about 26.6 degrees)
+  // On the centre, or inside the near radius, there is no direction: the idle frame.
+  assert.equal(f(100, 100), Gaze.RING_CENTRE);
+  assert.equal(f(110, 110, 20), Gaze.RING_CENTRE);
+  assert.equal(f(110, 110, 5), 6);
+  assert.equal(Gaze.RING_CENTRE, 16); // outside 0-15, so it cannot be mistaken for a direction
+});

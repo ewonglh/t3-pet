@@ -16,7 +16,7 @@ The row meanings follow the Codex hatch-pet contract.
 | 7 | running | Active task work, thinking (not literal running) |
 | 8 | review | Focus pose: lean, blink, head tilt |
 
-Sheets with 11 rows (v2) have two more that the contract does not describe. They are not used.
+Sheets with 11 rows (v2) have two more. They are not animations: they are 16 look directions, used as the pet's gaze and never as a state (see `docs/pets.md`).
 
 ## What plays when
 
