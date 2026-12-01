@@ -4,7 +4,7 @@
 // Coordinates are CSS px relative to the container; the host feeds it cursor positions.
 (function () {
   'use strict';
-  const A = window.T3Anims, G = window.T3SheetGrid, P = window.T3PetRows, ST = window.T3SheetTiming, Z = window.T3Gaze, F = window.T3Float, PR = window.T3Press;
+  const A = window.T3Anims, G = window.T3SheetGrid, P = window.T3PetRows, ST = window.T3SheetTiming, Z = window.T3Gaze, F = window.T3Float, PR = window.T3Press, LR = window.T3LoopRate;
   const PS = window.T3PetScale || { readPetScale: (v) => (typeof v === 'number' && v > 0 ? v : 1) }; // preview.html may not load it
 
   // Ground shadow canvas, in art pixels (drawn at 3x, like the 192 px sheet frame at 1:1).
@@ -87,6 +87,8 @@
       this.seed = Math.random() * 100;
       this.last = performance.now();
       this.raf = 0; this.timer = 0;
+      this.capped = false; // the pending timer is a capped-rate frame (#154), not the slow rest timer
+      this.loopAt = 0; // when the last loop started
       this.frame = null;
       this.sheet = null;
       this.idleDelayMs = ST.IDLE_DELAY_DEFAULT; // #118, replaced by the saved setting once the overlay is ready
@@ -625,28 +627,39 @@
     loop(now) {
       this.raf = 0; this.timer = 0;
       const dt = Math.min(0.05, Math.max(0, (now - this.last) / 1000));
-      this.last = now;
+      this.last = now; this.loopAt = now;
       this.update(dt, now);
       this.render(now);
       this.updateHover();
       this.schedule();
     }
 
-    // requestAnimationFrame only while something moves; otherwise a slow timer at the
-    // animation's own frame rate (pixel art doesn't need 60 fps to idle or sleep).
+    // While something moves, a timer at a fixed rate from loop-rate.js (30 a second floating, 60 for
+    // drag, fall, chase and smooth animations): never requestAnimationFrame, whose rate is the
+    // display's (241 a second on a 240 Hz screen, #154). Otherwise a slow timer at the animation's
+    // own frame rate (pixel art doesn't need 60 fps to idle or sleep).
     schedule() {
       if (this.raf || this.timer) return;
       const f = this.frame;
-      if (this.moving() || (f && f.smooth)) this.raf = requestAnimationFrame((n) => this.loop(n));
-      else {
+      const fps = LR.loopFps({ mode: this.mode, chasing: this.chasing, vx: this.vx, smooth: !!(f && f.smooth) });
+      if (fps > 0) {
+        this.capped = true;
+        this.timer = setTimeout(() => this.loop(performance.now()), LR.frameDelay(fps, performance.now() - this.loopAt));
+      } else {
+        this.capped = false;
         // At rest (the idle pause) the wait ends when the pause does, if that is sooner.
         const ms = Math.min(1000 / ((f && f.fps) || 8), f && f.resting ? Math.max(16, f.waitMs + 1) : Infinity);
         this.timer = setTimeout(() => this.loop(performance.now()), ms);
       }
     }
 
+    // Something changed: draw soon. A capped-rate timer is at most one frame away, so it is left to
+    // fire (a pointer event every 33 ms must not push the loop past its rate). The slow timer is cut short.
     kick() {
-      if (this.timer) { clearTimeout(this.timer); this.timer = 0; }
+      if (this.timer) {
+        if (this.capped) return;
+        clearTimeout(this.timer); this.timer = 0;
+      }
       if (!this.raf) this.raf = requestAnimationFrame((n) => this.loop(n));
     }
   }

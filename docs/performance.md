@@ -201,3 +201,43 @@ setting that is off by default. Leave the status poll, the cursor poll and the p
 Decision for the owner: **gravity off as the default (#140) is what made the default expensive.**
 Keeping it is fine once fixes 1 and 2 are in; until then, turning gravity on drops the pet from about
 44% to about 2% of one core.
+
+## Fix 1 applied: the loop is capped (#154)
+
+`src/shared/loop-rate.js` chooses how often the pet loop wakes, and `schedule()` in `src/renderer/pet.js`
+uses a timer at that rate instead of `requestAnimationFrame`: **30 a second floating, 60 a second for
+drag, fall, chase, walking and the smooth animations** (hops and squashes), and the slow timer
+(the sprite's own fps) at rest, as before. Sprite frame timing and the animation pause are not touched:
+only how often the loop wakes changes. `kick()` leaves a pending capped timer alone (it is at most one frame
+away), so a pointer event every 33 ms cannot push the loop past its rate.
+
+Measured on 01/12/2026 with `scripts/measure-resources.ps1`, Windows 11, Electron 44.11.6, a 240 Hz display,
+two readings per state (run 1 / run 2). "Before" is `main` at `6f0acfe`; "after" is the #154 branch. Both
+batches ran on the same quiet machine, one after the other (machine CPU 9 to 31% before, 9 to 24% after).
+CPU is % of one core, total over all Electron processes.
+
+| State | Before CPU | Before loops/s | After CPU | After loops/s |
+|---|---|---|---|---|
+| Idle, floating (default) | 39.0 / 40.9 | 240.6 | **7.5 / 7.0** | 27.0 / 27.5 |
+| Asleep, floating | 35.6 / 33.0 | 240.8 | **7.6 / 5.4** | 27.1 / 27.1 |
+| Follow cursor on, floating, pointer moving | 35.0 / 37.4 | 240.7 | **6.7 / 6.9** | 21.7 / 21.5 |
+| Follow cursor on, gravity on, chasing | 29.2 / 31.2 | 199 / 201 | **13.0 / 14.2** | 59.6 / 59.5 |
+| Idle, gravity on (reference) | 0.9 / 1.3 | 2.8 / 2.7 | 1.0 / 0.7 | 2.8 / 2.7 |
+| Asleep, gravity on (reference) | 1.0 / 0.8 | 3.5 / 3.5 | 1.4 / 0.7 | 3.5 / 3.4 |
+
+Things to know:
+
+- The loop no longer follows the display. On the 240 Hz display it was 241 a second; it is now 27 floating
+  and 59.5 chasing. A floating pet still uses about 7% asleep, because only fix 2 (#155) lets it rest.
+- Floating runs at 21 to 27 a second rather than 30 on this machine. A Windows timer can only fire on its own
+  tick (about 15.6 ms) unless something asks for finer ones, so a 33 ms wait is sometimes 47 ms. The bob moves
+  under half a pixel per loop at that rate, so it is not visible; the 60 a second path (16.7 ms) is not affected.
+- The earlier spike's numbers (44% idle floating, 15% at 60, 9% at 30) were taken on a busier machine, so
+  compare the before and after columns above, not across the two documents.
+- The real pointer is now muted in the measurement (`measure-inject.mjs` `instrument`). On a machine in use it
+  moves, wakes the pet and kicks the loop, so the same state read 40 to 150 loops a second between runs.
+  Only the `move` action reaches the pet's `pointer()` now.
+- Smoothness was checked from per-frame logs (position and time of every rendered frame), not only by eye:
+  the longest gap between frames was 36 ms floating and 19 ms dragging or falling, with no step larger than
+  the speed allows and no jump on wake. Steps per frame are bigger at 60 a second than at 240 (a fall steps up
+  to 26 px a frame instead of 6), which is the same motion drawn less often.
