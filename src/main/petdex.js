@@ -12,9 +12,8 @@
 'use strict';
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
-const os = require('node:os');
 const path = require('node:path');
-const { loadPetFolder } = require('./pets');
+const { loadPetFolder, petRoots, readImageSize } = require('./pets');
 const petdex = require('../shared/petdex');
 
 const CATALOGUE_MAX = 8 * 1024 * 1024;   // the manifest is about 1.9 MB
@@ -30,7 +29,10 @@ function createPetdex(options) {
   const fetchImpl = opts.fetchImpl || ((...a) => fetch(...a));
   const now = opts.now || (() => Date.now());
   const cacheDir = opts.cacheDir;
-  const petsDir = opts.petsDir || path.join(os.homedir(), '.petdex', 'pets');
+  // Installed pets go where the app already looks for them (pets.js petRoots), so a Browse install
+  // shows up in the Pet menu and the picker without a second path to keep in step. T3PET_PETDEX_DIR
+  // points it at a throwaway folder instead, for tests: it is never saved, and nothing else reads it.
+  const petsDir = opts.petsDir || process.env.T3PET_PETDEX_DIR || petRoots()[0];
   if (!cacheDir) throw new Error('createPetdex needs a cacheDir');
   const catFile = path.join(cacheDir, 'catalogue.json');
   const metaFile = path.join(cacheDir, 'catalogue.meta.json');
@@ -197,6 +199,13 @@ function createPetdex(options) {
     return { ok: true };
   }
 
+  // The settings window closed (#163): drop the parsed catalogue (~1 MB of objects) from memory. The
+  // disk cache keeps it, so the next open is served without a fetch. Any download still running
+  // finishes into a promise nobody reads, which is harmless.
+  function release() {
+    catalogue = null; loadedAt = 0;
+  }
+
   // ---- one sheet, for the animated preview (held in memory only, never written here) ----------
   // The renderer asks by slug; we look the entry up in our own parsed catalogue, take the sheet path
   // from it (never from the renderer), and return the bytes as a data URL to animate.
@@ -208,8 +217,17 @@ function createPetdex(options) {
     if (!url) return { ok: false, reason: 'bad sheet url' };
     try {
       const buf = await guarded(url, SHEET_MAX);
-      const mime = url.endsWith('.png') ? 'image/png' : 'image/webp';
-      return { ok: true, dataUrl: 'data:' + mime + ';base64,' + buf.toString('base64'), mime };
+      // The type comes from the bytes: Petdex serves every sheet as "sprite.webp", but some pets are
+      // PNGs, and a browser will not draw a PNG that is labelled as WebP.
+      const mime = petdex.sniffImage(buf);
+      if (!mime) return { ok: false, reason: 'that pet is not a readable image' };
+      // The sheet's own size, read from the header only. The renderer decodes one frame, cropped,
+      // in a single step rather than the whole sheet and then a copy (that copy is the Grid miss).
+      const size = readImageSize(buf);
+      return {
+        ok: true, dataUrl: 'data:' + mime + ';base64,' + buf.toString('base64'), mime,
+        width: size ? size.width : 0, height: size ? size.height : 0,
+      };
     } catch (e) { return { ok: false, reason: e.message === 'offline' ? 'offline' : e.message }; }
   }
 
@@ -228,19 +246,29 @@ function createPetdex(options) {
     if (!jsonUrl || !sheetUrl) return { ok: false, reason: 'bad pet address' };
 
     const target = path.join(petsDir, slug);
-    let jsonBuf, sheetBuf, manifest;
+    let jsonBuf, sheetBuf, manifest, sheetName;
     try {
       jsonBuf = await guarded(jsonUrl, JSON_MAX);
       manifest = JSON.parse(jsonBuf.toString('utf8'));
       // The sheet on the server is named "sprite.webp", but the pet's pet.json says the file it
       // expects (usually "spritesheet.webp"). Save under that name so the normal loader finds it.
-      const rel = manifest && manifest.spritesheetPath;
-      if (typeof rel !== 'string' || !rel || rel.includes('/') || rel.includes('\\') || path.isAbsolute(rel)) {
-        return { ok: false, reason: 'pet.json has no usable spritesheet name' };
-      }
-      const ext = path.extname(rel).toLowerCase();
-      if (ext !== '.webp' && ext !== '.png') return { ok: false, reason: 'pet.json names an image we cannot load' };
+      sheetName = petdex.safeFileName(manifest && manifest.spritesheetPath);
+      if (!sheetName) return { ok: false, reason: 'pet.json has no usable spritesheet name' };
       sheetBuf = await guarded(sheetUrl, SHEET_MAX);
+      // The bytes decide the type: some pets' sheets are PNGs served under a .webp name, and a
+      // browser will not draw a PNG labelled .webp. Save it under the extension it really has.
+      const mime = petdex.sniffImage(sheetBuf);
+      if (!mime) return { ok: false, reason: 'the spritesheet is not a PNG or WebP image' };
+      const realExt = mime === 'image/png' ? '.png' : '.webp';
+      const dot = sheetName.lastIndexOf('.');
+      const savedName = sheetName.slice(0, dot) + realExt;
+      if (savedName !== sheetName) {
+        // Only the naming in pet.json changes; every other field is kept as Petdex served it.
+        manifest = { ...manifest, spritesheetPath: savedName };
+        jsonBuf = Buffer.from(JSON.stringify(manifest, null, 2), 'utf8');
+        if (jsonBuf.length > JSON_MAX) return { ok: false, reason: 'pet.json is too large' };
+      }
+      sheetName = savedName;
     } catch (e) {
       return { ok: false, reason: e.message === 'offline' ? 'offline' : e.message };
     }
@@ -252,7 +280,7 @@ function createPetdex(options) {
       tmp = path.join(petsDir, '.tmp-' + slug + '-' + Math.random().toString(36).slice(2, 10));
       await fsp.mkdir(tmp, { recursive: true });
       await fsp.writeFile(path.join(tmp, 'pet.json'), jsonBuf);
-      await fsp.writeFile(path.join(tmp, path.basename(manifest.spritesheetPath)), sheetBuf);
+      await fsp.writeFile(path.join(tmp, sheetName), sheetBuf);
       const check = loadPetFolder(tmp);
       if (!check.ok) return { ok: false, reason: 'that pet did not pass the checks: ' + check.reason };
       // Move into place, replacing any existing folder only after the new one is verified.
@@ -276,7 +304,7 @@ function createPetdex(options) {
     }
   }
 
-  return { getCatalogue, getSheet, install, getThumbnail, putThumbnail, clearCache, evict,
+  return { getCatalogue, getSheet, install, getThumbnail, putThumbnail, clearCache, release, evict,
     _state: () => ({ loaded: !!catalogue, loadedAt, count: catalogue ? catalogue.length : 0 }) };
 }
 

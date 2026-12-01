@@ -50,6 +50,28 @@
     return s ? 'https://' + HOSTS.site + '/pets/' + encodeURIComponent(s) : null;
   }
 
+  // A file name a pet.json asks us to save its sheet under: a plain name, no folder, no walk, and
+  // an extension the loader can draw. Returns the name, or null.
+  const FILE_NAME = /^[a-zA-Z0-9][\w.-]{0,79}$/;
+  function safeFileName(v) {
+    if (typeof v !== 'string' || !FILE_NAME.test(v) || v.includes('..')) return null;
+    const dot = v.lastIndexOf('.');
+    if (dot < 1) return null;
+    const ext = v.slice(dot).toLowerCase();
+    return ext === '.webp' || ext === '.png' ? v : null;
+  }
+
+  // The image type from the bytes themselves, not from the name they came with: Petdex serves the
+  // sheet as "sprite.webp" while pet.json may name it something else, and a browser will not draw a
+  // PNG that is labelled .webp. Returns 'image/png', 'image/webp', or null for anything else. Nothing
+  // downloaded is ever decoded here; this reads the signature only.
+  function sniffImage(buf) {
+    if (!buf || typeof buf.length !== 'number' || buf.length < 16) return null;
+    if (buf.length >= 24 && buf.readUInt32BE(0) === 0x89504e47 && buf.toString('ascii', 12, 16) === 'IHDR') return 'image/png';
+    if (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+    return null;
+  }
+
   function text(v, max) { return typeof v === 'string' ? v.trim().slice(0, max) : ''; }
 
   // The raw catalogue ({generatedAt, total, pets[]}, about 1.9 MB) parsed once into a compact form:
@@ -125,5 +147,5 @@
     return m[1];
   }
 
-  return { HOSTS, CATALOGUE_PATH, TAKEDOWN_URL, KINDS, safeSlug, allowedUrl, assetUrl, petPageUrl, parseCatalogue, filterPets, planEviction, parseThumbDataUrl };
+  return { HOSTS, CATALOGUE_PATH, TAKEDOWN_URL, KINDS, safeSlug, safeFileName, sniffImage, allowedUrl, assetUrl, petPageUrl, parseCatalogue, filterPets, planEviction, parseThumbDataUrl };
 });

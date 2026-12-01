@@ -18,6 +18,15 @@ function fakePng(w, h) {
   b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20);
   return b;
 }
+// A WebP header only: RIFF....WEBP + a VP8X chunk with the width and height. Enough for both
+// readImageSize (pets.js) and the signature check in src/shared/petdex.js.
+function fakeWebp(w, h) {
+  const b = Buffer.alloc(40);
+  b.write('RIFF', 0, 'ascii'); b.writeUInt32LE(b.length - 8, 4); b.write('WEBP', 8, 'ascii');
+  b.write('VP8X', 12, 'ascii'); b.writeUInt32LE(10, 16);
+  b.writeUIntLE(w - 1, 24, 3); b.writeUIntLE(h - 1, 27, 3);
+  return b;
+}
 
 const rm = (d) => fs.rmSync(d, { recursive: true, force: true });
 function mktmp(prefix) { return fs.mkdtempSync(path.join(os.tmpdir(), prefix)); }
@@ -111,6 +120,21 @@ test('petPageUrl is the credit link or null', () => {
   assert.equal(petdex.petPageUrl('../x'), null);
 });
 
+test('safeFileName accepts a plain image name and refuses folders, walks and other types', () => {
+  for (const ok of ['spritesheet.webp', 'spritesheet.png', 'sheet-2.png']) assert.equal(petdex.safeFileName(ok), ok);
+  for (const bad of ['../x.webp', 'a/b.webp', 'a\\b.webp', '', '.webp', 'x.gif', 'x', ' sheet.png', null, 7]) {
+    assert.equal(petdex.safeFileName(bad), null, JSON.stringify(bad));
+  }
+});
+
+test('sniffImage reads the type from the bytes, not the name', () => {
+  assert.equal(petdex.sniffImage(fakePng(1536, 1872)), 'image/png');
+  assert.equal(petdex.sniffImage(fakeWebp(1536, 1872)), 'image/webp');
+  assert.equal(petdex.sniffImage(Buffer.from('this is not an image at all')), null);
+  assert.equal(petdex.sniffImage(Buffer.from([0x89, 0x50])), null); // too short
+  assert.equal(petdex.sniffImage(null), null);
+});
+
 // ---- search and kind filter ---------------------------------------------------------------------
 const list = petdex.parseCatalogue(catalogueBody()).pets;
 test('filterPets matches name or submitter, every word, case-insensitive', () => {
@@ -198,12 +222,17 @@ test('install writes to a temp folder, checks it, and renames into place', async
     assert.equal(r.ok, true, r.reason);
     const dir = path.join(petsDir, 'boba');
     assert.ok(fs.existsSync(path.join(dir, 'pet.json')));
-    // saved under the name pet.json expects, not the CDN's "sprite.webp"
-    assert.ok(fs.existsSync(path.join(dir, 'spritesheet.webp')));
+    // The CDN's "sprite.webp" holds PNG bytes, and pet.json names "spritesheet.webp". Saved under
+    // the name pet.json expects, with the extension its bytes really have, and pet.json says so.
+    assert.ok(fs.existsSync(path.join(dir, 'spritesheet.png')), 'saved as the PNG it is');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'pet.json'), 'utf8')).spritesheetPath, 'spritesheet.png');
     // no temp folders left behind
     const leftovers = fs.readdirSync(petsDir).filter((n) => n.startsWith('.tmp-'));
     assert.deepEqual(leftovers, []);
     assert.equal(r.name, 'Boba Tea');
+    // and the normal loader accepts the folder
+    const { loadPetFolder } = require('../src/main/pets');
+    assert.equal(loadPetFolder(dir).ok, true);
   } finally { rm(petsDir); rm(cacheDir); }
 });
 
@@ -230,7 +259,9 @@ test('install leaves no folder when the download fails, and no temp folder remai
     mode = 'garbage';
     const bad = await pd.install('boba');
     assert.equal(bad.ok, false);
-    assert.match(bad.reason, /checks/);
+    // Refused either by the image check on the bytes or by loadPetFolder's own checks; both are
+    // "this pet did not pass", and neither leaves a folder.
+    assert.match(bad.reason, /not a PNG or WebP|checks/);
     assert.ok(!fs.existsSync(path.join(petsDir, 'boba')));
     assert.deepEqual(fs.readdirSync(petsDir).filter((n) => n.startsWith('.tmp-')), [], 'temp cleaned up');
   } finally { rm(petsDir); rm(cacheDir); }
@@ -361,5 +392,103 @@ test('eviction keeps the thumbnail cache under its cap', async () => {
     assert.ok(fs.existsSync(path.join(cacheDir, 'thumbs', 'pet0.png')));
     // the cap is 200 MB and these are tiny, so nothing should have been evicted
     assert.equal(fs.readdirSync(path.join(cacheDir, 'thumbs')).length, 5);
+  } finally { rm(cacheDir); rm(petsDir); }
+});
+
+// ---- security: every hop of a download is re-checked --------------------------------------------
+// A fake fetch that answers every URL with the redirect the test names, recording each URL asked.
+function redirector(map) {
+  const asked = [];
+  async function fetchImpl(url) {
+    asked.push(url);
+    const target = map[url];
+    if (target === undefined) return fakeResponse('ok'); // nothing else should be reached
+    if (target === 'throw') throw new Error('ECONNRESET');
+    return redirectResponse(target);
+  }
+  return { fetchImpl, asked };
+}
+
+test('a redirect off Petdex is refused, and the target is never fetched', async () => {
+  const cacheDir = mktmp('t3pet-cache-');
+  const petsDir = mktmp('t3pet-pets-');
+  try {
+    const { fetchImpl, asked } = redirector({ [CATALOGUE_URL]: 'https://evil.example/steal.json' });
+    const pd = createPetdex({ fetchImpl, cacheDir, petsDir });
+    const r = await pd.getCatalogue();
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /redirect not allowed/);
+    assert.deepEqual(asked, [CATALOGUE_URL], 'the off-Petdex host was never contacted');
+  } finally { rm(cacheDir); rm(petsDir); }
+});
+
+test('a redirect to http, another port, or with credentials is refused', async () => {
+  const cacheDir = mktmp('t3pet-cache-');
+  const petsDir = mktmp('t3pet-pets-');
+  try {
+    for (const target of ['http://assets.petdex.dev/x', 'https://assets.petdex.dev:8443/x', 'https://u:p@assets.petdex.dev/x']) {
+      const { fetchImpl, asked } = redirector({ [CATALOGUE_URL]: target });
+      const pd = createPetdex({ fetchImpl, cacheDir, petsDir });
+      const r = await pd.getCatalogue();
+      assert.equal(r.ok, false, target);
+      assert.match(r.reason, /redirect not allowed/, target);
+      assert.deepEqual(asked, [CATALOGUE_URL], target);
+    }
+  } finally { rm(cacheDir); rm(petsDir); }
+});
+
+test('a redirect loop stops after a bounded number of hops', async () => {
+  const cacheDir = mktmp('t3pet-cache-');
+  const petsDir = mktmp('t3pet-pets-');
+  try {
+    // a -> b -> a forever
+    const a = 'https://assets.petdex.dev/a.json';
+    const b = 'https://assets.petdex.dev/b.json';
+    const { fetchImpl, asked } = redirector({ [CATALOGUE_URL]: a, [a]: b, [b]: a });
+    const pd = createPetdex({ fetchImpl, cacheDir, petsDir });
+    const r = await pd.getCatalogue();
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /redirect loop/);
+    assert.ok(asked.length <= 8, 'bounded, got ' + asked.length);
+  } finally { rm(cacheDir); rm(petsDir); }
+});
+
+test('a download over its size cap is refused by content-length', async () => {
+  const cacheDir = mktmp('t3pet-cache-');
+  const petsDir = mktmp('t3pet-pets-');
+  try {
+    // The catalogue cap is 8 MB; claim more than that without sending it.
+    async function fetchImpl() {
+      return {
+        ok: true, status: 200,
+        headers: { get: (k) => (String(k).toLowerCase() === 'content-length' ? String(9 * 1024 * 1024) : null) },
+        body: null, arrayBuffer: async () => Buffer.alloc(0),
+      };
+    }
+    const pd = createPetdex({ fetchImpl, cacheDir, petsDir });
+    const r = await pd.getCatalogue();
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /too large/);
+  } finally { rm(cacheDir); rm(petsDir); }
+});
+
+test('getSheet returns a data URL with the type the bytes have, and the renderer asks by slug only', async () => {
+  const cacheDir = mktmp('t3pet-cache-');
+  const petsDir = mktmp('t3pet-pets-');
+  try {
+    // cometinha-style: a pet.json sheet URL ending .webp that serves PNG bytes.
+    const base = makeFetch();
+    async function fetchImpl(url, init) {
+      if (url === 'https://assets.petdex.dev/redirected.json') return fakeResponse(JSON.stringify(catalogueBody()), { type: 'application/json' });
+      return base.fakeFetch(url, init);
+    }
+    const pd = createPetdex({ fetchImpl, cacheDir, petsDir });
+    const sheet = await pd.getSheet('boba');
+    assert.equal(sheet.ok, true, sheet.reason);
+    assert.equal(sheet.mime, 'image/png'); // the fake PNGl bytes
+    assert.match(sheet.dataUrl, /^data:image\/png;base64,/);
+    const ghost = await pd.getSheet('nope');
+    assert.equal(ghost.ok, false);
+    assert.equal(ghost.reason, 'unknown pet');
   } finally { rm(cacheDir); rm(petsDir); }
 });

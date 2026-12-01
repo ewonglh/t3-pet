@@ -104,6 +104,9 @@ function createSettingsWindow(hooks) {
     win.on('closed', () => {
       clearTimeout(saveTimer);
       win = null;
+      // Closing Settings frees everything Browse held (#163): the parsed catalogue lives in the main
+      // process, so it survives the window unless it is dropped here. The disk cache keeps it.
+      if (hooks.petdex && hooks.petdex.release) hooks.petdex.release();
     });
     win.webContents.on('render-process-gone', () => {
       if (win && !win.isDestroyed()) win.reload();
@@ -185,11 +188,12 @@ function createSettingsWindow(hooks) {
     const p = pd(); if (!channelFor(e.sender) || !p) return { ok: false };
     return p.clearCache();
   });
-  // Credit / takedown links. Only an https Petdex page opens, never anything the renderer invents.
+  // Credit / takedown links. Only a page on petdex.dev opens: an asset host URL is not a page, and
+  // nothing the renderer invents can reach another site.
   ipcMain.on('settings:browse-open', (e, url) => {
     if (!channelFor(e.sender)) return;
     const u = petdexShared.allowedUrl(url);
-    if (u) shell.openExternal(u.toString()).catch(() => {});
+    if (u && u.hostname === petdexShared.HOSTS.site) shell.openExternal(u.toString()).catch(() => {});
   });
 
   ipcMain.on('settings:close', (e) => { if (channelFor(e.sender)) { rememberSize(); close(); } });
