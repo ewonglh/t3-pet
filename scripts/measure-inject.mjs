@@ -97,6 +97,39 @@ const ACTIONS = {
     ipcMain.emit('open-menu', { sender: ov().webContents });
     return 'opening';
   `,
+  // ---- Petdex Browse (#163) ---------------------------------------------------------------------
+  // Drives the settings renderer directly (executeJavaScript), the same way a person clicks. The
+  // measurement is about the settings window's own processes, so opening Browse through the real UI
+  // is the honest path. Nothing here talks to Petdex from the main process.
+  'browse-open': `
+    const s = st();
+    await s.webContents.executeJavaScript("(document.getElementById('st-browse') || { click(){ throw new Error('no Browse tab'); } }).click(); 'clicked'");
+    // Wait for the list to paint (or the offline message), up to 30 s.
+    for (let i = 0; i < 60; i++) {
+      const n = await s.webContents.executeJavaScript("document.querySelectorAll('#browse-scroll .brow').length");
+      const msg = await s.webContents.executeJavaScript("document.getElementById('browse-status') ? document.getElementById('browse-status').textContent : ''");
+      if (n > 0 || /offline|could not/i.test(msg)) return { rows: n, status: msg };
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    return { rows: 0, status: 'timeout' };
+  `,
+  'browse-grid': `
+    const s = st();
+    await s.webContents.executeJavaScript("(document.querySelector('#browse-view [data-view=grid]') || { click(){ throw new Error('no grid button'); } }).click(); 'clicked'");
+    // Let thumbnails stream for a while, then scroll about 100 pets past and wait again, so the
+    // numbers cover a grid that has actually built thumbnails and recycled tiles.
+    await new Promise((r) => setTimeout(r, 20000));
+    await s.webContents.executeJavaScript("(() => { const el = document.getElementById('browse-grid-scroll'); const rows = Math.ceil(100 / 8); for (let y = 0; y <= rows * 122; y += 122 * 4) { el.scrollTop = y; } return el.scrollTop; })()");
+    await new Promise((r) => setTimeout(r, 20000));
+    const tiles = await s.webContents.executeJavaScript("document.querySelectorAll('.btile').length");
+    const withImg = await s.webContents.executeJavaScript("document.querySelectorAll('.btile__img[src]').length");
+    return { tiles, withImg };
+  `,
+  'browse-close': `
+    const s = st();
+    await s.webContents.executeJavaScript("(document.getElementById('st-installed') || { click(){} }).click(); 'back'");
+    return 'browse closed';
+  `,
 };
 
 if (!(action in ACTIONS)) {

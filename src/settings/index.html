@@ -23,6 +23,9 @@
   <symbol id="i-circle-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></symbol>
   <symbol id="i-circle-dashed" viewBox="0 0 24 24"><path d="M10.1 2.18a9.93 9.93 0 0 1 3.8 0"/><path d="M17.6 3.71a9.95 9.95 0 0 1 2.69 2.7"/><path d="M21.82 10.1a9.93 9.93 0 0 1 0 3.8"/><path d="M20.29 17.6a9.95 9.95 0 0 1-2.7 2.69"/><path d="M13.9 21.82a9.94 9.94 0 0 1-3.8 0"/><path d="M6.4 20.29a9.95 9.95 0 0 1-2.69-2.7"/><path d="M2.18 13.9a9.93 9.93 0 0 1 0-3.8"/><path d="M3.71 6.4a9.95 9.95 0 0 1 2.7-2.69"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
   <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
   <symbol id="i-square" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
@@ -81,6 +84,11 @@
 
       <section class="pane" id="p-pets" role="tabpanel" aria-labelledby="t-pets" hidden>
         <h2>Pet</h2>
+        <div class="subtabs" id="pet-subtabs" role="tablist" aria-label="Pet sections">
+          <button type="button" class="subtab" role="tab" id="st-installed" aria-controls="ps-installed" aria-selected="true" tabindex="0">Installed</button>
+          <button type="button" class="subtab" role="tab" id="st-browse" aria-controls="ps-browse" aria-selected="false" tabindex="-1">Browse</button>
+        </div>
+        <div id="ps-installed" role="tabpanel" aria-labelledby="st-installed">
         <div class="group">
           <div class="pets-bar">
             <div class="pets-search" role="search">
@@ -95,6 +103,57 @@
           <p class="note" id="pets-empty" hidden><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>No pets found. Add one to <code>~/.petdex/pets</code>.</span></p>
           <p class="note"><svg class="icon"><use href="#i-info"/></svg><span>Pets live in <code>~/.petdex/pets</code>. Pip is built in.</span></p>
         </div>
+        </div><!-- /ps-installed -->
+
+        <div id="ps-browse" role="tabpanel" aria-labelledby="st-browse" hidden>
+          <div class="browse" id="browse" data-open="false" data-paused="false">
+            <div class="browse-bar">
+              <div class="pets-search" role="search">
+                <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+                <input id="browse-q" type="text" placeholder="Search name or maker" aria-label="Search Petdex pets" autocomplete="off" aria-controls="browse-scroll">
+                <button type="button" class="pets-search__clear" id="browse-q-clear" aria-label="Clear Petdex search" hidden><svg class="icon"><use href="#i-x"/></svg></button>
+              </div>
+              <div class="seg" role="radiogroup" aria-label="Filter by kind" id="browse-kind">
+                <button type="button" role="radio" aria-checked="true" data-kind="">All</button>
+                <button type="button" role="radio" aria-checked="false" data-kind="character">Character</button>
+                <button type="button" role="radio" aria-checked="false" data-kind="creature">Creature</button>
+                <button type="button" role="radio" aria-checked="false" data-kind="object">Object</button>
+              </div>
+              <div class="seg" role="radiogroup" aria-label="View" id="browse-view">
+                <button type="button" role="radio" aria-checked="true" data-view="list" aria-label="List view"><svg class="icon"><use href="#i-list"/></svg></button>
+                <button type="button" role="radio" aria-checked="false" data-view="grid" aria-label="Grid view (downloads about 2 MB per pet)"><svg class="icon"><use href="#i-grid"/></svg></button>
+              </div>
+              <button type="button" class="btn btn--icon" id="browse-refresh" aria-label="Refresh the Petdex list"><svg class="icon"><use href="#i-rotate-ccw"/></svg><span class="btn__label">Refresh</span></button>
+              <button type="button" class="btn" id="browse-clear-cache">Clear cache</button>
+            </div>
+            <p class="row__hint browse-note">The Grid view downloads about 2 MB per pet for a small picture. Your choice of view is remembered.</p>
+            <div class="browse-body">
+              <div class="browse-list">
+                <div class="browse-scroll" id="browse-scroll" tabindex="0" role="listbox" aria-label="Pets on Petdex"></div>
+                <div class="browse-scroll browse-scroll--grid" id="browse-grid-scroll" tabindex="0" role="listbox" aria-label="Pets on Petdex (grid)" hidden></div>
+                <p class="note" id="browse-empty" role="status" hidden><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>No pets match.</span></p>
+              </div>
+              <div class="browse-detail" id="browse-detail" hidden>
+                <div class="browse-preview" id="browse-preview" data-state="idle">
+                  <span class="browse-crop"><img class="browse-preview__img" id="browse-preview-img" alt="" decoding="async"></span>
+                </div>
+                <div class="browse-dl">
+                  <div class="browse-dl__name" id="browse-dl-name"></div>
+                  <div class="browse-dl__by" id="browse-dl-by"></div>
+                  <div class="browse-dl__kind" id="browse-dl-kind"></div>
+                  <div class="browse-dl__ctl">
+                    <button type="button" class="btn btn--primary" id="browse-install">Install</button>
+                    <button type="button" class="btn btn--primary" id="browse-use" hidden>Use</button>
+                    <a class="browse-dl__page" id="browse-page" href="#" hidden><svg class="icon"><use href="#i-external"/></svg><span>On Petdex</span></a>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <p class="browse-status" id="browse-status" role="status" data-tone=""></p>
+            <p class="browse-fine">Petdex pets are fan art owned by their creators. <a href="#" id="browse-takedown">Report a takedown</a>.</p>
+          </div>
+        </div><!-- /ps-browse -->
+
         <div class="group">
           <div class="row" data-setting="follow">
             <div class="row__text"><div class="row__label" id="l-follow">Follow the pointer</div><p class="row__hint" id="follow-hint">The pet walks to the pointer.</p></div>
@@ -244,6 +303,9 @@
 </div>
 <script src="../shared/keymap.js"></script>
 <script src="../shared/pet-filter.js"></script>
+<script src="../shared/petdex.js"></script>
+<script src="../shared/vlist.js"></script>
+<script src="browse.js"></script>
 <script src="settings.js"></script>
 </body>
 </html>

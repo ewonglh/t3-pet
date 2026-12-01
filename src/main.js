@@ -18,6 +18,7 @@ const { createSettingsWindow } = require('./main/settings-window');
 const { createLiveService } = require('./main/live-service');
 const { createCardStore } = require('./main/cards');
 const { createMenuActions } = require('./main/menu');
+const { createPetdex } = require('./main/petdex');
 const { foregroundRect } = require('./main/foreground-window');
 const displayFollow = require('./shared/display-follow');
 
@@ -628,6 +629,7 @@ function settingsState() {
     petScale: settings.petScale,
     petScaleRange: [PET_SCALE_MIN, PET_SCALE_MAX, PET_SCALE_STEP],
     followUp: settings.followUp,
+    browseView: settings.browseView,
     pollChoices: POLL_CHOICES,
     gazeRange: [GAZE_MIN, GAZE_MAX],
     section: settings.section,
@@ -726,6 +728,8 @@ function updateSettings(patch) {
     next.followUp = readFollowUp(patch.followUp);
     send('settings', { followUp: next.followUp });
   }
+  // The Browse view (#163) is a remembered UI choice: saved, nothing else happens.
+  if (patch.browseView === 'list' || patch.browseView === 'grid') next.browseView = patch.browseView;
   // The theme (#19) applies at once, to both windows, without a restart.
   if ('theme' in patch && theme.CHOICES.includes(patch.theme) && patch.theme !== next.theme) {
     next.theme = patch.theme;
@@ -994,12 +998,20 @@ app.whenReady().then(() => {
   installedPets = listPets();
   migrateFps(); // #130: saved frame rates move from folder names to pet names
   cards = createCardStore({ file: path.join(app.getPath('userData'), 'cards.json') });
+  // Petdex Browse (#163). Building the service starts no timers and makes no calls — the renderer
+  // only uses it when the Browse tab is open, so nothing happens until then. The cache lives under
+  // userData (never under ~/.t3); installed pets go to ~/.petdex/pets, where listPets already looks.
+  const petdex = createPetdex({
+    cacheDir: path.join(app.getPath('userData'), 'petdex-cache'),
+    log: (m) => console.log(`[t3-pet] ${m}`),
+  });
   settingsWin = createSettingsWindow({
     settings: () => settings,
     state: settingsState,
     update: updateSettings,
     pets: petTiles,
     refresh: rescanPets,
+    petdex,
     // Live data (#23): the token is saved encrypted by the service and never returned.
     pair: (token) => (t3 ? t3.pair(token) : { saved: false, error: 'The status source is not ready.' }),
     unpair: () => (t3 ? t3.unpair() : { saved: false }),

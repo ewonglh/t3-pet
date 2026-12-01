@@ -36,6 +36,8 @@ const followUp = require('../shared/follow-up');
 // followUp: what Enter does in the live card's follow-up bar (#125): 'queue' (the message waits for
 //   the run to end, the default) or 'steer' (it goes into the run now). Ctrl+Enter does the other.
 //   Anything else reads as 'queue'. See src/shared/follow-up.js.
+// browseView: the Browse tab's view (#163), 'list' (the default) or 'grid'. Remembered, per the
+//   owner's decision; anything else reads as 'list'.
 const SECTIONS = ['general', 'pets', 'cards', 'keyboard', 'service', 'about'];
 // Panes this chain removed or renamed, and where an old saved section goes instead (#16). The
 // Appearance pane merged into General, and "Live data" is now "Connection" (same id, `service`).
@@ -68,6 +70,7 @@ const DEFAULTS = {
   idleDelayMs: IDLE_DELAY_DEFAULT,
   petScale: PET_SCALE_DEFAULT,
   followUp: followUp.DEFAULT,
+  browseView: 'list',
 };
 const MAX_BYTES = 64 * 1024; // room for 200 per-pet frame rates with long names (#130)
 const MIN_W = 560;
@@ -196,6 +199,7 @@ function readSettings(file) {
       idleDelayMs: readIdleDelay(raw.idleDelayMs),
       petScale: readPetScale(raw.petScale),
       followUp: followUp.read(raw.followUp),
+      browseView: raw.browseView === 'grid' ? 'grid' : 'list',
     };
   } catch {
     return structuredClone(DEFAULTS);
@@ -224,6 +228,7 @@ function writeSettings(file, settings) {
       idleDelayMs: readIdleDelay(settings.idleDelayMs),
       petScale: readPetScale(settings.petScale),
       followUp: followUp.read(settings.followUp),
+      browseView: settings.browseView === 'grid' ? 'grid' : 'list',
     };
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(out, null, 2));
