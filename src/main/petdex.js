@@ -116,10 +116,11 @@ function createPetdex(options) {
 
   // The compact list, from memory, else from a fresh-enough disk cache, else from the network.
   // `force` (the Refresh button) skips the cache age. Never throws: a failure gives
-  // { ok: false, reason }, and keeps any list already in memory.
+  // { ok: false, reason }, and keeps any list already in memory. A good answer also carries
+  // `updatedAt` (when the list it holds was fetched) so the footer can say how old it is.
   async function getCatalogue({ force = false } = {}) {
-    if (catalogue && !force && now() - loadedAt < CATALOGUE_TTL) return { ok: true, pets: catalogue, cached: true };
-    if (!force && readCachedCatalogue()) return { ok: true, pets: catalogue, cached: true };
+    if (catalogue && !force && now() - loadedAt < CATALOGUE_TTL) return { ok: true, pets: catalogue, cached: true, updatedAt: loadedAt };
+    if (!force && readCachedCatalogue()) return { ok: true, pets: catalogue, cached: true, updatedAt: loadedAt };
     if (catPromise) return catPromise;
     catPromise = (async () => {
       try {
@@ -128,9 +129,9 @@ function createPetdex(options) {
         if (!parsed.ok) return { ok: false, reason: parsed.reason };
         catalogue = parsed.pets; loadedAt = now();
         writeCachedCatalogue(buf.toString('utf8'), parsed.pets);
-        return { ok: true, pets: catalogue, total: parsed.total, fresh: true };
+        return { ok: true, pets: catalogue, total: parsed.total, fresh: true, updatedAt: loadedAt };
       } catch (e) {
-        if (catalogue) return { ok: true, pets: catalogue, cached: true, stale: true };
+        if (catalogue) return { ok: true, pets: catalogue, cached: true, stale: true, updatedAt: loadedAt };
         return { ok: false, reason: e.message === 'offline' ? 'offline' : e.message };
       } finally {
         catPromise = null;
@@ -189,6 +190,25 @@ function createPetdex(options) {
         try { fs.rmSync(f.path); } catch {}
       }
     } catch (e) { if (opts.log) opts.log('petdex: cache eviction skipped: ' + e.message); }
+  }
+
+  // The cache's size on disk, in bytes (catalogue + thumbnails), for the footer's "Clear cache
+  // (34 MB)". A stat walk of a folder that holds at most a few hundred small files: cheap enough to
+  // run when the catalogue is asked for, never on a timer. Returns 0 for a missing cache.
+  function cacheBytes() {
+    let total = 0;
+    const add = (dir) => {
+      let names;
+      try { names = fs.readdirSync(dir); } catch { return; }
+      for (const n of names) {
+        const fp = path.join(dir, n);
+        let st; try { st = fs.statSync(fp); } catch { continue; }
+        if (st.isDirectory()) add(fp);
+        else if (st.isFile()) total += st.size;
+      }
+    };
+    add(cacheDir);
+    return total;
   }
 
   // Remove the whole Browse cache (catalogue + thumbnails). The pet folders in ~/.petdex/pets are
@@ -304,7 +324,7 @@ function createPetdex(options) {
     }
   }
 
-  return { getCatalogue, getSheet, install, getThumbnail, putThumbnail, clearCache, release, evict,
+  return { getCatalogue, getSheet, install, getThumbnail, putThumbnail, clearCache, release, evict, cacheBytes,
     _state: () => ({ loaded: !!catalogue, loadedAt, count: catalogue ? catalogue.length : 0 }) };
 }
 

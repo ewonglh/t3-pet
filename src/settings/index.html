@@ -108,30 +108,28 @@
         <div id="ps-browse" role="tabpanel" aria-labelledby="st-browse" hidden>
           <div class="browse" id="browse" data-open="false" data-paused="false">
             <div class="browse-bar">
-              <div class="pets-search" role="search">
+              <div class="pets-search browse-search" role="search">
                 <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
-                <input id="browse-q" type="text" placeholder="Search name or maker" aria-label="Search Petdex pets" autocomplete="off" aria-controls="browse-scroll">
+                <input id="browse-q" type="text" placeholder="Search by name or creator" aria-label="Search Petdex pets" autocomplete="off" aria-controls="browse-scroll">
                 <button type="button" class="pets-search__clear" id="browse-q-clear" aria-label="Clear Petdex search" hidden><svg class="icon"><use href="#i-x"/></svg></button>
               </div>
-              <div class="seg" role="radiogroup" aria-label="Filter by kind" id="browse-kind">
-                <button type="button" role="radio" aria-checked="true" data-kind="">All</button>
-                <button type="button" role="radio" aria-checked="false" data-kind="character">Character</button>
-                <button type="button" role="radio" aria-checked="false" data-kind="creature">Creature</button>
-                <button type="button" role="radio" aria-checked="false" data-kind="object">Object</button>
-              </div>
+              <select id="browse-kind" class="browse-kind" aria-label="Filter by kind">
+                <option value="">All kinds</option>
+                <option value="character">Character</option>
+                <option value="creature">Creature</option>
+                <option value="object">Object</option>
+              </select>
               <div class="seg" role="radiogroup" aria-label="View" id="browse-view">
                 <button type="button" role="radio" aria-checked="true" data-view="list" aria-label="List view"><svg class="icon"><use href="#i-list"/></svg></button>
                 <button type="button" role="radio" aria-checked="false" data-view="grid" aria-label="Grid view (downloads about 2 MB per pet)"><svg class="icon"><use href="#i-grid"/></svg></button>
               </div>
-              <button type="button" class="btn btn--icon" id="browse-refresh" aria-label="Refresh the Petdex list"><svg class="icon"><use href="#i-rotate-ccw"/></svg><span class="btn__label">Refresh</span></button>
-              <button type="button" class="btn" id="browse-clear-cache">Clear cache</button>
             </div>
-            <p class="row__hint browse-note">The Grid view downloads about 2 MB per pet for a small picture. Your choice of view is remembered.</p>
+            <p class="row__hint browse-note" id="browse-note" hidden>The Grid view downloads about 2 MB per pet for a small picture. Your choice of view and kind is remembered.</p>
             <div class="browse-body">
-              <div class="browse-list">
+              <div class="browse-list" id="browse-list">
                 <div class="browse-scroll" id="browse-scroll" tabindex="0" role="listbox" aria-label="Pets on Petdex"></div>
                 <div class="browse-scroll browse-scroll--grid" id="browse-grid-scroll" tabindex="0" role="listbox" aria-label="Pets on Petdex (grid)" hidden></div>
-                <p class="note" id="browse-empty" role="status" hidden><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>No pets match.</span></p>
+                <p class="note browse-empty" id="browse-empty" role="status" hidden></p>
               </div>
               <div class="browse-detail" id="browse-detail" hidden>
                 <div class="browse-preview" id="browse-preview" data-state="idle">
@@ -150,6 +148,13 @@
               </div>
             </div>
             <p class="browse-status" id="browse-status" role="status" data-tone=""></p>
+            <div class="browse-foot">
+              <span class="browse-count" id="browse-count"></span>
+              <span class="browse-actions">
+                <button type="button" class="browse-link" id="browse-refresh">Refresh</button>
+                <button type="button" class="browse-link" id="browse-cache">Clear cache</button>
+              </span>
+            </div>
             <p class="browse-fine">Petdex pets are fan art owned by their creators. <a href="#" id="browse-takedown">Report a takedown</a>.</p>
           </div>
         </div><!-- /ps-browse -->

@@ -147,5 +147,15 @@
     return m[1];
   }
 
-  return { HOSTS, CATALOGUE_PATH, TAKEDOWN_URL, KINDS, safeSlug, safeFileName, sniffImage, allowedUrl, assetUrl, petPageUrl, parseCatalogue, filterPets, planEviction, parseThumbDataUrl };
+  // The cache size for the footer's "Clear cache (34 MB)": whole MB above 10 MB, one decimal below
+  // it, and nothing at all for an empty cache. Pure, so the wording is tested without a window.
+  function formatCacheSize(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return '';
+    const mb = bytes / (1024 * 1024);
+    if (mb >= 10) return Math.round(mb) + ' MB';
+    if (mb >= 0.1) return mb.toFixed(1) + ' MB';
+    return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+  }
+
+  return { HOSTS, CATALOGUE_PATH, TAKEDOWN_URL, KINDS, safeSlug, safeFileName, sniffImage, allowedUrl, assetUrl, petPageUrl, parseCatalogue, filterPets, planEviction, parseThumbDataUrl, formatCacheSize };
 });

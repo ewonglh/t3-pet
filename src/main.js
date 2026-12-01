@@ -12,7 +12,7 @@ const { trayImage } = require('./main/icon');
 const { buildThreadLink } = require('./main/thread-link');
 const { resolvePet, listPets, loadDefaultPet } = require('./main/pets');
 const petChoice = require('./shared/pet-choice');
-const { readSettings, writeSettings, SECTIONS, POLL_CHOICES, GAZE_MIN, GAZE_MAX, BUILTIN_FPS_KEY, FPS_MIN, FPS_MAX, fpsKeyFor, readPetFps, petFpsFor, migratePetFps, IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, readIdleDelay, PET_SCALE_MIN, PET_SCALE_MAX, PET_SCALE_STEP, readPetScale, FOLLOW_UP_CHOICES, readFollowUp } = require('./main/settings');
+const { readSettings, writeSettings, SECTIONS, POLL_CHOICES, GAZE_MIN, GAZE_MAX, BUILTIN_FPS_KEY, FPS_MIN, FPS_MAX, fpsKeyFor, readPetFps, petFpsFor, migratePetFps, IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, readIdleDelay, PET_SCALE_MIN, PET_SCALE_MAX, PET_SCALE_STEP, readPetScale, FOLLOW_UP_CHOICES, readFollowUp, readBrowseKind } = require('./main/settings');
 const { overrideFps, DEFAULT_FPS } = require('./shared/sheet-timing');
 const { createSettingsWindow } = require('./main/settings-window');
 const { createLiveService } = require('./main/live-service');
@@ -630,6 +630,7 @@ function settingsState() {
     petScaleRange: [PET_SCALE_MIN, PET_SCALE_MAX, PET_SCALE_STEP],
     followUp: settings.followUp,
     browseView: settings.browseView,
+    browseKind: settings.browseKind,
     pollChoices: POLL_CHOICES,
     gazeRange: [GAZE_MIN, GAZE_MAX],
     section: settings.section,
@@ -728,8 +729,10 @@ function updateSettings(patch) {
     next.followUp = readFollowUp(patch.followUp);
     send('settings', { followUp: next.followUp });
   }
-  // The Browse view (#163) is a remembered UI choice: saved, nothing else happens.
+  // The Browse view (#163) is a remembered UI choice: saved, nothing else happens. The kind filter
+  // is remembered the same way; only the four offered values count.
   if (patch.browseView === 'list' || patch.browseView === 'grid') next.browseView = patch.browseView;
+  if ('browseKind' in patch) next.browseKind = readBrowseKind(patch.browseKind);
   // The theme (#19) applies at once, to both windows, without a restart.
   if ('theme' in patch && theme.CHOICES.includes(patch.theme) && patch.theme !== next.theme) {
     next.theme = patch.theme;

@@ -179,6 +179,7 @@
       if (browse) browse.refreshInstalled();
     }
     if (typeof next.browseView === 'string') state.browseView = next.browseView;
+    if (typeof next.browseKind === 'string') state.browseKind = next.browseKind;
     if (next.petFps && typeof next.petFps === 'object') {
       state.petFps = { ...next.petFps };
     }
@@ -579,8 +580,10 @@
         installed: () => (state.pets || []).map((p) => p.key).filter(Boolean),
         usePet: (key) => { state.pet = key; update({ pet: key }); },
         onInstalled: (pets) => { renderPets(pets, state.pet); },
+        onKind: (kind) => { state.browseKind = kind; api.update({ browseKind: kind }); },
       });
       browse.setView(state.browseView || 'list');
+      browse.setKind(state.browseKind || '');
     }
     if (browse) browse.setOpen(browsing);
   }
@@ -594,7 +597,8 @@
       petSubtab(petSubtabs[Math.max(0, Math.min(petSubtabs.length - 1, i + d))], true);
     });
   });
-  // View switch inside Browse; the choice is remembered.
+  // View switch inside Browse; the choice is remembered. The kind filter saves its own choice
+  // through browse's onKind (see src/settings/browse.js).
   $('browse-view').querySelectorAll('[role="radio"]').forEach((b) => b.addEventListener('click', () => {
     if (!browse) return;
     browse.setView(b.dataset.view);

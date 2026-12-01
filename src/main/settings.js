@@ -38,6 +38,10 @@ const followUp = require('../shared/follow-up');
 //   Anything else reads as 'queue'. See src/shared/follow-up.js.
 // browseView: the Browse tab's view (#163), 'list' (the default) or 'grid'. Remembered, per the
 //   owner's decision; anything else reads as 'list'.
+// browseKind: the Browse tab's kind filter (#163): '' (All kinds, the default), 'character',
+//   'creature' or 'object'. Remembered; anything else reads as ''.
+const BROWSE_KINDS = ['', 'character', 'creature', 'object'];
+function readBrowseKind(v) { return BROWSE_KINDS.includes(v) ? v : ''; }
 const SECTIONS = ['general', 'pets', 'cards', 'keyboard', 'service', 'about'];
 // Panes this chain removed or renamed, and where an old saved section goes instead (#16). The
 // Appearance pane merged into General, and "Live data" is now "Connection" (same id, `service`).
@@ -71,6 +75,7 @@ const DEFAULTS = {
   petScale: PET_SCALE_DEFAULT,
   followUp: followUp.DEFAULT,
   browseView: 'list',
+  browseKind: '',
 };
 const MAX_BYTES = 64 * 1024; // room for 200 per-pet frame rates with long names (#130)
 const MIN_W = 560;
@@ -200,6 +205,7 @@ function readSettings(file) {
       petScale: readPetScale(raw.petScale),
       followUp: followUp.read(raw.followUp),
       browseView: raw.browseView === 'grid' ? 'grid' : 'list',
+      browseKind: readBrowseKind(raw.browseKind),
     };
   } catch {
     return structuredClone(DEFAULTS);
@@ -229,6 +235,7 @@ function writeSettings(file, settings) {
       petScale: readPetScale(settings.petScale),
       followUp: followUp.read(settings.followUp),
       browseView: settings.browseView === 'grid' ? 'grid' : 'list',
+      browseKind: readBrowseKind(settings.browseKind),
     };
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(out, null, 2));
@@ -245,5 +252,6 @@ module.exports = {
   IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, IDLE_DELAY_DEFAULT, readIdleDelay,
   PET_SCALE_MIN, PET_SCALE_MAX, PET_SCALE_STEP, PET_SCALE_DEFAULT, readPetScale,
   FOLLOW_UP_CHOICES: followUp.CHOICES, readFollowUp: followUp.read,
+  BROWSE_KINDS, readBrowseKind,
   readSettings, writeSettings,
 };

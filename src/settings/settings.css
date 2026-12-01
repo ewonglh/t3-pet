@@ -195,9 +195,35 @@ input[type="range"] { width: 200px; accent-color: var(--primary); }
 #ps-installed[hidden], #ps-browse[hidden] { display: none; }
 
 .browse { display: flex; flex-direction: column; gap: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--card) 70%, transparent); padding: var(--space-3); }
-.browse-bar { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.browse-bar .pets-search { flex: 1 1 220px; }
+/* The Browse toolbar is one slim row (#163): search stretching to fill, the kind select, the
+   List/Grid toggle. It must never wrap at the settings window's normal width, so the search is the
+   only flexible piece and the other two are fixed. Every control in it is exactly 32 px. */
+.browse-bar { display: flex; align-items: center; gap: var(--space-2); flex-wrap: nowrap; }
+.browse-bar .pets-search { box-sizing: border-box; flex: 1 1 auto; min-width: 0; height: 32px; padding: 0 var(--space-2); }
+/* The 2 px segmented frame and its buttons are sized to match the 32 px fields beside them. */
+.browse-bar .seg { box-sizing: border-box; height: 32px; padding: 2px; }
+.browse-bar .seg button { box-sizing: border-box; display: grid; place-items: center; height: 100%; padding: 0 9px; }
+/* The search is a soft filled field, not an outlined one, and matches the select and toggle: 32 px. */
+.browse-search { border-color: transparent; }
+.browse-search:hover { background: var(--control-surface-hover); }
+.browse-search:focus-within { border-color: transparent; background: var(--control-surface); }
+/* The kind filter: a native select, themed to sit beside the segmented controls. color-scheme makes
+   the open list follow the theme (the token sheets set it on :root and [data-theme]). */
+.browse-kind {
+  flex: none; height: 32px; margin: 0; padding: 0 26px 0 var(--space-2); min-width: 108px;
+  font: var(--weight-medium) var(--text-sm)/1 var(--font-sans); color: var(--foreground);
+  border: 1px solid transparent; border-radius: var(--radius-md); background: var(--control-surface);
+  cursor: pointer; appearance: none; -webkit-appearance: none;
+  text-overflow: ellipsis;
+  /* The chevron: a tiny inline SVG, in the muted ink, 8 px from the right. */
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888888' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 8px center; background-size: 12px 12px;
+}
+.browse-kind:hover { background-color: var(--control-surface-hover); }
+.browse-kind:focus-visible { box-shadow: var(--focus-ring); }
+.browse-kind option { background: var(--card); color: var(--foreground); }
 .browse-note { margin: 0; }
+.browse-note[hidden] { display: none; }
 .browse-body { display: flex; gap: var(--space-3); align-items: stretch; min-height: 0; }
 .browse-list { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .browse-scroll { position: relative; overflow-y: auto; height: 320px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--control-surface); }
@@ -254,6 +280,23 @@ input[type="range"] { width: 200px; accent-color: var(--primary); }
 .browse-status[data-tone="ok"] { color: var(--success-foreground); }
 .browse-status[data-tone="error"] { color: var(--error-foreground); }
 .browse-status[data-tone="warn"] { color: var(--waiting-foreground); }
+/* The footer under the list (#163): count and age, then Refresh and Clear cache as quiet links.
+   It wraps rather than overflowing when the window is narrow. */
+.browse-foot { display: flex; align-items: center; gap: var(--space-2) var(--space-3); flex-wrap: wrap;
+  min-height: 1.4em; font-size: var(--text-sm); color: var(--muted-foreground); }
+.browse-actions { display: inline-flex; align-items: center; gap: var(--space-1) var(--space-3); flex-wrap: wrap; }
+.browse-count:empty, .browse-actions [hidden] { display: none; }
+.browse-link { all: unset; cursor: pointer; color: var(--primary); border-radius: var(--radius-sm); }
+.browse-link:hover { text-decoration: underline; }
+.browse-link:focus-visible { box-shadow: var(--focus-ring); }
+/* No matches: one line where the list was (#163). It replaces the scroll boxes, which keep their
+   own `hidden` for the view switch. */
+.browse-list[data-empty="true"] .browse-scroll { display: none; }
+.browse-empty { align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
+.browse-empty__clear { all: unset; cursor: pointer; color: var(--primary); border-radius: var(--radius-sm); }
+.browse-empty__clear:hover { text-decoration: underline; }
+.browse-empty__clear:focus-visible { box-shadow: var(--focus-ring); }
+.browse-empty__clear[hidden] { display: none; }
 .browse-fine { margin: 0; font-size: var(--text-xs); color: var(--muted-foreground); }
 .browse-fine a { color: inherit; }
 @media (max-width: 760px) { .browse-body { flex-direction: column; } .browse-detail { width: auto; } }

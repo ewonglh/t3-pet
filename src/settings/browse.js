@@ -22,10 +22,11 @@
   const TILE_H = 122;           // grid row height (64 px thumb + names + gaps), px
   const TILE_W = 116;           // grid tile width incl. gap, px
 
-  const KIND_LABEL = { '': 'All', character: 'Character', creature: 'Creature', object: 'Object' };
+  const KIND_LABEL = { '': 'All kinds', character: 'Character', creature: 'Creature', object: 'Object' };
 
-  // deps: { api: settingsAPI, mount, rowRoot, gridRoot, installed(): pet keys, usePet(key),
-  //         onInstalled(pets): after an install refreshed the list, takedown() }
+  // deps: { api: settingsAPI, mount, installed(): pet keys, usePet(key),
+  //         onInstalled(pets): after an install refreshed the list,
+  //         onKind(kind): the remembered kind filter, saved by the caller}
   function create(deps) {
     const api = deps.api;
     const $ = (id) => deps.mount.querySelector('#' + id);
@@ -35,11 +36,14 @@
     let selected = null;           // the pet shown in the detail panel
     let view = 'list';             // 'list' | 'grid', remembered by the caller
     let loading = false;
-    let query = '', kind = '';
+    let query = '', kind = '';     // kind '' is All kinds; otherwise one of P.KINDS
     let shown = pets;              // the filtered list the list/grid draws
+    let updatedAt = 0;             // when the saved catalogue was fetched, ms (0: not known)
+    let cacheSize = '';            // "34 MB" for the footer, or '' when main cannot say
 
     const statusEl = $('browse-status');
     const detail = $('browse-detail');
+    const listWrap = $('browse-list');
     const listScroll = $('browse-scroll');
     const gridScroll = $('browse-grid-scroll');
     const installBtn = $('browse-install');
@@ -59,13 +63,29 @@
       statusEl.dataset.tone = tone || '';
     }
 
-    // The count line, after a load or a filter change: "5,413 pets on Petdex" when nothing is
-    // filtered out, "37 of 5,413 pets" when a search or a kind hides some.
-    function countStatus(tone) {
+    // The footer's count, after a load or a filter change: "5,413 pets" when nothing is filtered
+    // out, "37 of 5,413 pets" when a search or a kind hides some, then the catalogue's age. The
+    // Refresh and Clear cache buttons follow it in the markup (owner decision, #163).
+    function countText() {
+      const total = pets.length.toLocaleString('en-GB');
+      const many = shown.length === pets.length ? total + ' pets' : shown.length.toLocaleString('en-GB') + ' of ' + total + ' pets';
+      return many + (updatedAt ? ' · updated ' + timeAgo(updatedAt) : '');
+    }
+    function countStatus() {
       if (!pets.length) return;
-      setStatus(shown.length === pets.length
-        ? pets.length.toLocaleString('en-GB') + ' pets on Petdex'
-        : shown.length.toLocaleString('en-GB') + ' of ' + pets.length.toLocaleString('en-GB') + ' pets', tone);
+      $('browse-count').textContent = countText();
+      $('browse-cache').textContent = cacheSize ? 'Clear cache (' + cacheSize + ')' : 'Clear cache';
+    }
+    // "2 h ago": coarse on purpose — the footer is a hint, not a clock, and a minute-accurate
+    // label would mean a timer, which Browse must not run while it is closed.
+    function timeAgo(ms) {
+      const mins = Math.max(0, Math.round((Date.now() - ms) / 60000));
+      if (mins < 1) return 'just now';
+      if (mins < 60) return mins + ' min ago';
+      const hours = Math.round(mins / 60);
+      if (hours < 24) return hours + ' h ago';
+      const days = Math.round(hours / 24);
+      return days === 1 ? 'yesterday' : days + ' days ago';
     }
 
     function filter() { shown = P.filterPets(pets, query, kind); }
@@ -289,22 +309,49 @@
         return;
       }
       pets = res.pets || [];
+      updatedAt = Number.isFinite(res.updatedAt) ? res.updatedAt : 0;
+      cacheSize = typeof res.cacheSize === 'string' ? res.cacheSize : '';
       filter();
       installed = new Set(deps.installed().filter(Boolean));
-      // A stale list is still the whole list; say so plainly, and keep the count above it honest.
+      // A stale list is still the whole list; say so plainly. The footer keeps the count and age.
       if (res.stale) setStatus('Showing the saved list. Petdex could not be reached.', 'warn');
-      else countStatus('');
+      else setStatus('');
       lastCols = view === 'grid' ? cols() : lastCols;
       resetScroll();
       repaint();
       pump();
+    }
+    // The empty state is one line: the query in curly quotes, then a link button that clears the
+    // search and keeps the kind (owner decision, #163). Built with textContent: a query is the
+    // user's own typing and must never be read as markup.
+    function renderEmpty() {
+      const box = $('browse-empty');
+      const searching = !!query;
+      const none = pets.length > 0 && shown.length === 0;
+      box.hidden = !none;
+      if (!none) return;
+      const words = document.createElement('span');
+      words.className = 'browse-empty__text';
+      words.textContent = searching ? 'No pets match ‘' + query + '’' : 'No pets match this kind';
+      const clear = document.createElement('button');
+      clear.type = 'button';
+      clear.className = 'browse-empty__clear';
+      clear.id = 'browse-empty-clear';
+      clear.textContent = 'Clear search';
+      clear.hidden = !searching;
+      clear.addEventListener('click', () => { $('browse-q').value = ''; query = ''; onQuery(); $('browse-q').focus(); });
+      box.replaceChildren(words, clear);
     }
     function repaint() {
       // While Browse is closed its rows are not on screen: an installed-list change is only recorded,
       // and setOpen paints it when the tab is next shown (#163: no work while closed).
       if (!open) return;
       if (view === 'list') vlist.refresh(true); else { lastCols = cols(); grid.refresh(true); }
-      $('browse-empty').hidden = !(pets.length && shown.length === 0);
+      // The scroll boxes are the list; with no rows they step aside for the empty line. An
+      // attribute, not their own `hidden`, because setView owns that.
+      listWrap.dataset.empty = String(shown.length === 0);
+      renderEmpty();
+      countStatus();
     }
     function refreshInstalled() {
       installed = new Set(deps.installed().filter(Boolean));
@@ -327,7 +374,7 @@
         // Browse came back to a pet that was already chosen: the detail is still up, so bring its
         // animation back (stopping it is what closing the tab did).
         else if (selected) select(selected, { keepScroll: true });
-        else { countStatus(''); repaint(); pump(); }
+        else { repaint(); pump(); }
       } else {
         stopPreview();
         dropQueue(); // drop queued thumbnail work; running decodes finish and are ignored
@@ -349,28 +396,33 @@
     }
 
     // ---- controls -------------------------------------------------------------------------------
+    // One path for a new search or kind: refilter, back to the top, repaint (which also rewrites the
+    // footer and the empty state). The kind's own handler and the search's both call it, so the two
+    // can never drift apart (the "asdd + Creature" report; see test/petdex.test.js).
     function onQuery() {
       filter(); resetScroll(); repaint();
       $('browse-q-clear').hidden = !query;
-      countStatus('');
     }
     $('browse-q').addEventListener('input', (e) => { query = e.target.value; onQuery(); });
     $('browse-q').addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && e.target.value) { e.preventDefault(); e.stopPropagation(); e.target.value = ''; query = ''; onQuery(); }
     });
     $('browse-q-clear').addEventListener('click', () => { $('browse-q').value = ''; query = ''; onQuery(); $('browse-q').focus(); });
-    $('browse-kind').querySelectorAll('[role="radio"]').forEach((b) => b.addEventListener('click', () => {
-      $('browse-kind').querySelectorAll('[role="radio"]').forEach((o) => o.setAttribute('aria-checked', String(o === b)));
-      kind = b.dataset.kind || '';
-      filter(); resetScroll(); repaint(); countStatus('');
-    }));
+    // The kind filter is a native select (#163): keyboard and screen-reader behaviour come for free,
+    // and its open list follows the theme through color-scheme in settings.css.
+    $('browse-kind').addEventListener('change', (e) => {
+      kind = P.KINDS.includes(e.target.value) ? e.target.value : '';
+      if (deps.onKind) deps.onKind(kind);
+      onQuery();
+    });
     $('browse-refresh').addEventListener('click', () => load(true));
-    $('browse-clear-cache').addEventListener('click', async () => {
+    $('browse-cache').addEventListener('click', async () => {
       const res = await api.browseClearCache();
       thumbCache.clear();
       // Every tile on screen asks for its thumbnail again: the next look re-downloads and re-decodes
       // it, which is exactly what "Clear cache" should cost.
       document.querySelectorAll('img.btile__img').forEach((img) => { img.removeAttribute('src'); img.dataset.slug = ''; });
+      cacheSize = ''; // the cache is empty now; main answers with a fresh size on the next load
       setStatus(res && res.ok ? 'Cache cleared.' : 'The cache could not be cleared.', res && res.ok ? 'ok' : 'error');
       repaint();
       pump();
@@ -424,6 +476,9 @@
       resizeTimer = setTimeout(() => { const c = cols(); if (c !== lastCols) { lastCols = c; grid.refresh(true); pump(); } }, 150);
     });
 
+    // The Grid-downloads note is shown only while Grid is the view (owner decision, #163).
+    function syncNote() { $('browse-note').hidden = view !== 'grid'; }
+
     return {
       setOpen,
       refreshInstalled,
@@ -431,17 +486,26 @@
         const next = v === 'grid' ? 'grid' : 'list';
         if (next === view) { // still sync the buttons: the remembered choice may have just arrived
           $('browse-view').querySelectorAll('[role="radio"]').forEach((o) => o.setAttribute('aria-checked', String(o.dataset.view === view)));
+          syncNote();
           return;
         }
         view = next;
         $('browse-scroll').hidden = view !== 'list';
         $('browse-grid-scroll').hidden = view !== 'grid';
         $('browse-view').querySelectorAll('[role="radio"]').forEach((o) => o.setAttribute('aria-checked', String(o.dataset.view === view)));
+        syncNote();
         if (view !== 'grid') dropQueue(); // no tiles on screen: nothing to download for them
         lastCols = view === 'grid' ? cols() : lastCols;
         if (open) { repaint(); pump(); }
       },
+      // The remembered kind (owner decision, #163): applied before the first load, so the first
+      // paint is already filtered. The search box is never remembered and starts empty.
+      setKind(v) {
+        kind = P.KINDS.includes(v) ? v : '';
+        $('browse-kind').value = kind;
+      },
       view: () => view,
+      kind: () => kind,
     };
   }
   return create;

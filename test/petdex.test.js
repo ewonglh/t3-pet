@@ -158,6 +158,65 @@ test('filterPets returns the same list when unfiltered (no copy churn)', () => {
   assert.equal(petdex.filterPets(list, '', null), list);
 });
 
+// The owner's report (#163): "asdd" typed with Creature chosen still showed Character pets. The
+// filter itself is right; these pin the exact behaviour the Browse select relies on, so a wiring
+// slip shows up as a failing test rather than as a list that ignores the kind.
+test('filterPets with a query that matches nothing, plus a kind, is empty', () => {
+  for (const kind of petdex.KINDS) {
+    assert.deepEqual(petdex.filterPets(list, 'asdd', kind), [], kind);
+  }
+  assert.deepEqual(petdex.filterPets(list, 'asdd', 'creature'), []);
+});
+
+test('filterPets by kind alone returns only that kind, and every pet once', () => {
+  const byKind = petdex.KINDS.map((k) => petdex.filterPets(list, '', k).map((p) => p.slug));
+  assert.deepEqual(byKind, [['mecha'], ['boba'], []]);
+  // 'other' (a kind Petdex does not have) is never returned for one of the three choices.
+  for (const pets of byKind) for (const slug of pets) assert.equal(['boba', 'mecha'].includes(slug), true);
+});
+
+// The native select's values must be exactly KINDS from src/shared/petdex.js, in order, plus '' for
+// All kinds. Read from the markup itself, so a hand-typed option cannot drift.
+test('the Browse kind select offers All kinds and exactly KINDS, in order', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'settings', 'index.html'), 'utf8');
+  const sel = /<select[^>]*id="browse-kind"[\s\S]*?<\/select>/.exec(html);
+  assert.ok(sel, 'the kind select is in the settings page');
+  const values = [...sel[0].matchAll(/<option value="([^"]*)"/g)].map((m) => m[1]);
+  assert.deepEqual(values, ['', ...petdex.KINDS]);
+});
+
+test('formatCacheSize words a cache size for the footer', () => {
+  assert.equal(petdex.formatCacheSize(0), '');
+  assert.equal(petdex.formatCacheSize(NaN), '');
+  assert.equal(petdex.formatCacheSize(-5), '');
+  assert.equal(petdex.formatCacheSize(34 * 1024 * 1024), '34 MB');
+  assert.equal(petdex.formatCacheSize(10.4 * 1024 * 1024), '10 MB');
+  assert.equal(petdex.formatCacheSize(1.5 * 1024 * 1024), '1.5 MB');
+  assert.equal(petdex.formatCacheSize(4 * 1024), '4 KB');
+  assert.equal(petdex.formatCacheSize(300), '1 KB'); // never "0 KB" for a cache with something in it
+});
+
+// The remembered kind (#163) is stored beside the view, and reads back as one of the four offered
+// values only; anything else, or nothing at all, is All kinds.
+test('browseKind is remembered and only the four offered values survive a read', () => {
+  const { readSettings, writeSettings, DEFAULTS, readBrowseKind } = require('../src/main/settings');
+  assert.equal(DEFAULTS.browseKind, '');
+  for (const k of ['', 'character', 'creature', 'object']) assert.equal(readBrowseKind(k), k);
+  for (const bad of ['Character', 'other', null, undefined, 7, {}]) assert.equal(readBrowseKind(bad), '', String(bad));
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 't3pet-browse-'));
+  const file = path.join(d, 'settings.json');
+  try {
+    assert.equal(readSettings(file).browseKind, '', 'no file: All kinds');
+    assert.equal(writeSettings(file, { browseKind: 'creature' }), true);
+    assert.equal(readSettings(file).browseKind, 'creature');
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).browseKind, 'creature');
+    fs.writeFileSync(file, JSON.stringify({ browseKind: 'bogus' }));
+    assert.equal(readSettings(file).browseKind, '', 'an unknown kind reads as All kinds');
+    assert.equal(writeSettings(file, { browseKind: 'bogus' }), true);
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).browseKind, '', 'a bad value is never written');
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
 // ---- cache eviction -----------------------------------------------------------------------------
 test('planEviction deletes least-recently-used first until under the cap', () => {
   const files = [
@@ -315,6 +374,25 @@ test('install replaces an existing pet only after the new one passes the checks'
 });
 
 // ---- catalogue cache: TTL and one fetch at a time -----------------------------------------------
+test('cacheBytes counts the catalogue and thumbnails, and zero before there is a cache', async () => {
+  const cacheDir = mktmp('t3pet-cache-');
+  const petsDir = mktmp('t3pet-pets-');
+  try {
+    const { fakeFetch } = makeFetch();
+    const pd = createPetdex({ fetchImpl: fakeFetch, cacheDir, petsDir });
+    assert.equal(pd.cacheBytes(), 0, 'nothing cached yet');
+    await pd.getCatalogue();
+    const withCatalogue = pd.cacheBytes();
+    assert.ok(withCatalogue > 0, 'the catalogue file counts');
+    // A thumbnail written to the cache adds its own bytes to the same total.
+    const png = 'data:image/png;base64,' + Buffer.from('x'.repeat(400)).toString('base64');
+    await pd.putThumbnail('boba', png);
+    assert.ok(pd.cacheBytes() > withCatalogue, 'thumbnails count too');
+    pd.clearCache();
+    assert.equal(pd.cacheBytes(), 0, 'a cleared cache is nothing');
+  } finally { rm(cacheDir); rm(petsDir); }
+});
+
 test('getCatalogue fetches once, serves from memory within the TTL, refetches after', async () => {
   const cacheDir = mktmp('t3pet-cache-');
   const petsDir = mktmp('t3pet-pets-');
@@ -324,9 +402,12 @@ test('getCatalogue fetches once, serves from memory within the TTL, refetches af
     const pd = createPetdex({ fetchImpl: base.fakeFetch, now: () => clock, cacheDir, petsDir });
     const a = await pd.getCatalogue();
     assert.equal(a.ok, true);
+    // The footer's "updated …" comes from this: the time the list it holds was fetched.
+    assert.equal(a.updatedAt, 1_000_000);
     const fetchedAfterFirst = base.calls.total;
     const b = await pd.getCatalogue();
     assert.equal(base.calls.total, fetchedAfterFirst, 'served from memory, no new fetch');
+    assert.equal(b.updatedAt, 1_000_000, 'a served list keeps the age it was fetched at');
     clock += 25 * 60 * 60 * 1000; // past the day
     await pd.getCatalogue();
     assert.ok(base.calls.total > fetchedAfterFirst, 'refetched after the TTL');

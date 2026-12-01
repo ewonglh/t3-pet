@@ -160,7 +160,12 @@ function createSettingsWindow(hooks) {
   const pd = () => hooks.petdex || null;
   ipcMain.handle('settings:browse-catalogue', (e, force) => {
     const p = pd(); if (!channelFor(e.sender) || !p) return { ok: false, reason: 'Browse is not available.' };
-    return p.getCatalogue({ force: force === true });
+    const res = p.getCatalogue({ force: force === true });
+    // Never a promise: wait for it, then add the cache size for the footer's "Clear cache (34 MB)".
+    return Promise.resolve(res).then((r) => {
+      if (r && r.ok && typeof p.cacheBytes === 'function') r.cacheSize = petdexShared.formatCacheSize(p.cacheBytes());
+      return r;
+    });
   });
   // The animated preview of one pet: the sheet bytes as a data URL, held in memory only.
   ipcMain.handle('settings:browse-sheet', (e, slug) => {
