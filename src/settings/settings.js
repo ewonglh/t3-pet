@@ -22,6 +22,11 @@
     });
     if (focus) tab.focus();
     const id = tab.id.replace(/^t-/, '');
+    // Leaving the Pet pane puts its sub-tabs back to Installed, so the next visit starts where a
+    // fresh one would rather than on the last Browse view.
+    if (id !== 'pets' && document.getElementById('st-browse').getAttribute('aria-selected') === 'true') {
+      petSubtab(document.getElementById('st-installed'), false);
+    }
     // Browse talks to the network only while it is the open tab in the open pane (#163): leaving
     // the Pet pane (or the window closing) stops it.
     if (browse) browse.setOpen(id === 'pets' && $('st-browse').getAttribute('aria-selected') === 'true');

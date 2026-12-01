@@ -26,6 +26,8 @@
       if (sizer) return;
       sizer = document.createElement('div');
       sizer.className = 'vlist';
+      // The sizer is only a height spacer; the rows inside carry the listbox's options.
+      sizer.setAttribute('role', 'presentation');
       viewport.appendChild(sizer);
     }
 
@@ -41,7 +43,7 @@
       if (e < s) e = s;
       if (!force && s === start && e === end) return;
       start = s; end = e;
-      sizer.style.height = (renderAll ? n * height : n * height) + 'px';
+      sizer.style.height = (n * height) + 'px';
       const want = e - s;
       while (pool.length < want) {
         const el = opts.create();
@@ -56,7 +58,7 @@
         if (i >= want) { el.hidden = true; continue; }
         const index = s + i;
         el.hidden = false;
-        el.style.transform = 'translateY(' + (renderAll ? index * height : index * height) + 'px)';
+        el.style.transform = 'translateY(' + (index * height) + 'px)';
         el.dataset.index = String(index);
         opts.update(el, index);
       }

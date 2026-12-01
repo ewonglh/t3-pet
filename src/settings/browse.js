@@ -21,7 +21,6 @@
   const ROW_H = 44;             // list row height, px
   const TILE_H = 122;           // grid row height (64 px thumb + names + gaps), px
   const TILE_W = 116;           // grid tile width incl. gap, px
-  const PREVIEW_FPS = 8;        // the Petdex default frame rate
 
   const KIND_LABEL = { '': 'All', character: 'Character', creature: 'Creature', object: 'Object' };
 
@@ -60,7 +59,23 @@
       statusEl.dataset.tone = tone || '';
     }
 
+    // The count line, after a load or a filter change: "5,413 pets on Petdex" when nothing is
+    // filtered out, "37 of 5,413 pets" when a search or a kind hides some.
+    function countStatus(tone) {
+      if (!pets.length) return;
+      setStatus(shown.length === pets.length
+        ? pets.length.toLocaleString('en-GB') + ' pets on Petdex'
+        : shown.length.toLocaleString('en-GB') + ' of ' + pets.length.toLocaleString('en-GB') + ' pets', tone);
+    }
+
     function filter() { shown = P.filterPets(pets, query, kind); }
+
+    // A new search or kind starts the list at the top; otherwise the viewport stays where it was,
+    // halfway down a list that no longer has that many rows.
+    function resetScroll() {
+      listScroll.scrollTop = 0;
+      gridScroll.scrollTop = 0;
+    }
 
     // ---- the list view (virtualised) ------------------------------------------------------------
     const vlist = V.create({
@@ -69,6 +84,8 @@
       create() {
         const b = document.createElement('button');
         b.type = 'button'; b.className = 'brow';
+        b.setAttribute('role', 'option');
+        b.setAttribute('aria-selected', 'false');
         const name = document.createElement('span'); name.className = 'brow__name';
         const by = document.createElement('span'); by.className = 'brow__by';
         const kd = document.createElement('span'); kd.className = 'brow__kind';
@@ -84,6 +101,7 @@
         el.querySelector('.brow__kind').textContent = p ? KIND_LABEL[p.kind] || p.kind : '';
         el.classList.toggle('is-selected', !!p && p.slug === selected);
         el.classList.toggle('is-installed', !!p && installed.has(p.slug));
+        el.setAttribute('aria-selected', String(!!p && p.slug === selected));
       },
     });
 
@@ -109,6 +127,8 @@
           for (let i = 0; i < c; i++) {
             const t = document.createElement('button');
             t.type = 'button'; t.className = 'btile';
+            t.setAttribute('role', 'option');
+            t.setAttribute('aria-selected', 'false');
             const img = document.createElement('img'); img.className = 'btile__img'; img.alt = ''; img.decoding = 'async';
             const name = document.createElement('span'); name.className = 'btile__name';
             t.append(img, name);
@@ -122,6 +142,7 @@
           if (!p) { t.hidden = true; continue; }
           t.hidden = false;
           t.dataset.slug = p.slug;
+          t.setAttribute('aria-selected', String(p.slug === selected));
           t.querySelector('.btile__name').textContent = p.name;
           t.classList.toggle('is-selected', p.slug === selected);
           t.classList.toggle('is-installed', installed.has(p.slug));
@@ -134,40 +155,72 @@
     });
 
     // ---- thumbnails: queue of 4, decode in this process, then drop the sheet ---------------------
+    // The map is capped: a full scroll through the grid would otherwise keep every 64 px PNG it
+    // ever drew (a few MB in all), and the disk cache is what makes a second look cheap anyway.
+    const THUMB_KEEP = 600;
+    function rememberThumb(slug, png) {
+      thumbCache.set(slug, png);
+      if (thumbCache.size > THUMB_KEEP) {
+        const oldest = thumbCache.keys().next().value; // Map keeps insertion order
+        thumbCache.delete(oldest);
+      }
+    }
     function queueThumb(slug) {
       if (pending.has(slug) || thumbCache.has(slug)) return;
       pending.add(slug);
       queue.push(slug);
       pump();
     }
+    // Every queued item passes through `pending`, so dropping the queue on close has to let those
+    // slugs go too: otherwise they are never queued again and their tiles stay blank for good.
+    function dropQueue() {
+      for (const slug of queue) pending.delete(slug);
+      queue.length = 0;
+    }
     function pump() {
       while (running < THUMB_CONCURRENT && queue.length && open && !paused && view === 'grid') {
         const slug = queue.shift();
         running += 1;
-        makeThumb(slug).finally(() => { running -= 1; pending.delete(slug); pump(); });
+        makeThumb(slug).catch(() => {}).finally(() => { running -= 1; pending.delete(slug); pump(); });
       }
+    }
+    // A data URL to a Blob without fetch(): the page's CSP keeps connect-src on 'self', and a
+    // data: URL is not 'self'. This is a plain decode of bytes already in memory.
+    function dataUrlToBlob(dataUrl) {
+      const comma = dataUrl.indexOf(',');
+      const bin = atob(dataUrl.slice(comma + 1));
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new Blob([bytes], { type: dataUrl.slice(5, comma).split(';')[0] });
     }
     async function makeThumb(slug) {
       if (!open) return;
       const stored = await api.browseThumbGet(slug);
-      if (stored) { thumbCache.set(slug, stored); paintThumb(slug, stored); return; }
+      if (stored) { rememberThumb(slug, stored); paintThumb(slug, stored); return; }
       const res = await api.browseSheet(slug);
       if (!res || !res.ok || !open) return;
-      // Decode through an <img> (img-src allows data:) rather than fetch: the page's CSP keeps
-      // connect-src on 'self'. Drawing a data: image does not taint the canvas.
-      const img = new Image();
-      img.decoding = 'async';
+      // Decode ONE FRAME, cropped and scaled, in a single step. createImageBitmap() takes the crop
+      // rectangle and the output size together, so the full 1536x1872 sheet is never decoded: an
+      // <img> plus a canvas copy decodes the whole thing (about 11 MB a sheet) and Chromium keeps
+      // those decoded images, which put the Grid view about 170 MB over the settings baseline.
+      // (The spike confirmed createImageBitmap in this renderer; nativeImage cannot do WebP.)
+      let bmp = null;
       try {
-        await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = reject; img.src = res.dataUrl; });
-        const w = 64, h = Math.max(1, Math.round(64 * (208 / 192)));
-        const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-        cv.getContext('2d').drawImage(img, 0, 0, 192, 208, 0, 0, w, h); // first frame of row 0
+        const blob = dataUrlToBlob(res.dataUrl);
+        const iw = res.width || 1536, ih = res.height || 1872;
+        // The usual sheet is 1536x1872: eight 192x208 frames across. A rotated one is 1872x1536.
+        const upright = iw >= 1536 && ih >= 1872;
+        const fw = upright ? 192 : 208, fh = upright ? 208 : 192;
+        bmp = await createImageBitmap(blob, 0, 0, fw, fh, { resizeWidth: 64, resizeHeight: 69, resizeQuality: 'pixelated' });
+        const cv = document.createElement('canvas'); cv.width = 64; cv.height = 69;
+        cv.getContext('2d').drawImage(bmp, 0, 0);
+        bmp.close(); bmp = null;
         const png = cv.toDataURL('image/png');
-        thumbCache.set(slug, png);
+        rememberThumb(slug, png);
         paintThumb(slug, png);
         api.browseThumbPut(slug, png); // fire and forget; a refused put only costs a re-decode
       } catch { /* a sheet we cannot decode just keeps its blank tile */ }
-      img.src = ''; // drop the decoded sheet at once
+      if (bmp) bmp.close();
     }
     function paintThumb(slug, png) {
       document.querySelectorAll('img.btile__img[data-slug="' + CSS.escape(slug) + '"]').forEach((img) => {
@@ -177,7 +230,7 @@
 
     // ---- selection and the animated preview ------------------------------------------------------
     let previewSeq = 0;
-    async function select(slug) {
+    async function select(slug, { keepScroll } = {}) {
       if (!slug) return;
       selected = slug;
       const p = pets.find((x) => x.slug === slug);
@@ -192,11 +245,12 @@
       markButtons(p.slug);
       // force: the selected class changed, but the window range usually did not, and paint()
       // would otherwise skip the row updates.
-      vlist.refresh(true); grid.refresh(true);
+      if (!keepScroll) { vlist.refresh(true); grid.refresh(true); }
       const seq = ++previewSeq;
       previewImg.classList.remove('is-anim'); previewImg.removeAttribute('src');
       previewWrap.dataset.state = 'loading';
-      const res = await api.browseSheet(p.slug);
+      let res = null;
+      try { res = await api.browseSheet(p.slug); } catch { res = { ok: false }; }
       if (seq !== previewSeq || !open) return; // a newer selection, or Browse closed while loading
       if (!res || !res.ok) { previewWrap.dataset.state = 'error'; return; }
       previewImg.src = res.dataUrl;
@@ -217,28 +271,38 @@
       loading = true;
       installBtn.disabled = true;
       setStatus(force ? 'Refreshing…' : 'Loading Petdex…');
-      const res = await api.browseCatalogue(force);
-      loading = false;
+      let res = null;
+      try {
+        res = await api.browseCatalogue(force);
+      } catch (e) {
+        // An IPC that never answered counts as "could not be reached", not as a hung "Loading…".
+        res = { ok: false, reason: e && e.message ? e.message : 'error' };
+      } finally {
+        loading = false;
+      }
       installBtn.disabled = false;
       if (!open) return; // the tab closed while we waited; nothing left to paint
       if (!res || !res.ok) {
         setStatus(res && res.reason === 'offline'
           ? 'You are offline. Petdex could not be reached. Pets already installed still work.'
-          : 'Petdex could not be reached (' + ((res && res.reason) || 'error') + ').');
+          : 'Petdex could not be reached (' + ((res && res.reason) || 'error') + ').', 'warn');
         return;
       }
       pets = res.pets || [];
       filter();
       installed = new Set(deps.installed().filter(Boolean));
-      setStatus(res.stale ? 'Showing the saved list. Petdex could not be reached.'
-        : (shown.length === pets.length ? pets.length + ' pets on Petdex' : shown.length + ' of ' + pets.length + ' pets'),
-        res.stale ? 'warn' : '');
+      // A stale list is still the whole list; say so plainly, and keep the count above it honest.
+      if (res.stale) setStatus('Showing the saved list. Petdex could not be reached.', 'warn');
+      else countStatus('');
       lastCols = view === 'grid' ? cols() : lastCols;
-      listScroll.scrollTop = 0; gridScroll.scrollTop = 0;
+      resetScroll();
       repaint();
       pump();
     }
     function repaint() {
+      // While Browse is closed its rows are not on screen: an installed-list change is only recorded,
+      // and setOpen paints it when the tab is next shown (#163: no work while closed).
+      if (!open) return;
       if (view === 'list') vlist.refresh(true); else { lastCols = cols(); grid.refresh(true); }
       $('browse-empty').hidden = !(pets.length && shown.length === 0);
     }
@@ -249,15 +313,24 @@
     }
 
     // ---- open / close (no work, no memory, while closed) ----------------------------------------
+    // Browse fills the Pet pane, so while it is up the shared options below it (Follow, Display,
+    // Gravity, Size, Hover radius) step aside. They are not inside either sub-tab's panel, so nothing
+    // else hides them. (They sit beside `mount`, so document is asked, not the mount.)
+    const optionsGroup = document.getElementById('ps-pet-options');
     function setOpen(on) {
       if (on === open) return;
       open = on;
+      deps.mount.dataset.open = String(on);
+      if (optionsGroup) optionsGroup.hidden = on;
       if (on) {
         if (!pets.length && !loading) load(false);
-        else { setStatus(shown.length + ' pets'); repaint(); pump(); }
+        // Browse came back to a pet that was already chosen: the detail is still up, so bring its
+        // animation back (stopping it is what closing the tab did).
+        else if (selected) select(selected, { keepScroll: true });
+        else { countStatus(''); repaint(); pump(); }
       } else {
         stopPreview();
-        queue.length = 0; // drop queued thumbnail work; running decodes finish and are ignored
+        dropQueue(); // drop queued thumbnail work; running decodes finish and are ignored
       }
     }
     function stopPreview() {
@@ -269,40 +342,56 @@
     }
     // Window hidden or minimised: freeze the preview until it is back (settings.css pauses the
     // animation while the mount says data-paused). Queued thumbnail work is not started either.
-    function setPaused(paused) {
-      deps.mount.dataset.paused = String(!!paused);
+    function setPaused(on) {
+      paused = !!on;
+      deps.mount.dataset.paused = String(paused);
+      if (!paused) pump();
     }
 
     // ---- controls -------------------------------------------------------------------------------
-    $('browse-q').addEventListener('input', (e) => { query = e.target.value; filter(); $('browse-q-clear').hidden = !query; repaint(); setStatus(shown.length === pets.length ? '' : shown.length + ' of ' + pets.length + ' pets'); });
+    function onQuery() {
+      filter(); resetScroll(); repaint();
+      $('browse-q-clear').hidden = !query;
+      countStatus('');
+    }
+    $('browse-q').addEventListener('input', (e) => { query = e.target.value; onQuery(); });
     $('browse-q').addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && e.target.value) { e.preventDefault(); e.stopPropagation(); e.target.value = ''; query = ''; filter(); $('browse-q-clear').hidden = true; repaint(); }
+      if (e.key === 'Escape' && e.target.value) { e.preventDefault(); e.stopPropagation(); e.target.value = ''; query = ''; onQuery(); }
     });
-    $('browse-q-clear').addEventListener('click', () => { $('browse-q').value = ''; query = ''; filter(); $('browse-q-clear').hidden = true; repaint(); $('browse-q').focus(); });
+    $('browse-q-clear').addEventListener('click', () => { $('browse-q').value = ''; query = ''; onQuery(); $('browse-q').focus(); });
     $('browse-kind').querySelectorAll('[role="radio"]').forEach((b) => b.addEventListener('click', () => {
       $('browse-kind').querySelectorAll('[role="radio"]').forEach((o) => o.setAttribute('aria-checked', String(o === b)));
       kind = b.dataset.kind || '';
-      filter(); repaint();
+      filter(); resetScroll(); repaint(); countStatus('');
     }));
     $('browse-refresh').addEventListener('click', () => load(true));
     $('browse-clear-cache').addEventListener('click', async () => {
       const res = await api.browseClearCache();
       thumbCache.clear();
+      // Every tile on screen asks for its thumbnail again: the next look re-downloads and re-decodes
+      // it, which is exactly what "Clear cache" should cost.
       document.querySelectorAll('img.btile__img').forEach((img) => { img.removeAttribute('src'); img.dataset.slug = ''; });
-      setStatus(res && res.ok ? 'Cache cleared.' : 'The cache could not be cleared.');
+      setStatus(res && res.ok ? 'Cache cleared.' : 'The cache could not be cleared.', res && res.ok ? 'ok' : 'error');
+      repaint();
       pump();
     });
     installBtn.addEventListener('click', async () => {
-      if (!selected || installBtn.disabled) return;
+      const slug = selected;
+      if (!slug || installBtn.disabled) return;
       installBtn.disabled = true;
       installBtn.dataset.busy = 'true';
-      const res = await api.browseInstall(selected);
+      let res = null;
+      try {
+        res = await api.browseInstall(slug);
+      } catch (e) {
+        res = { ok: false, reason: e && e.message ? e.message : 'unknown error' };
+      }
       installBtn.disabled = false;
       installBtn.dataset.busy = 'false';
       if (res && res.ok) {
         if (Array.isArray(res.pets)) deps.onInstalled(res.pets);
         refreshInstalled();
-        setStatus('Installed ' + ((res.name && res.name) || selected) + '. Pick it below, or press Use.', 'ok');
+        setStatus('Installed ' + ((res.name && res.name) || slug) + '. Pick it below, or press Use.', 'ok');
       } else {
         setStatus('Could not install that pet: ' + ((res && res.reason) || 'unknown error') + '.', 'error');
       }
@@ -320,9 +409,13 @@
       const next = Math.max(0, Math.min(shown.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)));
       e.preventDefault();
       select(shown[next].slug);
-      (view === 'list' ? vlist : grid).scrollTo(view === 'grid' ? Math.floor(next / lastCols) : next);
+      (view === 'list' ? vlist : grid).scrollTo(view === 'grid' ? Math.floor(next / Math.max(1, lastCols)) : next);
     });
 
+    // The window being hidden or shown freezes and resumes the preview and the thumbnail queue
+    // (#163: no work while hidden). document.visibilityState follows the window here, because the
+    // settings page is shown only by its BrowserWindow. The preview's sheet is kept while paused, so
+    // coming back only resumes the CSS animation; stopping it is what closing or a new choice does.
     document.addEventListener('visibilitychange', () => setPaused(document.hidden));
     let resizeTimer = 0;
     window.addEventListener('resize', () => {
@@ -335,14 +428,19 @@
       setOpen,
       refreshInstalled,
       setView(v) {
-        view = v === 'grid' ? 'grid' : 'list';
+        const next = v === 'grid' ? 'grid' : 'list';
+        if (next === view) { // still sync the buttons: the remembered choice may have just arrived
+          $('browse-view').querySelectorAll('[role="radio"]').forEach((o) => o.setAttribute('aria-checked', String(o.dataset.view === view)));
+          return;
+        }
+        view = next;
         $('browse-scroll').hidden = view !== 'list';
         $('browse-grid-scroll').hidden = view !== 'grid';
         $('browse-view').querySelectorAll('[role="radio"]').forEach((o) => o.setAttribute('aria-checked', String(o.dataset.view === view)));
+        if (view !== 'grid') dropQueue(); // no tiles on screen: nothing to download for them
         lastCols = view === 'grid' ? cols() : lastCols;
         if (open) { repaint(); pump(); }
       },
-      setViewOnly(v) { view = v === 'grid' ? 'grid' : 'list'; }, // before the first paint, no work
       view: () => view,
     };
   }
