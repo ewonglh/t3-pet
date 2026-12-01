@@ -64,5 +64,18 @@
     return { framesPerRow, idleBox };
   }
 
-  return { FRAME_W, FRAME_H, COLS, STANDARD_ROWS, V2_ROWS, ROW_NAMES, rowsForSize, scanSheet };
+  // True when a v2 sheet really holds the 16 look directions in rows 9 and 10 (8 painted frames
+  // each) and can serve as the pet's gaze. Some v2 pets fill those rows with something else; in
+  // the Petdex pets looked at, that was the same art on both rows. So a sheet whose two rows are
+  // identical, column for column, is not used. framesPerRow is from scanSheet; rgba is the sheet.
+  function hasLookRows(rgba, width, rows, framesPerRow) {
+    if (rows !== V2_ROWS || width !== SHEET_W) return false;
+    if (framesPerRow[9] !== COLS || framesPerRow[10] !== COLS) return false;
+    const rowBytes = SHEET_W * 4;
+    const a = 9 * FRAME_H * rowBytes, b = 10 * FRAME_H * rowBytes, n = FRAME_H * rowBytes;
+    for (let i = 0; i < n; i++) if (rgba[a + i] !== rgba[b + i]) return true;
+    return false;
+  }
+
+  return { FRAME_W, FRAME_H, COLS, STANDARD_ROWS, V2_ROWS, ROW_NAMES, rowsForSize, scanSheet, hasLookRows };
 });

@@ -55,3 +55,22 @@ Each frame is the pet with the head and eyes turned that way and the body still.
 - The angle-to-frame choice and the layout live in `src/shared/gaze.js`; `src/main/pets.js` validates the image; `test/gaze.test.js` covers both.
 
 Pip ships gaze frames (`assets/pets/pip/gaze.png`) so the behaviour can be seen without another pet.
+
+## Petdex v2 sheets: the 16 look directions (rows 9 and 10)
+
+A Petdex v2 sheet is 1536 by 2288 px: the nine rows above, then two more of eight frames each. Those two rows are 16 look directions, the pet's head (or, for a pet that turns its whole body, the body) turning round in 16 steps. A v2 pet with no `gazePath` uses them as its gaze, so it looks at the cursor in 16 directions instead of the eight that a gaze image gives. If `gazePath` is set, that image wins and rows 9 and 10 are ignored. Pip is unchanged: it has a nine-row sheet and its own gaze image. Close to the pet, a v2 pet shows its idle frame (row 0, column 0), as a gaze image's centre frame does.
+
+**The order** (found on 01/12/2026; neither Petdex's docs nor its code say; see Evidence). Count the frames 0 to 15, row 9 first (frames 0 to 7), then row 10 (frames 8 to 15). Frame `i` faces `i x 22.5` degrees clockwise from up, as seen on screen:
+
+```
+row 9      0 up    1  2 up-right   3  4 right   5  6 down-right   7
+row 10     8 down  9  10 down-left 11 12 left    13 14 up-left     15
+```
+
+So the cursor above the pet gives frame 0, to its right frame 4, below it frame 8, to its left frame 12; frame 15 is just left of up, which closes the circle. The mapping from the angle to the frame is `ringFrameForAngle` in `src/shared/gaze.js`, with tests in `test/gaze.test.js`.
+
+**How sure.** High for the direction of travel and the four main directions (frames 0, 4, 8 and 12): five of the eight pets looked at agree, and a sixth agrees on up, right and down. Medium for the in-between frames being evenly spaced: they are 22.5 degrees apart by eye, not by measurement. This is a finding from sample pets, not a published format. If Petdex or OpenAI Codex documents these rows and the order differs, change `RING_*` in `src/shared/gaze.js` and its tests.
+
+**Evidence.** I downloaded ten v2 pets from the Petdex catalogue into a temporary folder and cropped each cell of rows 9 and 10 to read it. Pets: `sakiko-pixel-pet`, `ovsyankin`, `ember-3`, `milk-tea-koala` and `club-penguin-blue` all turn the same way: frame 0 looks up, frame 4 is a right-facing profile, frame 8 looks down (facing the viewer), frame 12 is a left-facing profile, and frames 13 to 15 come back up. `club-penguin-blue` turns its whole body: back to the viewer at frame 0, right side on at 4, front at 8, left side on at 12. `cyborg` matches on up, right and down, but its head does not turn left in the second half of row 10. `chime`, `fizz` and `acorn` have the same art on row 9 and row 10, which is not look directions. The Codex pet format was not found in a search, so this was not checked against it.
+
+**Sheets that are not used.** A v2 sheet is used for gaze only when rows 9 and 10 each have eight painted frames and the two rows are not identical (`hasLookRows` in `src/shared/sheet-grid.js`). Some v2 pets fill those rows with other art; of the ten above, three had two identical rows. A sheet that passes can still hold art that is not look directions, and nothing here can tell.
