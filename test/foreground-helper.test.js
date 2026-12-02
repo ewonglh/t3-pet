@@ -248,3 +248,24 @@ test('the one-shot running counts as busy: a read meanwhile is refused', () => {
   m.fallbacks[0]('1,2,3,4');
   assert.deepEqual(got, ['1,2,3,4']);
 });
+
+test('foregroundRect calls back with the line itself, as src/main.js reads it', { skip: process.platform !== 'win32' }, async () => {
+  // Swap child_process.spawn for a fake helper before foreground-window.js takes its copy.
+  const cp = require('node:child_process');
+  const realSpawn = cp.spawn;
+  const child = fakeChild();
+  cp.spawn = () => child;
+  const modPath = require.resolve('../src/main/foreground-window');
+  delete require.cache[modPath];
+  try {
+    const fw = require('../src/main/foreground-window');
+    const got = [];
+    assert.equal(fw.foregroundRect((...args) => got.push(args)), true);
+    child.answer('10,20,300,400');
+    assert.deepEqual(got, [['10,20,300,400']]);
+    fw.stopForegroundHelper();
+  } finally {
+    cp.spawn = realSpawn;
+    delete require.cache[modPath];
+  }
+});

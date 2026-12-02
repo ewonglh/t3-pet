@@ -111,13 +111,13 @@ function getReader() {
   return reader;
 }
 
-// Reads the foreground rectangle and calls back with the line, or null on any failure. The caller
-// parses it with src/shared/display-follow.js parseRect. Never throws. Returns false when a read is
-// already in flight (or the fallback is still running): no callback happens, and the caller missed
-// this poll.
+// Reads the foreground rectangle and calls back cb(line): the line, or null on any failure. The
+// caller parses it with src/shared/display-follow.js parseRect. Never throws. Returns false when a
+// read is already in flight (or the fallback is still running): no callback happens, and the caller
+// missed this poll. The reader answers (err, line); only the line is passed on.
 function foregroundRect(cb) {
   if (process.platform !== 'win32') { cb(null); return true; }
-  return getReader().read(cb);
+  return getReader().read((_err, line) => cb(line));
 }
 
 // Stops the helper, so no powershell.exe outlives the app or the mode (no orphan process).
