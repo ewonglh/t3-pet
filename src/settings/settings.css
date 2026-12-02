@@ -158,13 +158,20 @@ mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: i
 .btn:disabled { opacity: 0.6; cursor: default; }
 .pet-tile__name { font-size: var(--text-sm); font-weight: var(--weight-medium); }
 /* Where a pet comes from (#164): Petdex's mark for Petdex, OpenAI's logo for Codex, before its name. */
-.pet-tile__name { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
-.pet-tile__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A long name never widens its tile (#164): the tile keeps its column, and the name wraps to two
+   centred lines at most, then ends in an ellipsis. */
+.pet-item, .pet-tile { min-width: 0; }
+.pet-tile__name { display: flex; align-items: flex-start; justify-content: center; gap: 4px; max-width: 100%; min-width: 0; }
+.pet-tile__name .pet-src { margin-top: 3px; }
+.pet-tile__name .pet-src--codex { margin: -2px -5px -5px; }
+.pet-tile__label { min-width: 0; text-align: center; overflow: hidden; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .pet-src { width: 12px; height: 12px; flex: none; color: var(--muted-foreground); vertical-align: -1px; }
 /* OpenAI's Blossom, used as provided: its file carries its own clear space (about half the box), so
    the box is larger and pulled in with negative margins, and it is filled only black (light theme)
    or white (dark theme), the two colours OpenAI ships. */
 .pet-src--codex { width: 22px; height: 22px; margin: -5px; fill: #000; stroke: none; }
+.pet-src--petdex { stroke: none; } /* Petdex's mark carries its own colours */
 :root[data-theme="dark"] .pet-src--codex { fill: #fff; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .pet-src--codex { fill: #fff; } }
 /* A pet tile shows the first frame (top-left) of the sheet, not the whole strip: the image is laid
