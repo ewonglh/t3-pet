@@ -165,6 +165,8 @@ if both are present. See `docs/pets.md`.
 
 - [kausthubh-coder/t3-pet](https://github.com/kausthubh-coder/t3-pet), the original project, MIT.
 - [Lucide](https://lucide.dev) icons, ISC licence.
+- The Petdex mark (`public/brand/petdex-mark.svg`), from [crafter-station/petdex](https://github.com/crafter-station/petdex), MIT, © 2026 Crafter Station, unaltered. It marks pets that come from Petdex.
+- The OpenAI logo, from [OpenAI's brand page](https://openai.com/brand/), unaltered, in black or white. It marks pets from Codex's folder. OpenAI, Codex and the OpenAI logo are OpenAI's; this project is not affiliated with OpenAI or Petdex.
 - Pip, the built-in pet, original work for this repository, MIT.
 
 ## License

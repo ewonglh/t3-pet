@@ -124,10 +124,57 @@ mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: i
 .btn__label { display: inline; }
 .pet-tile { all: unset; box-sizing: border-box; cursor: pointer; display: grid; justify-items: center; gap: 2px; padding: var(--space-2);
   border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--control-surface); }
+.pet-item { position: relative; display: grid; }
+.pet-item .pet-tile { width: 100%; }
 .pet-tile:hover { background: var(--control-surface-hover); }
 .pet-tile[aria-checked="true"] { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); background: var(--chip-active); }
 .pet-tile:focus-visible { box-shadow: var(--focus-ring); }
+/* Remove one installed Petdex pet (#164): a small cross in the tile's top-right corner. It is a
+   sibling of the tile, not inside it, because the tile is a radio button and may hold no button. */
+.pet-remove { all: unset; position: absolute; top: 4px; right: 4px; display: grid; place-items: center;
+  width: 22px; height: 22px; border-radius: var(--radius-sm); color: var(--muted-foreground); cursor: pointer; }
+.pet-remove .icon { width: 13px; height: 13px; }
+.pet-remove:hover { background: var(--control-surface-hover); color: var(--error-foreground); }
+.pet-remove:focus-visible { box-shadow: var(--focus-ring); }
+/* A modal confirm in T3 Code's style (#164): a dimmed, blurred backdrop, a rounded popover card
+   with a title, a plain sentence and the actions bottom right, the destructive one last and filled.
+   A native <dialog> opened with showModal(), so focus stays inside, Escape cancels and focus goes
+   back to the button that opened it. */
+.dialog { box-sizing: border-box; width: min(420px, calc(100vw - 32px)); margin: auto; padding: var(--space-5, 20px);
+  border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--popover); color: var(--popover-foreground);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 0.35); }
+.dialog::backdrop { background: rgb(0 0 0 / 0.45); backdrop-filter: blur(2px); }
+.dialog[open] { animation: dialog-in var(--dur-fast, 160ms) var(--ease-out, ease-out); }
+@keyframes dialog-in { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="full"]) .dialog[open] { animation: none; } }
+:root[data-motion="reduce"] .dialog[open] { animation: none; }
+.dialog__title { margin: 0 0 var(--space-2); font-size: var(--text-lg); font-weight: var(--weight-semibold); }
+.dialog__body { margin: 0 0 var(--space-2); font-size: var(--text-sm); color: var(--muted-foreground); line-height: 1.5; }
+.dialog__error[hidden] { display: none; }
+.dialog__error { margin: 0 0 var(--space-2); font-size: var(--text-sm); color: var(--error-foreground); }
+.dialog__actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }
+.btn--destructive { background: var(--error); color: #fff; }
+.btn--destructive:hover { background: color-mix(in srgb, var(--error) 88%, black); }
+.btn:disabled { opacity: 0.6; cursor: default; }
 .pet-tile__name { font-size: var(--text-sm); font-weight: var(--weight-medium); }
+/* Where a pet comes from (#164): Petdex's mark for Petdex, OpenAI's logo for Codex, before its name. */
+/* A long name never widens its tile (#164): the tile keeps its column, and the name wraps to two
+   centred lines at most, then ends in an ellipsis. */
+.pet-item, .pet-tile { min-width: 0; }
+.pet-tile__name { display: flex; align-items: flex-start; justify-content: center; gap: 4px; max-width: 100%; min-width: 0; }
+.pet-tile__name .pet-src { margin-top: 3px; }
+.pet-tile__name .pet-src--codex { margin: -2px -5px -5px; }
+.pet-tile__label { min-width: 0; text-align: center; overflow: hidden; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+  line-height: 1.3; min-height: 2.6em; } /* two lines kept for every name, so every tile is the same height */
+.pet-src { width: 12px; height: 12px; flex: none; color: var(--muted-foreground); vertical-align: -1px; }
+/* OpenAI's Blossom, used as provided: its file carries its own clear space (about half the box), so
+   the box is larger and pulled in with negative margins, and it is filled only black (light theme)
+   or white (dark theme), the two colours OpenAI ships. */
+.pet-src--codex { width: 22px; height: 22px; margin: -5px; fill: #000; stroke: none; }
+.pet-src--petdex { stroke: none; } /* Petdex's mark carries its own colours */
+:root[data-theme="dark"] .pet-src--codex { fill: #fff; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .pet-src--codex { fill: #fff; } }
 /* A pet tile shows the first frame (top-left) of the sheet, not the whole strip: the image is laid
    out eight frames wide and cropped by the wrapper, the same trick pet.css uses for the overlay. */
 .pet-wrap { position: relative; width: calc(var(--pet-frame-w) * 0.34 * 1px); height: calc(var(--pet-frame-h) * 0.34 * 1px); overflow: hidden; }
@@ -166,6 +213,9 @@ mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: i
 input[type="range"] { width: 200px; accent-color: var(--primary); }
 .note { display: flex; gap: var(--space-2); align-items: flex-start; padding: var(--space-3) var(--space-4); color: var(--muted-foreground); font-size: var(--text-sm); }
 .note .icon { width: 16px; height: 16px; margin-top: 1px; flex: none; }
+/* The source icons inside the note text keep their own sizes (#164). */
+.note .pet-src { width: 12px; height: 12px; margin-top: 0; }
+.note .pet-src--codex { width: 22px; height: 22px; margin: -5px; }
 .note[hidden] { display: none; }
 .note code, code { font: var(--text-sm) var(--font-mono); color: var(--foreground); }
 .live-note { display: flex; gap: var(--space-2); align-items: flex-start; margin: 0 0 var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg);

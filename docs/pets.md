@@ -9,6 +9,8 @@ t3-pet shows Pip, a small robot, by default. It can also show any pet in the Pet
 
 In Settings > Pet you can also pick a pet, search the list by name, and press **Refresh** to rescan `~/.petdex/pets` and `~/.codex/pets` after installing one, without reopening the window.
 
+To remove one, press its small cross in the Installed list and confirm. Only pets in `~/.petdex/pets` can be removed: a pet in `~/.codex/pets` belongs to Codex, and Pip is built in. The pet's own folder is deleted (nothing else), only after the app has checked that the folder really sits inside `~/.petdex/pets`, so a link that points elsewhere is refused. If it was the pet in use, the pet switches to Pip and its saved frame rate is cleared.
+
 You can also point `T3PET_PET` at a folder name or a full folder path. See `AGENTS.md`.
 
 ## Licensing

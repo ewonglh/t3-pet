@@ -7,6 +7,9 @@ contextBridge.exposeInMainWorld('settingsAPI', {
   update: (patch) => ipcRenderer.invoke('settings:update', patch),
   // Rescan the pet folders (#96): the Refresh button. Answers with the new tiles and the chosen pet.
   rescanPets: () => ipcRenderer.invoke('settings:rescan-pets'),
+  // Remove an installed Petdex pet (#164): the pet's folder name only. Main checks that it really
+  // sits in ~/.petdex/pets before deleting it, and answers with the new tiles.
+  removePet: (key) => ipcRenderer.invoke('settings:remove-pet', typeof key === 'string' ? key : ''),
   onState: (cb) => ipcRenderer.on('settings:state', (_e, state) => cb(state)),
   // The resolved theme from the main process (#19): the saved choice, or the OS when it is Match
   // system. The window sets data-theme and its own background from it.

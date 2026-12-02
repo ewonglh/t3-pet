@@ -10,6 +10,7 @@ const { rowsForSize } = require('../shared/sheet-grid');
 const { ROW } = require('../shared/pet-rows');
 const { rowFps } = require('../shared/sheet-timing');
 const { isGazeSheet } = require('../shared/gaze');
+const { isDirectChild } = require('../shared/pet-remove');
 
 const MAX_JSON_BYTES = 64 * 1024;
 const MAX_SHEET_BYTES = 16 * 1024 * 1024;
@@ -112,10 +113,13 @@ const MAX_LISTED = 100;
 // Pets installed in the Petdex and Codex folders, for a menu. Reads only pet.json and the first
 // bytes of each sheet. key is the folder name (what resolvePet looks up); a pet in an earlier root
 // hides one with the same key in a later root, as resolvePet would. Broken folders are skipped.
+// `source` is 'petdex' for the first root and 'codex' for the rest: only a Petdex pet may be
+// removed from Settings (#164), since Codex owns its own folder.
 function listPets(roots = petRoots()) {
   const out = [];
   const seen = new Set();
-  for (const root of roots) {
+  for (let i = 0; i < roots.length; i++) {
+    const root = roots[i];
     let names;
     try { names = fs.readdirSync(root, { withFileTypes: true }); } catch { continue; }
     for (const e of names) {
@@ -123,11 +127,46 @@ function listPets(roots = petRoots()) {
       const pet = loadPetFolder(path.join(root, e.name), { headerOnly: true });
       if (!pet.ok) continue;
       seen.add(e.name);
-      out.push({ key: e.name, name: pet.name, rows: pet.rows });
+      out.push({ key: e.name, name: pet.name, rows: pet.rows, source: i === 0 ? 'petdex' : 'codex' });
       if (out.length >= MAX_LISTED) return out;
     }
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// Remove one installed Petdex pet (#164). The caller names the folder (the pet key); the folder is
+// found again here, and only ever deleted when its real path sits directly inside the real Petdex
+// root, so a symlink or junction that points elsewhere is refused rather than followed. The root
+// itself is never deleted. `roots` is petRoots() by default; T3PET_PETDEX_DIR points the first one
+// at a throwaway folder for a test, exactly as listPets and Browse read it.
+// Returns { ok: true, key, name } or { ok: false, reason }. Never throws.
+function removePet(key, roots = petRoots()) {
+  if (typeof key !== 'string' || !PET_KEY.test(key)) return fail('that is not a pet folder name');
+  if (key === '.' || key === '..') return fail('that is not a pet folder name');
+  const root = roots[0];
+  const dir = path.join(root, key);
+  // lstat first, so the name must be a real folder and not a link to one: a junction inside the pets
+  // folder that points at another pet would otherwise resolve to a direct child and delete that pet.
+  let st;
+  try { st = fs.lstatSync(dir); } catch (e) { return fail(`could not find that pet (${e.code || e.message})`); }
+  if (st.isSymbolicLink()) return fail('that pet is a link, not a folder');
+  if (!st.isDirectory()) return fail('that is not a pet folder');
+  let rootReal, dirReal;
+  try {
+    rootReal = fs.realpathSync(root);
+    dirReal = fs.realpathSync(dir);
+  } catch (e) {
+    return fail(`could not find that pet (${e.code || e.message})`);
+  }
+  if (!isDirectChild(rootReal, dirReal)) return fail('that pet is not directly inside the pets folder');
+  const pet = loadPetFolder(dirReal, { headerOnly: true });
+  const name = pet.ok ? pet.name : key;
+  try {
+    fs.rmSync(dirReal, { recursive: true, force: false });
+  } catch (e) {
+    return fail(`could not remove the folder (${e.code || e.message})`);
+  }
+  return { ok: true, key, name };
 }
 
 // spec is an absolute folder path, or a pet id / folder name to look for in the install folders.
@@ -149,4 +188,4 @@ const DEFAULT_PET_DIR = path.join(__dirname, '..', '..', 'assets', 'pets', 'pip'
 
 function loadDefaultPet() { return loadPetFolder(DEFAULT_PET_DIR); }
 
-module.exports = { PET_KEY, DEFAULT_PET_DIR, petRoots, readImageSize, loadPetFolder, loadDefaultPet, listPets, resolvePet };
+module.exports = { PET_KEY, DEFAULT_PET_DIR, petRoots, readImageSize, loadPetFolder, loadDefaultPet, listPets, removePet, resolvePet };

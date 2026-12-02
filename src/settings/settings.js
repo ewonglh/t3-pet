@@ -490,6 +490,8 @@
     petQClear.hidden = !searching;
   }
 
+  const SOURCE_ICON = { petdex: 'i-petdex', codex: 'i-openai' };
+  const SOURCE_LABEL = { petdex: 'Petdex pet', codex: 'Codex pet', builtin: 'built in' };
   function paintPets() {
     const all = state.pets || [];
     const shown = petFilter.filterPets(all, petQ.value);
@@ -503,19 +505,50 @@
     box.hidden = false;
     const chosen = state.pet || null;
     shown.forEach((p) => {
+      // A removable pet (#164) is a button that also carries a small Remove control beside it, so the
+      // tile keeps choosing the pet and the Remove acts on it. A Codex pet and Pip have no Remove.
+      const removable = p.removable === true && typeof p.key === 'string' && p.key;
+      const wrap = document.createElement('div');
+      wrap.className = 'pet-item';
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'pet-tile'; b.setAttribute('role', 'radio');
       b.setAttribute('aria-checked', String((p.key || null) === chosen));
-      b.setAttribute('aria-label', p.name);
+      // Where it comes from (#164): a small icon before the name, and said in words for a screen reader.
+      const src = SOURCE_LABEL[p.source] || '';
+      b.setAttribute('aria-label', src ? p.name + ', ' + src : p.name);
       const name = document.createElement('span');
       name.className = 'pet-tile__name';
-      name.textContent = p.name;
+      if (SOURCE_ICON[p.source]) {
+        const ns = 'http://www.w3.org/2000/svg';
+        const icon = document.createElementNS(ns, 'svg');
+        icon.setAttribute('class', 'icon pet-src pet-src--' + p.source);
+        icon.setAttribute('aria-hidden', 'true');
+        const use = document.createElementNS(ns, 'use');
+        use.setAttribute('href', '#' + SOURCE_ICON[p.source]);
+        icon.appendChild(use);
+        name.title = src;
+        name.appendChild(icon);
+      }
+      const label = document.createElement('span');
+      label.className = 'pet-tile__label';
+      label.textContent = p.name;
+      name.appendChild(label);
       b.append(petVisual(p), name);
-      box.appendChild(b);
+      wrap.appendChild(b);
+      if (removable) {
+        const rm = document.createElement('button');
+        rm.type = 'button'; rm.className = 'pet-remove'; rm.dataset.remove = p.key;
+        rm.setAttribute('aria-label', 'Remove ' + p.name);
+        rm.title = 'Remove ' + p.name;
+        rm.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>';
+        rm.addEventListener('click', () => askRemove(p));
+        wrap.appendChild(rm);
+      }
+      box.appendChild(wrap);
     });
     const r = radios(box, (t) => {
-      const i = Array.prototype.indexOf.call(box.children, t);
-      const pet = shown[i];
+      const tiles = Array.prototype.slice.call(box.querySelectorAll('.pet-tile'));
+      const pet = shown[tiles.indexOf(t)];
       if (pet) {
         state.pet = pet.key || null;
         state.fpsKey = pet.fpsKey;
@@ -527,6 +560,56 @@
     // One Tab stop: the chosen tile if it is shown, else the first one.
     const chosenIndex = Math.max(0, shown.findIndex((p) => (p.key || null) === chosen));
     r.items.forEach((t, i) => { t.tabIndex = i === chosenIndex ? 0 : -1; });
+  }
+
+  // Removing a pet (#164) asks first, in a modal dialog in T3 Code's style: it names the pet, says
+  // its folder is deleted. Nothing is sent until Remove is pressed, and the main process checks
+  // the folder again before deleting it. The answer carries the new tiles, so the picker, Browse and
+  // the tray all agree at once. One dialog, reused; a state push repainting the tiles behind it
+  // leaves it alone.
+  const removeDlg = $('pet-remove-dialog');
+  let removing = null; // the pet the dialog is asking about
+  function askRemove(p) {
+    if (!removeDlg || removeDlg.open) return;
+    removing = p;
+    $('prd-title').textContent = 'Remove ' + p.name + '?';
+    $('prd-body').textContent = 'This deletes its folder from the Petdex pets folder. You can install it again from Browse.';
+    const err = $('prd-error'); err.hidden = true; err.textContent = '';
+    $('prd-go').disabled = false; $('prd-cancel').disabled = false;
+    removeDlg.showModal();
+    $('prd-cancel').focus(); // the safe choice has focus, as in T3 Code
+  }
+  if (removeDlg) {
+    $('prd-cancel').addEventListener('click', () => removeDlg.close());
+    // A click on the backdrop (the dialog element itself, outside its content) cancels too.
+    removeDlg.addEventListener('click', (e) => { if (e.target === removeDlg && !$('prd-go').disabled) removeDlg.close(); });
+    removeDlg.addEventListener('cancel', (e) => { if ($('prd-go').disabled) e.preventDefault(); }); // no Escape mid-delete
+    removeDlg.addEventListener('close', () => { removing = null; });
+    $('prd-go').addEventListener('click', async () => {
+      const p = removing;
+      if (!p) return;
+      $('prd-go').disabled = true; $('prd-cancel').disabled = true;
+      let res = null;
+      try { res = await api.removePet(p.key); } catch (e) { res = { ok: false, reason: e && e.message ? e.message : 'unknown error' }; }
+      if (res && res.ok) {
+        if (Array.isArray(res.pets)) {
+          renderPets(res.pets, res.pet);
+          const current = res.pets.find((x) => (x.key || null) === (res.pet || null)) || res.pets[0];
+          showRadiusPet(current);
+          renderFps();
+        }
+        if (browse) browse.refreshInstalled();
+        removeDlg.close();
+        // The removed tile is gone, so focus would fall to the page: put it on the pet picker.
+        const tile = $('pet-picker').querySelector('.pet-tile[tabindex="0"]');
+        if (tile) tile.focus();
+      } else {
+        $('prd-go').disabled = false; $('prd-cancel').disabled = false;
+        const err = $('prd-error');
+        err.textContent = (res && res.reason) || 'Could not remove that pet.';
+        err.hidden = false;
+      }
+    });
   }
 
   // The state carries the full list and the chosen key; remember both and repaint through the filter.
@@ -577,7 +660,9 @@
       browse = window.createBrowse({
         api,
         mount: $('browse'),
-        installed: () => (state.pets || []).map((p) => p.key).filter(Boolean),
+        // Browse installs into ~/.petdex/pets, so only pets there count as installed for it (#164):
+        // a Codex-only copy with the same name shows Install, not a tick.
+        installed: () => (state.pets || []).filter((p) => p.source === 'petdex').map((p) => p.key).filter(Boolean),
         usePet: (key) => { state.pet = key; update({ pet: key }); },
         onInstalled: (pets) => { renderPets(pets, state.pet); },
         onKind: (kind) => { state.browseKind = kind; api.update({ browseKind: kind }); },
