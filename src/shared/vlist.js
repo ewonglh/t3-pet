@@ -34,6 +34,9 @@
     function paint(force) {
       ensure();
       const n = opts.count();
+      // The sizer gets its height first: a viewport sized by max-height is only as tall as its rows,
+      // so its height is known only once the rows' total is.
+      sizer.style.height = (n * height) + 'px';
       const viewH = viewport.clientHeight || 0;
       // A short list (or no scrollbar at all) is simpler and cheaper to build whole.
       renderAll = n * height <= viewH && viewH > 0;
@@ -43,7 +46,6 @@
       if (e < s) e = s;
       if (!force && s === start && e === end) return;
       start = s; end = e;
-      sizer.style.height = (n * height) + 'px';
       const want = e - s;
       while (pool.length < want) {
         const el = opts.create();

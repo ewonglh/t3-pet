@@ -105,9 +105,12 @@ mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: i
 .pets { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: var(--space-2); padding: var(--space-3); }
 /* The pet list toolbar (#96): a search field and a refresh button above the tiles. */
 .pets-bar { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-3) 0; }
-.pets-search { display: flex; align-items: center; gap: var(--space-2); flex: 1; min-width: 0; height: 32px; padding: 6px var(--space-2);
-  border-radius: var(--radius-md); border: 1px solid var(--border-strong); background: var(--control-surface); color: var(--muted-foreground); }
-.pets-search:focus-within { box-shadow: var(--focus-ring); }
+/* The search field, shared by Installed and Browse (#163): a soft filled field, no outline until it
+   has focus, 32 px like the buttons beside it. */
+.pets-search { box-sizing: border-box; display: flex; align-items: center; gap: var(--space-2); flex: 1 1 auto; min-width: 0; height: 32px; padding: 0 var(--space-2);
+  border-radius: var(--radius-md); border: 1px solid transparent; background: var(--control-surface); color: var(--muted-foreground); }
+.pets-search:hover { background: var(--control-surface-hover); }
+.pets-search:focus-within { background: var(--control-surface); box-shadow: var(--focus-ring); }
 .pets-search .icon { width: 16px; height: 16px; flex: none; }
 .pets-search input { all: unset; flex: 1; min-width: 0; font: inherit; font-size: var(--text-sm); color: var(--foreground); }
 .pets-search input::placeholder { color: var(--muted-foreground); }
@@ -199,14 +202,9 @@ input[type="range"] { width: 200px; accent-color: var(--primary); }
    List/Grid toggle. It must never wrap at the settings window's normal width, so the search is the
    only flexible piece and the other two are fixed. Every control in it is exactly 32 px. */
 .browse-bar { display: flex; align-items: center; gap: var(--space-2); flex-wrap: nowrap; }
-.browse-bar .pets-search { box-sizing: border-box; flex: 1 1 auto; min-width: 0; height: 32px; padding: 0 var(--space-2); }
 /* The 2 px segmented frame and its buttons are sized to match the 32 px fields beside them. */
 .browse-bar .seg { box-sizing: border-box; height: 32px; padding: 2px; }
 .browse-bar .seg button { box-sizing: border-box; display: grid; place-items: center; height: 100%; padding: 0 9px; }
-/* The search is a soft filled field, not an outlined one, and matches the select and toggle: 32 px. */
-.browse-search { border-color: transparent; }
-.browse-search:hover { background: var(--control-surface-hover); }
-.browse-search:focus-within { border-color: transparent; background: var(--control-surface); }
 /* The kind filter: a native select, themed to sit beside the segmented controls. color-scheme makes
    the open list follow the theme (the token sheets set it on :root and [data-theme]). */
 .browse-kind {
@@ -222,11 +220,30 @@ input[type="range"] { width: 200px; accent-color: var(--primary); }
 .browse-kind:hover { background-color: var(--control-surface-hover); }
 .browse-kind:focus-visible { box-shadow: var(--focus-ring); }
 .browse-kind option { background: var(--card); color: var(--foreground); }
+/* Customisable select (Chromium 135+): the open list is ours to style, so it is rounded and themed
+   like the rest of Settings while keeping the native select's keyboard and screen-reader support.
+   An engine without it falls back to the plain native list. */
+.browse-kind, .browse-kind::picker(select) { appearance: base-select; }
+.browse-kind { display: flex; align-items: center; }
+.browse-kind::picker-icon { display: none; } /* the chevron is the background image above */
+.browse-kind::picker(select) {
+  margin-top: 4px; padding: 4px; min-width: anchor-size(width);
+  border: 1px solid var(--border); border-radius: var(--radius-lg);
+  background: var(--card); color: var(--foreground);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.28);
+}
+.browse-kind option {
+  display: flex; align-items: center; padding: 6px var(--space-2); border-radius: var(--radius-sm);
+  font: var(--weight-medium) var(--text-sm)/1.2 var(--font-sans); background: transparent; cursor: pointer;
+}
+.browse-kind option::checkmark { display: none; }
+.browse-kind option:hover, .browse-kind option:focus-visible { background: var(--control-surface-hover); outline: none; }
+.browse-kind option:checked { background: var(--chip-active); }
 .browse-note { margin: 0; }
 .browse-note[hidden] { display: none; }
 .browse-body { display: flex; gap: var(--space-3); align-items: stretch; min-height: 0; }
 .browse-list { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.browse-scroll { position: relative; overflow-y: auto; height: 320px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--control-surface); }
+.browse-scroll { position: relative; overflow-y: auto; max-height: 320px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--control-surface); }
 .browse-scroll[hidden] { display: none; }
 .browse-scroll:focus-visible { box-shadow: var(--focus-ring); }
 .browse-scroll .vlist { position: relative; }
@@ -259,9 +276,9 @@ input[type="range"] { width: 200px; accent-color: var(--primary); }
 .browse-preview__img { display: block; position: absolute; left: 0; top: 0; width: calc(var(--pet-frame-w) * 4px); max-width: none; image-rendering: pixelated; }
 .browse-preview[data-state="ready"] .browse-crop { display: block; }
 /* Row 0 is the idle animation: eight frames, one second, stepping (no slide between frames). */
-.browse-preview__img.is-anim { animation: browse-idle 1s steps(8, end) infinite; }
+.browse-preview__img.is-anim { animation: browse-idle 1s steps(8, end) infinite; } /* browse.js sets the real frame count */
 .browse[data-paused="true"] .browse-preview__img.is-anim { animation-play-state: paused; }
-@keyframes browse-idle { from { transform: translateX(0); } to { transform: translateX(calc(var(--pet-frame-w) * -4px)); } }
+@keyframes browse-idle { from { transform: translateX(0); } to { transform: translateX(calc(var(--pet-frame-w) * -0.5px * var(--frames, 8))); } }
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion="full"]) .browse-preview__img.is-anim { animation: none; }
 }

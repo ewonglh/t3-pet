@@ -274,10 +274,33 @@
       if (seq !== previewSeq || !open) return; // a newer selection, or Browse closed while loading
       if (!res || !res.ok) { previewWrap.dataset.state = 'error'; return; }
       previewImg.src = res.dataUrl;
+      // Play only the frames the idle row really paints: many sheets pad it with empty cells, and
+      // walking all eight showed blank frames, a flash at the end of every loop.
+      const frames = await idleFrames(previewImg);
+      if (seq !== previewSeq || !open) return;
+      previewImg.style.setProperty('--frames', String(frames));
+      previewImg.style.animationTimingFunction = 'steps(' + frames + ', end)';
+      previewImg.style.animationDuration = (frames / 8) + 's'; // eight frames a second, as before
       previewWrap.dataset.state = 'ready';
       // The class always goes on; settings.css decides whether it runs (prefers-reduced-motion,
       // and the data-motion override in design/tokens.css).
       previewImg.classList.add('is-anim');
+    }
+    // How many frames the idle row (row 0) paints, 1-8. Only that one row is read back, about
+    // 1.3 MB for a moment, and dropped at once. Any failure plays all eight, as before.
+    async function idleFrames(img) {
+      const G = window.T3SheetGrid;
+      try {
+        await img.decode();
+        const w = img.naturalWidth, h = G.FRAME_H;
+        if (!G || w < G.FRAME_W * G.COLS || img.naturalHeight < h) return 8;
+        const cv = new OffscreenCanvas(w, h);
+        const cx = cv.getContext('2d', { willReadFrequently: true });
+        cx.drawImage(img, 0, 0, w, h, 0, 0, w, h);
+        const n = G.scanSheet(cx.getImageData(0, 0, w, h).data, w, h, 1).framesPerRow[0];
+        cv.width = cv.height = 0;
+        return n >= 1 && n <= 8 ? n : 8;
+      } catch { return 8; }
     }
     function markButtons(slug) {
       const have = installed.has(slug);

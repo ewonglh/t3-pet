@@ -108,11 +108,12 @@
         <div id="ps-browse" role="tabpanel" aria-labelledby="st-browse" hidden>
           <div class="browse" id="browse" data-open="false" data-paused="false">
             <div class="browse-bar">
-              <div class="pets-search browse-search" role="search">
+              <div class="pets-search" role="search">
                 <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
                 <input id="browse-q" type="text" placeholder="Search by name or creator" aria-label="Search Petdex pets" autocomplete="off" aria-controls="browse-scroll">
                 <button type="button" class="pets-search__clear" id="browse-q-clear" aria-label="Clear Petdex search" hidden><svg class="icon"><use href="#i-x"/></svg></button>
               </div>
+              <button type="button" class="btn btn--icon" id="browse-refresh" aria-label="Refresh the Petdex list"><svg class="icon"><use href="#i-rotate-ccw"/></svg><span class="btn__label">Refresh</span></button>
               <select id="browse-kind" class="browse-kind" aria-label="Filter by kind">
                 <option value="">All kinds</option>
                 <option value="character">Character</option>
@@ -151,7 +152,6 @@
             <div class="browse-foot">
               <span class="browse-count" id="browse-count"></span>
               <span class="browse-actions">
-                <button type="button" class="browse-link" id="browse-refresh">Refresh</button>
                 <button type="button" class="browse-link" id="browse-cache">Clear cache</button>
               </span>
             </div>
@@ -312,6 +312,7 @@
 <script src="../shared/pet-filter.js"></script>
 <script src="../shared/petdex.js"></script>
 <script src="../shared/vlist.js"></script>
+<script src="../shared/sheet-grid.js"></script>
 <script src="browse.js"></script>
 <script src="settings.js"></script>
 </body>
