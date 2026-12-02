@@ -97,6 +97,9 @@
         if (sizer && sizer.parentNode) sizer.parentNode.removeChild(sizer);
         sizer = null; pool.length = 0; start = end = -1;
       },
+      // The rows on screen plus the overscan, as [start, end) — what a caller should treat as
+      // "visible" when it prunes work for off-screen rows (#177). Empty until the first paint.
+      range() { return { start: Math.max(0, start), end: Math.max(0, end) }; },
       _range: () => ({ start, end, pool: pool.length }),
     };
   }

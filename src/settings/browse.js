@@ -13,8 +13,8 @@
 // copy through the main process), and drops the full sheet at once. No more than four sheets are
 // downloading at a time, and only for tiles on screen.
 (function (root, factory) {
-  root.createBrowse = factory(window.T3Petdex, window.T3VList);
-})(typeof self !== 'undefined' ? self : this, function (P, V) {
+  root.createBrowse = factory(window.T3Petdex, window.T3VList, window.T3ThumbQueue);
+})(typeof self !== 'undefined' ? self : this, function (P, V, TQ) {
   'use strict';
 
   const THUMB_CONCURRENT = 4;   // owner's example cap (#163)
@@ -53,9 +53,6 @@
     const previewImg = $('browse-preview-img');
 
     const thumbCache = new Map();  // slug -> small png data URL (kept small; sheets are dropped)
-    const pending = new Set();     // slugs decoding or downloading right now
-    const queue = [];              // slugs waiting for a slot
-    let running = 0;
     let paused = false; // the window is hidden or minimised: no new thumbnail work (#163)
 
     function setStatus(text, tone) {
@@ -185,25 +182,30 @@
         thumbCache.delete(oldest);
       }
     }
-    function queueThumb(slug) {
-      if (pending.has(slug) || thumbCache.has(slug)) return;
-      pending.add(slug);
-      queue.push(slug);
-      pump();
+    // Only tiles that are on screen (plus the vlist's overscan rows) get a thumbnail, and the ones
+    // on screen now go first: scroll past 300 pets and the 300 rows you passed are skipped, not
+    // fetched (#177). src/shared/thumb-queue.js holds the order and the skipping.
+    const thumbs = TQ.create({
+      limit: THUMB_CONCURRENT,
+      run: (slug) => makeThumb(slug),
+      have: (slug) => thumbCache.has(slug),
+      canRun: () => open && !paused && view === 'grid',
+      visible: () => visibleGridSlugs(),
+    });
+    // The slugs the grid is showing right now: the rows the vlist paints, [start, end), times the
+    // columns, read from the catalogue rather than the DOM, so a paint in progress cannot skew it.
+    function visibleGridSlugs() {
+      const c = lastCols;
+      if (!c) return null; // not laid out yet: prune nothing rather than everything
+      const r = grid.range();
+      const set = new Set();
+      const to = Math.min(shown.length, r.end * c);
+      for (let i = r.start * c; i < to; i++) set.add(shown[i].slug);
+      return set;
     }
-    // Every queued item passes through `pending`, so dropping the queue on close has to let those
-    // slugs go too: otherwise they are never queued again and their tiles stay blank for good.
-    function dropQueue() {
-      for (const slug of queue) pending.delete(slug);
-      queue.length = 0;
-    }
-    function pump() {
-      while (running < THUMB_CONCURRENT && queue.length && open && !paused && view === 'grid') {
-        const slug = queue.shift();
-        running += 1;
-        makeThumb(slug).catch(() => {}).finally(() => { running -= 1; pending.delete(slug); pump(); });
-      }
-    }
+    function queueThumb(slug) { thumbs.add(slug); }
+    function dropQueue() { thumbs.drop(); }
+    function pump() { thumbs.pump(); }
     // A data URL to a Blob without fetch(): the page's CSP keeps connect-src on 'self', and a
     // data: URL is not 'self'. This is a plain decode of bytes already in memory.
     function dataUrlToBlob(dataUrl) {
