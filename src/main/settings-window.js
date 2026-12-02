@@ -12,6 +12,7 @@ const path = require('node:path');
 const { BrowserWindow, ipcMain, shell } = require('electron');
 const { MIN_W, MIN_H } = require('./settings');
 const petdexShared = require('../shared/petdex');
+const updateState = require('../shared/update-state');
 
 const DEFAULT_SIZE = { width: 860, height: 640 };
 const BG = { light: '#fcfcfc', dark: '#0a0a0a' }; // --background from design/tokens.css
@@ -158,6 +159,27 @@ function createSettingsWindow(hooks) {
   ipcMain.handle('settings:unpair', (e) => {
     if (!channelFor(e.sender) || !hooks.unpair) return null;
     return hooks.unpair();
+  });
+  // Automatic updates (#169): the About pane's Check, Update and Restart now buttons. hooks.updater()
+  // is the updater from src/main/updater.js, or null when updates are off in this run; each action
+  // answers with the About view of the state right after it. Quitting for an install happens only
+  // through 'update-restart', which is the "Restart now" button.
+  const updateOf = () => (hooks.updater ? hooks.updater() : null);
+  const aboutUpdate = (u) => updateState.about(u.state(), { enabled: u.enabled });
+  ipcMain.handle('settings:update-check', (e) => {
+    const u = updateOf(); if (!channelFor(e.sender) || !u) return null;
+    u.check();
+    return aboutUpdate(u);
+  });
+  ipcMain.handle('settings:update-download', (e) => {
+    const u = updateOf(); if (!channelFor(e.sender) || !u) return null;
+    u.download();
+    return aboutUpdate(u);
+  });
+  ipcMain.handle('settings:update-restart', (e) => {
+    const u = updateOf(); if (!channelFor(e.sender) || !u) return null;
+    u.restart();
+    return aboutUpdate(u);
   });
 
   // ---- Petdex Browse (#163) ---------------------------------------------------------------------

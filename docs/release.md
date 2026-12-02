@@ -1,7 +1,8 @@
 # Releasing t3-pet
 
 Packaging is electron-builder with an NSIS installer (`npm run dist`). The build is Windows only
-(x64) for now, and there is no automatic updater: each release is a fresh `.exe` to install.
+(x64) for now. From the next release the app updates itself (see "Updates" below); before that,
+each release was a fresh `.exe` to install.
 
 This follows AGENTS.md, "Milestones and versions": a milestone *is* a version, and the tag is made
 when the milestone closes. Do not tag early to "see if it works"; use the `workflow_dispatch` run
@@ -55,6 +56,31 @@ npm run dist       # the installer, dist/t3-pet Setup <version>.exe
 
 If the workflow needs trying without a tag, run it from the Actions tab ("Run workflow") on a
 branch. It builds and uploads a workflow artifact, and makes no release.
+
+## Updates
+
+Installed builds update themselves through `electron-updater` (#169). It reads the `latest.yml`
+that this workflow attaches to the GitHub release, so the download comes from `ewonglh/t3-pet`
+(the explicit `build.publish` in `package.json`), never from the upstream fork.
+
+- **When it checks:** once, about five seconds after start-up, and again when the user presses
+  "Check for updates" in Settings → About. There is no timer, so an idle pet makes no requests.
+- **What it shows:** an item at the top of the tray menu ("Update to vX.Y.Z…"), and a line with the
+  release notes in Settings → About with an **Update** button. No pop-ups or notifications.
+- **How it installs:** the update downloads only when the user asks. Once it has, the tray says
+  "Restart to update" and About says it installs the next time t3-pet quits, with a **Restart now**
+  button. The app never restarts on its own.
+- **Drafts and pre-releases are ignored:** GitHub's "latest release" endpoint skips both, which
+  suits the draft-first flow above. Publish the release (not just the tag) or nobody is offered it.
+- **The version must change:** the updates come from `version` in `package.json`, so bump it in the
+  milestone-closing pull request. A release that reuses the old version is never offered.
+- **`T3PET_NO_UPDATE=1`** turns the updater off for one run, for testing an older build or a build
+  made from source. A dev run (`npm start`) never checks, because Electron reports it as unpacked.
+- **Unsigned builds update fine** while electron-updater stays on 6.8.x. Do not move to 7.x until
+  the installer is signed: 7.x refuses updates from a build with no publisher name.
+- **Users on v0.6.0 or earlier must install the next release by hand.** Their build predates the
+  updater, so nothing tells them a new version exists. Say so in the release notes for the first
+  release with the updater.
 
 ## What is in the installer
 

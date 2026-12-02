@@ -306,7 +306,20 @@
       <section class="pane" id="p-about" role="tabpanel" aria-labelledby="t-about" hidden>
         <h2>About</h2>
         <div class="group">
-          <div class="row"><div class="row__text"><div class="row__label">Version</div></div><div class="row__ctl"><span class="val" id="about-version">0.1.0</span></div></div>
+          <div class="row"><div class="row__text"><div class="row__label">Version</div></div><div class="row__ctl"><span class="val" id="about-version"></span></div></div>
+          <!-- Automatic updates (#169). Every line here is filled in with textContent by settings.js,
+               so a release note is shown as written and never as markup. -->
+          <div class="row" id="update-row">
+            <div class="row__text">
+              <div class="row__label">Updates</div>
+              <p class="row__hint" id="update-message"></p>
+              <p class="update-notes" id="update-notes" hidden></p>
+            </div>
+            <div class="row__ctl">
+              <button type="button" class="btn" id="update-primary" hidden>Update</button>
+              <button type="button" class="btn" id="update-check">Check for updates</button>
+            </div>
+          </div>
           <div class="row"><div class="row__text"><div class="row__label">Pet format</div><p class="row__hint">Petdex folders with <code>pet.json</code> and a spritesheet.</p></div></div>
           <div class="row"><div class="row__text"><div class="row__label">Icons</div><p class="row__hint">Lucide, ISC licence.</p></div></div>
         </div>

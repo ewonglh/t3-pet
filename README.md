@@ -18,8 +18,9 @@ around the cards, settings, theme and pets in this repository.
 
 Download `t3-pet Setup <version>.exe` from the [releases page](https://github.com/ewonglh/t3-pet/releases)
 and run it. It installs for the current user, so Windows does not ask for an administrator password,
-and it needs no Node, no build step and no account. There is no automatic updater: a new version is a
-new installer.
+and it needs no Node, no build step and no account. It then updates itself: it checks once after
+start-up and again from Settings → About, shows what is new, downloads only when you ask, and
+installs when you quit. See [docs/release.md](docs/release.md#updates).
 
 The installer is not code-signed yet, so SmartScreen shows an "unknown publisher" warning on the
 first run. Choose **More info**, then **Run anyway**, and only trust a file that came from this
