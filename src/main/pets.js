@@ -15,10 +15,13 @@ const MAX_JSON_BYTES = 64 * 1024;
 const MAX_SHEET_BYTES = 16 * 1024 * 1024;
 const MIME = { '.webp': 'image/webp', '.png': 'image/png' };
 
-// Folders where Petdex and Codex install pets.
+// Folders where Petdex and Codex install pets. T3PET_PETDEX_DIR points the Petdex one at a throwaway
+// folder for a test (Browse's install check, #163): it is never saved, and with it unset the list is
+// exactly the two home folders.
 function petRoots() {
   const home = os.homedir();
-  return [path.join(home, '.petdex', 'pets'), path.join(home, '.codex', 'pets')];
+  const dir = process.env.T3PET_PETDEX_DIR;
+  return [dir || path.join(home, '.petdex', 'pets'), path.join(home, '.codex', 'pets')];
 }
 
 // Width and height from the image header, or null. Supports PNG and WebP (lossy, lossless, extended).

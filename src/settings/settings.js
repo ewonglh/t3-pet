@@ -7,6 +7,7 @@
   const api = window.settingsAPI;
   const root = document.documentElement;
   const state = { section: 'general', theme: 'auto', gravity: false, display: 'never', petFps: {} };
+  let browse = null; // the Petdex Browse tab, built the first time it is opened (#163)
 
   const $ = (id) => document.getElementById(id);
 
@@ -21,6 +22,14 @@
     });
     if (focus) tab.focus();
     const id = tab.id.replace(/^t-/, '');
+    // Leaving the Pet pane puts its sub-tabs back to Installed, so the next visit starts where a
+    // fresh one would rather than on the last Browse view.
+    if (id !== 'pets' && document.getElementById('st-browse').getAttribute('aria-selected') === 'true') {
+      petSubtab(document.getElementById('st-installed'), false);
+    }
+    // Browse talks to the network only while it is the open tab in the open pane (#163): leaving
+    // the Pet pane (or the window closing) stops it.
+    if (browse) browse.setOpen(id === 'pets' && $('st-browse').getAttribute('aria-selected') === 'true');
     if (state.section !== id) {
       state.section = id;
       api.update({ section: id });
@@ -167,7 +176,10 @@
       renderPets(next.pets, next.pet);
       const current = next.pets.find((p) => (p.key || null) === (next.pet || null)) || next.pets[0];
       showRadiusPet(current);
+      if (browse) browse.refreshInstalled();
     }
+    if (typeof next.browseView === 'string') state.browseView = next.browseView;
+    if (typeof next.browseKind === 'string') state.browseKind = next.browseKind;
     if (next.petFps && typeof next.petFps === 'object') {
       state.petFps = { ...next.petFps };
     }
@@ -546,6 +558,53 @@
       petRefresh.removeAttribute('aria-busy');
     }
   });
+
+  // ---- Petdex Browse (#163) ---------------------------------------------------------------------
+  // The Installed / Browse switch in the Pet pane. Browse is built once, lazily: nothing is created
+  // and no request is sent until the tab is first opened, and the tab says nothing about Petdex
+  // until then (owner decision, #163). The view choice (list/grid) is remembered in settings.json.
+  const petSubtabs = Array.prototype.slice.call(document.querySelectorAll('#pet-subtabs [role="tab"]'));
+  function petSubtab(tab, focus) {
+    petSubtabs.forEach((t) => {
+      const on = t === tab;
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      $(t.getAttribute('aria-controls')).hidden = !on;
+    });
+    if (focus) tab.focus();
+    const browsing = tab.id === 'st-browse';
+    if (browsing && !browse && window.createBrowse) {
+      browse = window.createBrowse({
+        api,
+        mount: $('browse'),
+        installed: () => (state.pets || []).map((p) => p.key).filter(Boolean),
+        usePet: (key) => { state.pet = key; update({ pet: key }); },
+        onInstalled: (pets) => { renderPets(pets, state.pet); },
+        onKind: (kind) => { state.browseKind = kind; api.update({ browseKind: kind }); },
+      });
+      browse.setView(state.browseView || 'list');
+      browse.setKind(state.browseKind || '');
+    }
+    if (browse) browse.setOpen(browsing);
+  }
+  petSubtabs.forEach((t, i) => {
+    t.addEventListener('click', () => petSubtab(t, false));
+    t.addEventListener('keydown', (e) => {
+      let d = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (e.key === 'Home') d = -i; else if (e.key === 'End') d = petSubtabs.length - 1 - i;
+      if (d === undefined) return;
+      e.preventDefault();
+      petSubtab(petSubtabs[Math.max(0, Math.min(petSubtabs.length - 1, i + d))], true);
+    });
+  });
+  // View switch inside Browse; the choice is remembered. The kind filter saves its own choice
+  // through browse's onKind (see src/settings/browse.js).
+  $('browse-view').querySelectorAll('[role="radio"]').forEach((b) => b.addEventListener('click', () => {
+    if (!browse) return;
+    browse.setView(b.dataset.view);
+    state.browseView = browse.view();
+    api.update({ browseView: state.browseView });
+  }));
 
   // Frame rate (#117): per-pet frames per second slider.
   // Saved by the pet's name, not its folder (#130). The main process says which key the pet in use

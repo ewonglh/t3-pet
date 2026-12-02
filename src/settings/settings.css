@@ -105,9 +105,12 @@ mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: i
 .pets { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: var(--space-2); padding: var(--space-3); }
 /* The pet list toolbar (#96): a search field and a refresh button above the tiles. */
 .pets-bar { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-3) 0; }
-.pets-search { display: flex; align-items: center; gap: var(--space-2); flex: 1; min-width: 0; height: 32px; padding: 6px var(--space-2);
-  border-radius: var(--radius-md); border: 1px solid var(--border-strong); background: var(--control-surface); color: var(--muted-foreground); }
-.pets-search:focus-within { box-shadow: var(--focus-ring); }
+/* The search field, shared by Installed and Browse (#163): a soft filled field, no outline until it
+   has focus, 32 px like the buttons beside it. */
+.pets-search { box-sizing: border-box; display: flex; align-items: center; gap: var(--space-2); flex: 1 1 auto; min-width: 0; height: 32px; padding: 0 var(--space-2);
+  border-radius: var(--radius-md); border: 1px solid transparent; background: var(--control-surface); color: var(--muted-foreground); }
+.pets-search:hover { background: var(--control-surface-hover); }
+.pets-search:focus-within { background: var(--control-surface); box-shadow: var(--focus-ring); }
 .pets-search .icon { width: 16px; height: 16px; flex: none; }
 .pets-search input { all: unset; flex: 1; min-width: 0; font: inherit; font-size: var(--text-sm); color: var(--foreground); }
 .pets-search input::placeholder { color: var(--muted-foreground); }
@@ -185,6 +188,136 @@ input[type="range"] { width: 200px; accent-color: var(--primary); }
   border: 1px solid var(--border-strong); background: var(--control-surface); color: var(--foreground);
   font: var(--text-sm) var(--font-mono); }
 .pair-form input:focus-visible { box-shadow: var(--focus-ring); }
+
+/* ---- Petdex Browse (#163) ------------------------------------------------------------------- */
+/* Installed / Browse inside the Pet pane. Same segmented look as the other choices. */
+.subtabs { display: inline-flex; gap: 2px; margin: 0 0 var(--space-3); padding: 2px; border-radius: var(--radius-lg); background: var(--control-surface); }
+.subtab { font: var(--weight-medium) var(--text-sm)/1 var(--font-sans); color: var(--muted-foreground); padding: 7px 14px; border: 0; border-radius: var(--radius-md); background: transparent; cursor: pointer; }
+.subtab[aria-selected="true"] { background: var(--card); color: var(--foreground); box-shadow: 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / 8%); }
+.subtab:focus-visible { box-shadow: var(--focus-ring); }
+#ps-installed[hidden], #ps-browse[hidden] { display: none; }
+
+.browse { display: flex; flex-direction: column; gap: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--card) 70%, transparent); padding: var(--space-3); }
+/* The Browse toolbar is one slim row (#163): search stretching to fill, the kind select, the
+   List/Grid toggle. It must never wrap at the settings window's normal width, so the search is the
+   only flexible piece and the other two are fixed. Every control in it is exactly 32 px. */
+.browse-bar { display: flex; align-items: center; gap: var(--space-2); flex-wrap: nowrap; }
+/* The 2 px segmented frame and its buttons are sized to match the 32 px fields beside them. */
+.browse-bar .seg { box-sizing: border-box; height: 32px; padding: 2px; }
+.browse-bar .seg button { box-sizing: border-box; display: grid; place-items: center; height: 100%; padding: 0 9px; }
+/* The kind filter: a native select, themed to sit beside the segmented controls. color-scheme makes
+   the open list follow the theme (the token sheets set it on :root and [data-theme]). */
+.browse-kind {
+  flex: none; height: 32px; margin: 0; padding: 0 26px 0 var(--space-2); min-width: 108px;
+  font: var(--weight-medium) var(--text-sm)/1 var(--font-sans); color: var(--foreground);
+  border: 1px solid transparent; border-radius: var(--radius-md); background: var(--control-surface);
+  cursor: pointer; appearance: none; -webkit-appearance: none;
+  text-overflow: ellipsis;
+  /* The chevron: a tiny inline SVG, in the muted ink, 8 px from the right. */
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888888' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 8px center; background-size: 12px 12px;
+}
+.browse-kind:hover { background-color: var(--control-surface-hover); }
+.browse-kind:focus-visible { box-shadow: var(--focus-ring); }
+.browse-kind option { background: var(--card); color: var(--foreground); }
+/* Customisable select (Chromium 135+): the open list is ours to style, so it is rounded and themed
+   like the rest of Settings while keeping the native select's keyboard and screen-reader support.
+   An engine without it falls back to the plain native list. */
+.browse-kind, .browse-kind::picker(select) { appearance: base-select; }
+.browse-kind { display: flex; align-items: center; }
+.browse-kind::picker-icon { display: none; } /* the chevron is the background image above */
+.browse-kind::picker(select) {
+  margin-top: 4px; padding: 4px; min-width: anchor-size(width);
+  border: 1px solid var(--border); border-radius: var(--radius-lg);
+  background: var(--card); color: var(--foreground);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.28);
+}
+.browse-kind option {
+  display: flex; align-items: center; padding: 6px var(--space-2); border-radius: var(--radius-sm);
+  font: var(--weight-medium) var(--text-sm)/1.2 var(--font-sans); background: transparent; cursor: pointer;
+}
+.browse-kind option::checkmark { display: none; }
+.browse-kind option:hover, .browse-kind option:focus-visible { background: var(--control-surface-hover); outline: none; }
+.browse-kind option:checked { background: var(--chip-active); }
+.browse-note { margin: 0; }
+.browse-note[hidden] { display: none; }
+.browse-body { display: flex; gap: var(--space-3); align-items: stretch; min-height: 0; }
+.browse-list { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.browse-scroll { position: relative; overflow-y: auto; max-height: 320px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--control-surface); }
+.browse-scroll[hidden] { display: none; }
+.browse-scroll:focus-visible { box-shadow: var(--focus-ring); }
+.browse-scroll .vlist { position: relative; }
+/* List rows: name, maker, kind. Built by src/shared/vlist.js; height must match ROW_H there. */
+.brow { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-3); cursor: pointer; }
+.brow:hover { background: var(--control-surface-hover); }
+.brow.is-selected { background: var(--chip-active); box-shadow: inset 0 0 0 1px var(--primary); }
+.brow:focus-visible { box-shadow: var(--focus-ring); }
+.brow__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--weight-medium); font-size: var(--text-sm); }
+.brow__by { flex: none; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--text-sm); }
+.brow__kind { flex: none; width: 9ch; text-align: right; color: var(--muted-foreground); font-size: var(--text-xs); text-transform: capitalize; }
+.brow.is-installed .brow__kind::after { content: " ✓"; color: var(--success-foreground); }
+/* Grid tiles: a 64 px first-frame thumb (settings' own crop of the sheet). TILE_H/W in browse.js. */
+.btiles { display: flex; gap: var(--space-2); padding: 0 var(--space-1); }
+.btile { all: unset; box-sizing: border-box; width: 108px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: var(--space-2) 4px; cursor: pointer; border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--control-surface); }
+.btile:hover { background: var(--control-surface-hover); }
+.btile.is-selected { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); background: var(--chip-active); }
+.btile:focus-visible { box-shadow: var(--focus-ring); }
+.btile__img { width: 64px; height: 69px; object-fit: contain; image-rendering: pixelated; }
+.btile__name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); font-weight: var(--weight-medium); }
+.btile.is-installed .btile__name::after { content: " ✓"; color: var(--success-foreground); }
+/* Detail: the selected pet, animated, with Install / Use and the credit line. */
+.browse-detail { flex: none; width: 220px; display: flex; flex-direction: column; gap: var(--space-2); }
+.browse-detail[hidden] { display: none; }
+.browse-preview { position: relative; height: 112px; display: grid; place-items: center; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--control-surface); overflow: hidden; }
+/* The sheet is eight frames across, 192x208 each. The crop box is one frame at 0.5 scale; the
+   image is laid out eight crop-widths across, and the steps() animation walks it left a frame at
+   a time, the same trick the pet tiles above use for their still first frame. */
+.browse-crop { display: none; width: calc(var(--pet-frame-w) * 0.5px); height: calc(var(--pet-frame-h) * 0.5px); overflow: hidden; position: relative; }
+.browse-preview__img { display: block; position: absolute; left: 0; top: 0; width: calc(var(--pet-frame-w) * 4px); max-width: none; image-rendering: pixelated; }
+.browse-preview[data-state="ready"] .browse-crop { display: block; }
+/* Row 0 is the idle animation: eight frames, one second, stepping (no slide between frames). */
+.browse-preview__img.is-anim { animation: browse-idle 1s steps(8, end) infinite; } /* browse.js sets the real frame count */
+.browse[data-paused="true"] .browse-preview__img.is-anim { animation-play-state: paused; }
+@keyframes browse-idle { from { transform: translateX(0); } to { transform: translateX(calc(var(--pet-frame-w) * -0.5px * var(--frames, 8))); } }
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .browse-preview__img.is-anim { animation: none; }
+}
+:root[data-motion="reduce"] .browse-preview__img.is-anim { animation: none; }
+.browse-preview::after { content: "…"; color: var(--muted-foreground); }
+.browse-preview[data-state="ready"]::after, .browse-preview[data-state="idle"]::after { content: ""; }
+.browse-preview[data-state="error"]::after { content: "No preview"; }
+.browse-dl__name { font-weight: var(--weight-semibold); }
+.browse-dl__by, .browse-dl__kind { font-size: var(--text-sm); color: var(--muted-foreground); }
+.browse-dl__ctl { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); flex-wrap: wrap; }
+.browse-dl__ctl .btn[hidden], .browse-dl__page[hidden] { display: none; }
+#browse-install[data-busy="true"] { opacity: 0.6; cursor: default; }
+.browse-dl__page { display: inline-flex; align-items: center; gap: 4px; color: var(--primary); font-size: var(--text-sm); cursor: pointer; text-decoration: none; }
+.browse-dl__page .icon { width: 14px; height: 14px; }
+.browse-status { margin: 0; min-height: 1.4em; font-size: var(--text-sm); color: var(--muted-foreground); }
+.browse-status[data-tone="ok"] { color: var(--success-foreground); }
+.browse-status[data-tone="error"] { color: var(--error-foreground); }
+.browse-status[data-tone="warn"] { color: var(--waiting-foreground); }
+/* The footer under the list (#163): count and age, then Refresh and Clear cache as quiet links.
+   It wraps rather than overflowing when the window is narrow. */
+.browse-foot { display: flex; align-items: center; gap: var(--space-2) var(--space-3); flex-wrap: wrap;
+  min-height: 1.4em; font-size: var(--text-sm); color: var(--muted-foreground); }
+.browse-actions { display: inline-flex; align-items: center; gap: var(--space-1) var(--space-3); flex-wrap: wrap; }
+.browse-count:empty, .browse-actions [hidden] { display: none; }
+.browse-link { all: unset; cursor: pointer; color: var(--primary); border-radius: var(--radius-sm); }
+.browse-link:hover { text-decoration: underline; }
+.browse-link:focus-visible { box-shadow: var(--focus-ring); }
+/* No matches: one line where the list was (#163). It replaces the scroll boxes, which keep their
+   own `hidden` for the view switch. */
+.browse-list[data-empty="true"] .browse-scroll { display: none; }
+.browse-empty { align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
+.browse-empty__clear { all: unset; cursor: pointer; color: var(--primary); border-radius: var(--radius-sm); }
+.browse-empty__clear:hover { text-decoration: underline; }
+.browse-empty__clear:focus-visible { box-shadow: var(--focus-ring); }
+.browse-empty__clear[hidden] { display: none; }
+.browse-fine { margin: 0; font-size: var(--text-xs); color: var(--muted-foreground); }
+.browse-fine a { color: inherit; }
+@media (max-width: 760px) { .browse-body { flex-direction: column; } .browse-detail { width: auto; } }
+
 
 @media (max-width: 640px) {
   .win__main { flex-direction: column; }

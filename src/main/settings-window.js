@@ -9,8 +9,9 @@
 // overlay keeps the keyboard; opened from the pill it takes focus, because the user just clicked.
 'use strict';
 const path = require('node:path');
-const { BrowserWindow, ipcMain } = require('electron');
+const { BrowserWindow, ipcMain, shell } = require('electron');
 const { MIN_W, MIN_H } = require('./settings');
+const petdexShared = require('../shared/petdex');
 
 const DEFAULT_SIZE = { width: 860, height: 640 };
 const BG = { light: '#fcfcfc', dark: '#0a0a0a' }; // --background from design/tokens.css
@@ -103,6 +104,9 @@ function createSettingsWindow(hooks) {
     win.on('closed', () => {
       clearTimeout(saveTimer);
       win = null;
+      // Closing Settings frees everything Browse held (#163): the parsed catalogue lives in the main
+      // process, so it survives the window unless it is dropped here. The disk cache keeps it.
+      if (hooks.petdex && hooks.petdex.release) hooks.petdex.release();
     });
     win.webContents.on('render-process-gone', () => {
       if (win && !win.isDestroyed()) win.reload();
@@ -147,6 +151,56 @@ function createSettingsWindow(hooks) {
     if (!channelFor(e.sender) || !hooks.unpair) return null;
     return hooks.unpair();
   });
+
+  // ---- Petdex Browse (#163) ---------------------------------------------------------------------
+  // The window names a slug; every network call and every file write happens in the main process,
+  // behind hooks.petdex (the src/main/petdex.js instance). Nothing here takes a URL or a path from
+  // the renderer, and only this window may use these channels. They do nothing while Browse is
+  // closed, because the renderer only calls them once Browse is opened.
+  const pd = () => hooks.petdex || null;
+  ipcMain.handle('settings:browse-catalogue', (e, force) => {
+    const p = pd(); if (!channelFor(e.sender) || !p) return { ok: false, reason: 'Browse is not available.' };
+    const res = p.getCatalogue({ force: force === true });
+    // Never a promise: wait for it, then add the cache size for the footer's "Clear cache (34 MB)".
+    return Promise.resolve(res).then((r) => {
+      if (r && r.ok && typeof p.cacheBytes === 'function') r.cacheSize = petdexShared.formatCacheSize(p.cacheBytes());
+      return r;
+    });
+  });
+  // The animated preview of one pet: the sheet bytes as a data URL, held in memory only.
+  ipcMain.handle('settings:browse-sheet', (e, slug) => {
+    const p = pd(); if (!channelFor(e.sender) || !p || typeof slug !== 'string') return { ok: false, reason: 'No pet chosen.' };
+    return p.getSheet(slug);
+  });
+  // A stored thumbnail, or a freshly decoded one coming back from the renderer for the disk cache.
+  ipcMain.handle('settings:browse-thumb-get', (e, slug) => {
+    const p = pd(); if (!channelFor(e.sender) || !p || typeof slug !== 'string') return null;
+    return p.getThumbnail(slug);
+  });
+  ipcMain.handle('settings:browse-thumb-put', (e, slug, dataUrl) => {
+    const p = pd(); if (!channelFor(e.sender) || !p || typeof slug !== 'string') return { ok: false };
+    return p.putThumbnail(slug, dataUrl);
+  });
+  // Install one pet into ~/.petdex/pets, then rescan so it appears in the installed list and the
+  // tray, and the button can become "Use". A failed install leaves no folder and reports the reason.
+  ipcMain.handle('settings:browse-install', async (e, slug) => {
+    const p = pd(); if (!channelFor(e.sender) || !p || typeof slug !== 'string') return { ok: false, reason: 'No pet chosen.' };
+    const res = await p.install(slug);
+    if (res && res.ok && hooks.refresh) { hooks.refresh(); res.pets = hooks.pets(); res.pet = hooks.settings().pet; }
+    return res;
+  });
+  ipcMain.handle('settings:browse-clear-cache', (e) => {
+    const p = pd(); if (!channelFor(e.sender) || !p) return { ok: false };
+    return p.clearCache();
+  });
+  // Credit / takedown links. Only a page on petdex.dev opens: an asset host URL is not a page, and
+  // nothing the renderer invents can reach another site.
+  ipcMain.on('settings:browse-open', (e, url) => {
+    if (!channelFor(e.sender)) return;
+    const u = petdexShared.allowedUrl(url);
+    if (u && u.hostname === petdexShared.HOSTS.site) shell.openExternal(u.toString()).catch(() => {});
+  });
+
   ipcMain.on('settings:close', (e) => { if (channelFor(e.sender)) { rememberSize(); close(); } });
   ipcMain.on('settings:minimize', (e) => { if (channelFor(e.sender)) win.minimize(); });
   ipcMain.on('settings:maximize', (e) => {

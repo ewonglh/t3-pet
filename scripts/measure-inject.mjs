@@ -4,7 +4,9 @@
 // writes anything outside the running app, and it only talks to 127.0.0.1.
 //
 // Usage: node scripts/measure-inject.mjs <port> <action>
-// Actions: info | instrument | counters | state | sleep | working | move | stop-move | settings
+// Actions: info | instrument | counters | state | sleep | working | move | stop-move | settings |
+// settings-close | browse-open | browse-grid | browse-close | browse-listscroll | browse-probe |
+// browse-thumb-check | browse-select | browse-detail-state | browse-install-now
 'use strict';
 
 const [, , portArg, action] = process.argv;
@@ -96,6 +98,151 @@ const ACTIONS = {
     BrowserWindow.prototype.focus = function () {};
     ipcMain.emit('open-menu', { sender: ov().webContents });
     return 'opening';
+  `,
+  // ---- Petdex Browse (#163) ---------------------------------------------------------------------
+  // Drives the settings renderer directly (executeJavaScript), the same way a person clicks. The
+  // measurement is about the settings window's own processes, so opening Browse through the real UI
+  // is the honest path. Nothing here talks to Petdex from the main process.
+  'browse-open': `
+    const s = st();
+    await s.webContents.executeJavaScript("(document.getElementById('st-browse') || { click(){ throw new Error('no Browse tab'); } }).click(); 'clicked'");
+    // Wait for the list to paint (or the offline message), up to 30 s.
+    for (let i = 0; i < 60; i++) {
+      const n = await s.webContents.executeJavaScript("document.querySelectorAll('#browse-scroll .brow').length");
+      const msg = await s.webContents.executeJavaScript("document.getElementById('browse-status') ? document.getElementById('browse-status').textContent : ''");
+      if (n > 0 || /offline|could not/i.test(msg)) return { rows: n, status: msg };
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    return { rows: 0, status: 'timeout' };
+  `,
+  'browse-grid': `
+    const s = st();
+    await s.webContents.executeJavaScript("(document.querySelector('#browse-view [data-view=grid]') || { click(){ throw new Error('no grid button'); } }).click(); 'clicked'");
+    // Let thumbnails stream for a while, then scroll about 100 pets past and wait again, so the
+    // numbers cover a grid that has actually built thumbnails and recycled tiles.
+    await new Promise((r) => setTimeout(r, 20000));
+    await s.webContents.executeJavaScript("(() => { const el = document.getElementById('browse-grid-scroll'); const rows = Math.ceil(100 / 8); for (let y = 0; y <= rows * 122; y += 122 * 4) { el.scrollTop = y; } return el.scrollTop; })()");
+    await new Promise((r) => setTimeout(r, 20000));
+    const tiles = await s.webContents.executeJavaScript("document.querySelectorAll('.btile').length");
+    const withImg = await s.webContents.executeJavaScript("document.querySelectorAll('.btile__img[src]').length");
+    return { tiles, withImg };
+  `,
+  'browse-close': `
+    const s = st();
+    await s.webContents.executeJavaScript("(document.getElementById('st-installed') || { click(){} }).click(); 'back'");
+    return 'browse closed';
+  `,
+  // Scroll the list the way a person flicks through it: a few hundred rows past, so the pool has
+  // been recycled and the category labels re-rendered many times over.
+  'browse-listscroll': `
+    const s = st();
+    const n = await s.webContents.executeJavaScript(\`(async () => {
+      const el = document.getElementById('browse-scroll');
+      for (let i = 0; i < 60; i++) {
+        el.scrollTop += 44 * 12;
+        await new Promise((r) => requestAnimationFrame(r));
+        await new Promise((r) => setTimeout(r, 16));
+      }
+      return el.scrollTop;
+    })()\`);
+    return { scrolledTo: n };
+  `,
+  // What Browse is holding, for explaining the numbers: the settings renderer's own heaps, how many
+  // rows it built, and what the main process keeps for the catalogue. Read-only.
+  'browse-probe': `
+    const s = st();
+    const page = await s.webContents.executeJavaScript(\`(() => {
+      const m = performance.memory || {};
+      return {
+        heapUsedMB: m.usedJSHeapSize ? m.usedJSHeapSize / 1048576 : null,
+        heapTotalMB: m.totalJSHeapSize ? m.totalJSHeapSize / 1048576 : null,
+        rows: document.querySelectorAll('#browse-scroll .brow').length,
+        tiles: document.querySelectorAll('.btile').length,
+        thumbs: document.querySelectorAll('.btile__img[src]').length,
+        status: (document.getElementById('browse-status') || {}).textContent || '',
+        cacheOn: !!(document.getElementById('browse-scroll') && document.getElementById('browse-scroll').offsetHeight),
+      };
+    })()\`);
+    return { page, mainHeapMB: +(process.memoryUsage().heapUsed / 1048576).toFixed(1) };
+  `,
+  // What the grid's tiles actually hold. A thumbnail that is blank (or a crop of empty sheet) has one
+  // colour in it, so the number of distinct colours per tile says whether the crop found the art.
+  'browse-thumb-check': `
+    const s = st();
+    return s.webContents.executeJavaScript(\`(() => {
+      const out = [];
+      for (const im of [...document.querySelectorAll('.btile__img[src]')].slice(0, 8)) {
+        const c = document.createElement('canvas');
+        c.width = im.naturalWidth || 1; c.height = im.naturalHeight || 1;
+        const ctx = c.getContext('2d');
+        try { ctx.drawImage(im, 0, 0); } catch { out.push({ slug: im.dataset.slug, err: 'draw' }); continue; }
+        const d = ctx.getImageData(0, 0, c.width, c.height).data;
+        const seen = new Set();
+        for (let i = 0; i < d.length; i += 4) seen.add(d[i] + ',' + d[i + 1] + ',' + d[i + 2] + ',' + d[i + 3]);
+        out.push({ slug: im.dataset.slug, w: c.width, h: c.height, colours: seen.size });
+      }
+      return out;
+    })()\`);
+  `,
+  // Pick the third row the way a person clicks it, then read what the detail panel shows: the name,
+  // the maker, the credit link and whether the preview image is up and animating.
+  'browse-select': `
+    const s = st();
+    return s.webContents.executeJavaScript(\`(() => {
+      const rows = document.querySelectorAll('#browse-scroll .brow');
+      const row = rows[2];
+      if (!row) return 'no rows';
+      row.click();
+      return row.dataset.slug;
+    })()\`);
+  `,
+  'browse-detail-state': `
+    const s = st();
+    return s.webContents.executeJavaScript(\`(() => {
+      const img = document.getElementById('browse-preview-img');
+      const w = document.getElementById('browse-preview');
+      return {
+        detailHidden: document.getElementById('browse-detail').hidden,
+        name: document.getElementById('browse-dl-name').textContent,
+        by: document.getElementById('browse-dl-by').textContent,
+        kind: document.getElementById('browse-dl-kind').textContent,
+        page: document.getElementById('browse-page').hidden ? null : document.getElementById('browse-page').dataset.url,
+        installShown: !document.getElementById('browse-install').hidden,
+        useShown: !document.getElementById('browse-use').hidden,
+        state: w.dataset.state,
+        animating: img.classList.contains('is-anim'),
+        imgW: img.naturalWidth, imgH: img.naturalHeight,
+        animName: getComputedStyle(img).animationName,
+      };
+    })()\`);
+  `,
+  // What the pane looks like around Browse: the shared options below it are hidden while Browse is
+  // up, and going back to Installed (or leaving the pane) restores them.
+  'browse-pane-state': `
+    const s = st();
+    return s.webContents.executeJavaScript(\`(() => ({
+      optionsHidden: document.getElementById('ps-pet-options').hidden,
+      browseSelected: document.getElementById('st-browse').getAttribute('aria-selected'),
+      installedPanelHidden: document.getElementById('ps-installed').hidden,
+      browsePanelHidden: document.getElementById('ps-browse').hidden,
+      petPaneHidden: document.getElementById('p-pets').hidden,
+    }))()\`);
+  `,
+  'browse-left-pane': `
+    const s = st();
+    await s.webContents.executeJavaScript("document.getElementById('t-general').click(); 'x'");
+    return 'left';
+  `,
+  // Press the real Install button (the probe points T3PET_PETDEX_DIR at a throwaway pet folder, so
+  // an install check never touches the pets the owner has).
+  'browse-install-now': `
+    const s = st();
+    return s.webContents.executeJavaScript(\`(() => {
+      const b = document.getElementById('browse-install');
+      if (!b || b.hidden) return 'no Install button';
+      b.click();
+      return 'clicked';
+    })()\`);
   `,
 };
 

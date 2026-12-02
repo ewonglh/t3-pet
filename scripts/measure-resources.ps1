@@ -21,7 +21,7 @@
 param(
   [Parameter(Mandatory)][string]$Name,
   [string]$SettingsJson = '{}',               # written to settings.json in the throwaway user-data folder
-  [ValidateSet('none', 'sleep', 'keep-asleep', 'working', 'move', 'settings', 'settings-close', 'cap60', 'cap30')][string]$Action = 'none',
+  [ValidateSet('none', 'sleep', 'keep-asleep', 'working', 'move', 'settings', 'settings-close', 'browse-list', 'browse-grid', 'cap60', 'cap30')][string]$Action = 'none',
   [int]$Seconds = 60,
   [int]$Runs = 2,
   [int]$Warmup = 20,
@@ -113,6 +113,10 @@ try {
     'cap60'    { [void](Invoke-Inject 'cap60') }
     'cap30'    { [void](Invoke-Inject 'cap30') }
     'settings-close' { [void](Invoke-Inject 'settings'); Start-Sleep -Seconds 6; [void](Invoke-Inject 'settings-close') }
+    # Petdex Browse (#163): open Settings, then the Browse tab (list, then grid with ~100 pets
+    # scrolled past). browse-grid waits inside its own inject for thumbnails to stream and scroll.
+    'browse-list' { [void](Invoke-Inject 'settings'); Start-Sleep -Seconds 6; [void](Invoke-Inject 'browse-open') }
+    'browse-grid' { [void](Invoke-Inject 'settings'); Start-Sleep -Seconds 6; [void](Invoke-Inject 'browse-open'); [void](Invoke-Inject 'browse-grid') }
     'working'  { [void](Invoke-Inject 'working') }
     'move'     { [void](Invoke-Inject 'move') }
     'settings' { [void](Invoke-Inject 'settings') }

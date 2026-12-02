@@ -281,3 +281,77 @@ Checked from per-frame logs on a real overlay (`main` was 240 frames a second in
 
 Not measured: the CPU of a held (pill open) or hovered floating pet. The pointer is muted in the measurement
 and the pill needs a real press, so those states were checked for their loop rate only (the slow timer, as above).
+
+## Fix 3 applied: Petdex Browse, measured (#163)
+
+`Settings → Pet → Browse` lists 5,413 Petdex pets and installs one with a click. Its non-functional
+targets were: List at most about 30 MB private memory over Settings alone, Grid at most about 80 MB,
+CPU at rest under 2% of one core, and memory back to the baseline after closing Settings.
+
+Measured on 01/12/2026 with `scripts/measure-resources.ps1`, Windows 11, Electron 44.11.6, a 240 Hz
+display, a 15 s warm-up and two 30 s readings per state (run 1 / run 2). Every state opened Settings
+on the **Pet** pane. Machine CPU was 21 to 30% during the windows (the result files record it). CPU is
+% of one core. Private memory is the total over every Electron process. The numbers below are the last
+run, taken on the final code; an earlier pass gave the same picture (+30 MB List, +22 to +30 MB Grid),
+so the run-to-run spread is a few MB to about a dozen, from Chromium's own GC.
+
+| State | Private RAM | Δ vs Settings/Pet | CPU, settings process | CPU, total |
+|---|---|---|---|---|
+| Never opened | 288 / 296 MB | — | — | 7.4 / 7.3 |
+| **Settings open on Pet (baseline)** | 432 / 401 MB | — | 0.05 / 0.00 | 9.2 / 9.1 |
+| **Browse, List** (5,413 pets) | 446 / 427 MB | **+14 / +26 MB** | 0.10 / 0.00 | 10.5 / 8.5 |
+| **Browse, Grid** after scrolling 100 pets | 453 / 454 MB | **+21 / +53 MB** | 0.00 / 0.00 | 9.8 / 9.6 |
+| **After closing Settings** | 335 / 332 MB | see below | window gone | 10.1 / 11.3 |
+| Same close, `main` at `9bcacc9` (no Browse code) | 335 / 337 MB |  | window gone | 12.6 / 18.7 |
+
+All four targets are met:
+
+- **List +14 to +26 MB** (target 30). Of that, the settings renderer is +2 to +7 MB; most is the main
+  process holding the parsed catalogue (about +25 MB over the baseline's own spread). It is one array
+  of 5,413 small objects, parsed once and released when Settings closes.
+- **Grid +21 to +53 MB** (target 80). The settings renderer is +8 MB over the List view, and no more
+  after 100 pets than at the start: the thumbnails are 64×69 PNGs (2 to 9 KB each, 600 kept at most)
+  and the sheets are never held.
+- **CPU at rest** in Browse is 0.00% of one core in the settings process, and the main process is 0.6
+  to 1.4%, which is inside the baseline's own noise (0.5 to 4.4). No timer runs while Browse is
+  closed or the window is hidden: the thumbnail queue stops, and the preview's CSS animation pauses.
+- **After close** the number is 40 MB above never-opened, but that is the same on `main` without any
+  of this work (335 against 288): it is the GPU process keeping compositor memory once a window has
+  been shown. The settings renderer process is gone (four processes, as at start), and the parsed
+  catalogue is dropped.
+
+### The Grid miss that was fixed
+
+The first Grid reading was **+170 MB**, a clear miss. Cause: decoding a sheet through an `<img>` plus a
+canvas copy decodes the whole 1536×1872 sheet (about 11 MB) and Chromium keeps the decoded image. The
+fix decodes **one frame, cropped and scaled, in a single `createImageBitmap()` call** (`browse.js`,
+`makeThumb`), so no full sheet is ever decoded. Measured again: +21 to +53 MB, inside the target. The
+spike note on #163 had already found that `nativeImage` cannot decode WebP and that `createImageBitmap`
+can.
+
+Two things caught while checking that fix, both now covered:
+
+- The sheets were being reported as WebP because the CDN names them `sprite.webp`, but some pets are
+  PNGs. A browser will not draw a PNG labelled WebP, so the type is now read from the bytes
+  (`sniffImage`), for both the preview and the install (which saves the sheet under the extension its
+  bytes really have, and says so in `pet.json`).
+- Thumbnails were checked to hold real art, not a blank crop: 8 sampled tiles had 510 to 2,228 distinct
+  colours each (a blank tile has one).
+
+### What was checked in the real window
+
+Through `scripts/measure-inject.mjs` driving the actual settings renderer, against the live catalogue
+(no fake server):
+
+- Browse opens on List with 13 rows built for 5,413 pets (virtualised: the row pool only ever holds
+  what is on screen), and the count line reads "5,413 pets on Petdex".
+- Clicking a row (`paper-ledger-spacer`) fills the detail panel (name, "by codexfede", "Object", a link
+  to `https://petdex.dev/pets/paper-ledger-spacer`) and shows the preview animating (`browse-idle`,
+  the sheet's 1536×1872 first-frame crop).
+- **Install** pressed for real, with the pet folder pointed at a throwaway directory
+  (`T3PET_PETDEX_DIR`): it wrote `pet.json` and `spritesheet.webp`, the normal loader accepts the folder
+  (9 rows, `image/webp`), and the button became **Use**. Nothing was written to `~/.petdex/pets`.
+
+Not measured or not automated: the settings window in light and dark themes by eye, reduced motion,
+keyboard-only navigation of the grid, and the offline message with a real network drop. These are
+listed as manual checks on the PR.

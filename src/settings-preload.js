@@ -15,6 +15,16 @@ contextBridge.exposeInMainWorld('settingsAPI', {
   // pair resolves with the pairing state, which never includes the token or part of it.
   pair: (token) => ipcRenderer.invoke('settings:pair', String(token || '')),
   unpair: () => ipcRenderer.invoke('settings:unpair'),
+  // Petdex Browse (#163). The window names a slug, never a URL or a path; the main process owns
+  // every download and file write. These are called only while the Browse tab is open.
+  browseCatalogue: (force) => ipcRenderer.invoke('settings:browse-catalogue', force === true),
+  browseSheet: (slug) => ipcRenderer.invoke('settings:browse-sheet', String(slug || '')),
+  browseThumbGet: (slug) => ipcRenderer.invoke('settings:browse-thumb-get', String(slug || '')),
+  browseThumbPut: (slug, dataUrl) => ipcRenderer.invoke('settings:browse-thumb-put', String(slug || ''), String(dataUrl || '')),
+  browseInstall: (slug) => ipcRenderer.invoke('settings:browse-install', String(slug || '')),
+  browseClearCache: () => ipcRenderer.invoke('settings:browse-clear-cache'),
+  // Opens a Petdex page (a pet's credit page, or the takedown note). Main re-checks the address.
+  browseOpen: (url) => ipcRenderer.send('settings:browse-open', String(url || '')),
   close: () => ipcRenderer.send('settings:close'),
   minimize: () => ipcRenderer.send('settings:minimize'),
   maximize: () => ipcRenderer.send('settings:maximize'),
