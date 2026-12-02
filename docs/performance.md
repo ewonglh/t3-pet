@@ -114,6 +114,22 @@ frame count is the same awake or asleep, which is the point of suspect 3.
   used **0.64 CPU seconds in total, 1.5% of one core** (60 polls answered, 3 processes ever).
 - The feature is off by default since #140, so only people who turn it on pay this.
 
+**Fixed in #156.** One long-lived helper now compiles once and answers a line per request
+(`src/main/foreground-window.js`, `src/main/foreground-helper.js`), and the poll is skipped while the
+pet sleeps and when there is only one display. Re-measured on 03/12/2026, Windows 11, PowerShell 5.1,
+with the same job-object accounting:
+
+| | Before: one process a poll (`measure-foreground-poll.ps1`, 6 polls) | After: one helper (`foregroundRect`, 150 requests at 700 ms) | After: 3000 back-to-back requests |
+|---|---|---|---|
+| CPU a poll | 0.823 s | 7.7 ms | 0.75 ms (marginal, start-up excluded) |
+| Constants | 3.8 processes a poll | 5 processes ever, 0 after | same |
+| At 85 polls a minute | 118% of one core | 1.1% of one core | 0.1% |
+| Answer | about 1 ms | 0.8 ms average, 3.2 ms worst | 0.8 ms average |
+
+The first answer after start-up takes about 0.9 s (the launch and the one compile); the start-up cost
+is paid once per visit to the mode, not per poll. The 1.1% figure includes that start-up spread over
+150 requests; on a longer visit it tends to the marginal 0.1%. Both agree with the #127 spike's 1.5%.
+
 ### 2. The cursor poll in the main process: partly confirmed, not worth fixing
 
 - `pollCursor` runs every 33 ms while awake and every 250 ms while asleep, so it slows down, it does
@@ -191,7 +207,7 @@ frame count is the same awake or asleep, which is the point of suspect 3.
 |---|---|---|---|
 | 1 | Cap the pet loop: 30 fps for floating, 60 fps for drag, fall and chasing, never the display rate | Idle floating 44% to 9% at 30, 15% at 60 (measured). Follow cursor 36 to 46% to about 15%. Applies to every default user. | S: one change in `schedule()` |
 | 2 | Let a floating pet rest: asleep, held (pill open) or hovered switches to the slow timer, and the bob stops | Floating asleep from 28 to 40% towards the gravity-on figure of 1.1% (not yet measured with the change) | S to M: `moving()` and the bob in `render()` |
-| 3 | Active window: one long-lived PowerShell that compiles once; skip it while asleep; skip it when there is one display; do not start a poll while one is running | Active window mode from about 100% to about 1.5% of one core (measured). Only affects people who use that mode. | M |
+| 3 | Active window: one long-lived PowerShell that compiles once; skip it while asleep; skip it when there is one display; do not start a poll while one is running | Active window mode from about 100% to about 1.5% of one core (measured). Only affects people who use that mode. **Done, #156: 118% to 1.1%** | M |
 | 4 | Re-measure and look at memory: a real 2 MB pet sheet, and the 55 MB left after closing settings | Unknown. Could be 0, could be 50 MB. | S: measurement only |
 
 Do 1 and 2 first. They are small, they apply to every install, and together they take the default
