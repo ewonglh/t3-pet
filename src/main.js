@@ -3,7 +3,7 @@
 // the cursor position and T3 Code's status, and owns the tray menu and the demo hotkeys.
 'use strict';
 const path = require('node:path');
-const { app, BrowserWindow, screen, ipcMain, Tray, Menu, globalShortcut, shell, nativeTheme, safeStorage } = require('electron');
+const { app, BrowserWindow, screen, ipcMain, Tray, Menu, globalShortcut, shell, nativeTheme, safeStorage, net } = require('electron');
 const { spawn } = require('node:child_process');
 const { DEFAULT_KEYS, DEFAULT_TEST_KEYS, build: buildKeymap, withDefaults, label: keyLabel } = require('./shared/keymap');
 const theme = require('./shared/theme');
@@ -1047,6 +1047,12 @@ app.whenReady().then(() => {
   const petdex = createPetdex({
     cacheDir: path.join(app.getPath('userData'), 'petdex-cache'),
     log: (m) => console.log(`[t3-pet] ${m}`),
+    // Electron's net.fetch, not Node's fetch (#172): the network work then runs in Chromium's network
+    // service, and the main process gives its memory back when Settings closes. With Node's fetch
+    // (undici) about 26 MB of native memory stayed in main after Browse, untouched by a forced GC.
+    // net.fetch cancels a redirect under redirect: 'manual' rather than returning it, so a redirect
+    // now fails closed; Petdex serves its catalogue and assets without redirects.
+    fetchImpl: (url, init) => net.fetch(url, init),
   });
   settingsWin = createSettingsWindow({
     settings: () => settings,

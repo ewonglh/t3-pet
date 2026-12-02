@@ -459,3 +459,32 @@ with the existing `measure-inject.mjs` actions (`settings`, `browse-open`, `brow
 Browse and then closes Settings. The grid with thumbnails (`browse-grid`) was not used for this
 question: it drives the live catalogue and scrolls 100 pets, and the interest was in what is left after
 a close, not in the grid's own cost. Memory is located by Chromium process role, not by allocation.
+
+## Fix 4 applied: Browse gives main's memory back (#172)
+
+02/12/2026. #157 found about 33 MB of private memory left in the main process after Browse was opened
+and Settings closed. A forced garbage collection (`--expose-gc`, two passes) showed the JavaScript heap
+was already back to its start (7 MB used, 8 MB total), so nothing was still referenced: the remainder
+was native memory from Node's own `fetch` (undici) in the main process. The Petdex module now fetches
+through Electron's `net.fetch`, which runs the network work in Chromium's network service.
+
+Main process private memory, one throwaway instance per row (`--user-data-dir` and an empty
+`T3PET_PETDEX_DIR`), read 30 s after Settings closed:
+
+| Case | Main before | Main after close |
+|---|---|---|
+| Node fetch: Settings, Browse | 103 MB | 129 MB |
+| net.fetch: Settings only (control) | 104 MB | 92 MB |
+| net.fetch: Settings, Browse | 104 MB | 96 MB |
+| net.fetch: Settings, Browse, select a pet (preview) | 107 MB | 99 MB |
+| net.fetch: Settings, Browse, preview, Install | 104 MB | 130 MB |
+
+While Browse is open, main also peaks lower: 137 MB against 171 MB with Node's fetch.
+
+- **Browse and the preview now leave about 7 MB** above the Settings-only control, down from about 33 MB.
+- **An install leaves more,** but it changes the app's state: a new installed pet is listed, gets its
+  tile picture and joins the tray menu. Comparing it with a Browse that installed nothing is not like for
+  like. It is left as an observation, not a leak.
+- **Redirects:** `net.fetch` cancels a redirect under `redirect: 'manual'` rather than returning it, so
+  a redirect now fails closed with "redirect not allowed". Petdex served its catalogue and the sheets
+  and `pet.json` files checked (four pets) with no redirects.
