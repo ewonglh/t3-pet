@@ -3,8 +3,8 @@
   "version": "0.6.0",
   "private": true,
   "description": "A pixel-art T3 Code desktop pet that follows your cursor and shows your agents' status.",
-  "repository": "github:kausthubh-coder/t3-pet",
-  "homepage": "https://github.com/kausthubh-coder/t3-pet#readme",
+  "repository": "github:ewonglh/t3-pet",
+  "homepage": "https://github.com/ewonglh/t3-pet#readme",
   "main": "src/main.js",
   "scripts": {
     "start": "node scripts/start.js",
@@ -14,6 +14,9 @@
     "dist:dir": "npm run icon && electron-builder --win --dir --publish never"
   },
   "license": "MIT",
+  "dependencies": {
+    "electron-updater": "~6.8.12"
+  },
   "devDependencies": {
     "electron": "44.11.6",
     "electron-builder": "^26.18.0"
@@ -46,7 +49,9 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "perMachine": false,
-      "deleteAppDataOnUninstall": false
-    }
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "publish": { "provider": "github", "owner": "ewonglh", "repo": "t3-pet" }
   }
 }
