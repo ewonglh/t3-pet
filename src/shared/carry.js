@@ -49,5 +49,14 @@
     return { x: point.x - workArea.x, y: point.y - workArea.y };
   }
 
-  return { displayForPoint, reason, rebase };
+  // Where a move that waited for the overlay ends: a held pet goes to the display the pointer is on
+  // now (it may have moved on while the pet was hidden); any other move goes to the display it was
+  // sent to, if that display is still there. Null when there is nowhere to go.
+  function target({ held, displays, point, wanted } = {}) {
+    if (held) return displayForPoint(displays, point);
+    if (!wanted || !Array.isArray(displays)) return null;
+    return displays.find((x) => x.id === wanted.id) || null;
+  }
+
+  return { displayForPoint, reason, rebase, target };
 });

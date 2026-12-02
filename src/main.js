@@ -48,7 +48,7 @@ let asleep = false;
 let following = false; // follow the cursor: off by default, remembered in settings.json
 let displayFollowMode = 'never'; // #62: 'cursor', 'window' or 'never'; 'never' is the default (#140)
 let held = false; // #178: the pet is in hand (a drag), so the window follows the pointer's display
-let carryPending = null; // #178: { timer } while the overlay hides the pet before a carried move
+let carryPending = null; // #178: { display, reason, timer } while the overlay hides the pet before a move
 let live = null; // status from the DB, or null when there is none
 let livePhase = 'off'; // the live socket: 'off' | 'connecting' | 'connected' | 'failed' (#23)
 let forced = null; // status forced by a hotkey / tray
@@ -122,9 +122,11 @@ function syncToDisplay(rect, point, reason) {
   const changed = d.id !== displayId;
   const resized = !changed && (wa.x !== workArea.x || wa.y !== workArea.y || wa.width !== workArea.width || wa.height !== workArea.height);
   if (!changed && !resized) return;
-  // A carried pet going to another display (#178): the overlay hides it first, then finishCarry
-  // moves the window. Moving first would show the pet at its old place on the new display.
-  if (held && changed) { startCarry(); return; }
+  // Any move to another display (#178): a carried pet, Active window, Follow the cursor, a display
+  // unplugged. The overlay hides the pet first, then finishCarry moves the window. Moving first would
+  // show the pet for a frame at its old place on the new display. Before the overlay is ready
+  // there is no pet to hide, so the window moves at once.
+  if (changed && ready) { startCarry(d, reason); return; }
   displayId = d.id;
   workArea = { ...wa };
   win.setBounds(workArea);
@@ -134,14 +136,15 @@ function syncToDisplay(rect, point, reason) {
   sendDisplay(carry.reason({ held, changed, fallback: reason }));
 }
 
-// A carry (#178) in two steps. startCarry asks the overlay to hide the pet; it answers carry-ready
-// once a frame without the pet is on screen, or CARRY_WAIT_MS passes. finishCarry then moves the
-// window to the pointer's display and sends the new size with the pointer in the new work area's
-// coordinates, in one message, so the pet is placed under the pointer before it is shown again.
+// A move to another display (#178) in two steps. startCarry asks the overlay to hide the pet; it
+// answers carry-ready once a frame without the pet is on screen, or CARRY_WAIT_MS passes.
+// finishCarry then moves the window and sends the new size with the pointer in the new work area's
+// coordinates, in one message, so the pet is placed (under the pointer for a carry, dropped in for
+// a switch) before it is shown again. A newer target while one is pending replaces it.
 const CARRY_WAIT_MS = 120;
-function startCarry() {
-  if (carryPending) return;
-  carryPending = { timer: setTimeout(finishCarry, CARRY_WAIT_MS) };
+function startCarry(display, reason) {
+  if (carryPending) { carryPending.display = display; carryPending.reason = reason; return; }
+  carryPending = { display, reason, timer: setTimeout(finishCarry, CARRY_WAIT_MS) };
   send('carry-prep');
 }
 function cancelCarry() {
@@ -150,11 +153,15 @@ function cancelCarry() {
   carryPending = null;
 }
 function finishCarry() {
-  if (!carryPending) return;
+  const pending = carryPending;
+  if (!pending) return;
   cancelCarry();
   if (!win || win.isDestroyed()) return;
   const p = screen.getCursorScreenPoint();
-  const d = carry.displayForPoint(screen.getAllDisplays(), p);
+  const displays = screen.getAllDisplays();
+  // A held pet goes where the pointer is now; any other move goes to the display it was sent to,
+  // if that display is still there.
+  const d = carry.target({ held, displays, point: p, wanted: pending.display });
   const changed = !!d && d.id !== displayId;
   if (d) {
     displayId = d.id;
@@ -164,7 +171,7 @@ function finishCarry() {
   lastCursor = carry.rebase(p, workArea);
   // Always answered, even when the pointer went back or no display was found: the overlay shows
   // the pet again on any display message.
-  send('display', { width: workArea.width, height: workArea.height, reason: carry.reason({ held, changed }), cursor: lastCursor });
+  send('display', { width: workArea.width, height: workArea.height, reason: carry.reason({ held, changed, fallback: pending.reason }), cursor: lastCursor });
 }
 
 // The cursor brings the pet to its display; the active-window mode asks the foreground window's

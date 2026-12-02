@@ -55,7 +55,9 @@ window to the other display. That happens in every Display mode, because the pet
   display the pointer is on, in every mode. The foreground window is not read while the pet is
   held, so a drag does not launch the PowerShell helper on every tick.
 - The move is a short hand-off, because moving the window first would show the pet for a frame at
-  its old place on the new display (worst on screens of different sizes):
+  its old place on the new display (worst on screens of different sizes). Every move to another
+  display uses it, not only a drag: Active window, Follow the cursor, and a display unplugged. For
+  those the reason is `switch`, and the pet drops in on the new display before it is shown:
   1. main sends `carry-prep`; the overlay hides the pet and its shadow and answers `carry-ready`
      after two animation frames (or main goes ahead after 120 ms);
   2. main moves the window and sends `display` with the reason `carry` and the pointer in the new

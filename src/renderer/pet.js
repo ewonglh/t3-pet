@@ -102,7 +102,7 @@
       const first = !this.sized;
       this.w = w; this.h = h; this.sized = true;
       // Hidden for a carry (#178): shown again after the next frame is drawn, whatever the reason.
-      if (this.carryHidden) this.showAfterRender = true;
+      if (this.carryHidden) { this.showAfterRender = true; this.drawNow(); }
       // A carried pet (#178): the window moved to another display mid-drag. Keep the drag going and
       // reset nothing: no drop-in, no mode change, no clamp of the pet's old x into the new width.
       // Main sends this just before the cursor frame rebased into the new work area, so the next
@@ -129,6 +129,13 @@
         this.x = clamp(this.x, 30, w - 30);
       }
       this.kick();
+    }
+
+    // Where the pointer is, in this window's coordinates, after the window moved to another display
+    // (#178). Not a pointer move: nothing wakes and the idle clock is left alone.
+    placeCursor(x, y) {
+      const c = this.cursor;
+      c.x = x; c.y = y; c.has = true;
     }
 
     pointer(x, y) {

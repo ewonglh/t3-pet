@@ -90,7 +90,12 @@
   // A carried move (#178) brings the pointer in the new display's coordinates in the same message,
   // so the pet is placed from it, not from the last pointer on the old display.
   api.on('display', (d) => {
-    if (d.cursor) { pet.pointer(d.cursor.x, d.cursor.y); shell.pointer(d.cursor.x, d.cursor.y); }
+    // A carry moves the pet with the pointer; any other switch only re-bases where the pointer is,
+    // so it does not count as the pointer moving (and wake a sleeping pet).
+    if (d.cursor) {
+      if (d.reason === 'carry') pet.pointer(d.cursor.x, d.cursor.y); else pet.placeCursor(d.cursor.x, d.cursor.y);
+      shell.pointer(d.cursor.x, d.cursor.y);
+    }
     pet.setBounds(d.width, d.height, d.reason);
   });
   // Before a carried move (#178): hide the pet, and tell main once a frame without it is drawn.
