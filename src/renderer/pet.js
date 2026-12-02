@@ -101,6 +101,11 @@
     setBounds(w, h, reason) {
       const first = !this.sized;
       this.w = w; this.h = h; this.sized = true;
+      // A carried pet (#178): the window moved to another display mid-drag. Keep the drag going and
+      // reset nothing: no drop-in, no mode change, no clamp of the pet's old x into the new width.
+      // Main sends this just before the cursor frame rebased into the new work area, so the next
+      // drag frame places the pet under the pointer using this window's size and origin.
+      if (reason === 'carry' && this.mode === 'drag') { this.kick(); return; }
       if (first || reason === 'switch') {
         // drop in from above, near the cursor if we know where it is
         const tx = this.cursor.has ? this.cursor.x - CFG.stopDist * this.k() : w * 0.72;
@@ -210,19 +215,56 @@
       this.prevMode = p.mode === 'drag' ? 'ground' : p.mode;
       this.mode = 'drag'; this.timers.drag = 0;
       this.softLanding = false;
+      // In hand (#178): the main process now moves the window to the pointer's display, so the
+      // drag can cross a seam. drop() sends the matching false on every way the drag can end.
+      this.host.setHeld && this.host.setHeld(true);
       this.kick();
+    }
+
+    // The pet leaves the hand (#178): gravity on falls to this display's floor, gravity off floats
+    // there. Used by the drag release and by every path that ends a drag the user did not finish
+    // (a pointer cancel, the window losing focus, the renderer going away). Returns true when it
+    // ended a drag, so the caller can clear its own dragging look.
+    release(thrown) {
+      const d = this.drag;
+      this.drag = null;
+      if (!d) return false;
+      this.host.setHeld && this.host.setHeld(false);
+      this.softLanding = false;
+      if (!this.gravity) {
+        // Released with gravity off: carry on floating from where it was let go.
+        this.mode = 'float'; this.vy = 0; this.vx = 0;
+      } else {
+        this.mode = 'fall'; this.timers.fall = 0;
+        const k = thrown ? 1 : 0; // a throw keeps its momentum; an interrupted drag drops straight
+        this.vx = clamp(d.vx * 0.6 * k, -1400, 1400);
+        this.vy = clamp(-d.vy * 0.5 * k, -600, 900);
+      }
+      this.updateHover();
+      this.kick();
+      return true;
+    }
+
+    // Drop the pet without a finish: a pointer cancel, the window losing focus or the renderer
+    // going away mid-press or mid-drag. A press that never lifted is put back where it stood, with no
+    // click counted; a drag is released in place. Returns true when it was a drag (for the caller's
+    // dragging look).
+    drop() {
+      if (this.drag) return this.release(false);
+      if (this.press) {
+        this.cancelPress();
+        return false;
+      }
+      return false;
     }
 
     // The pointer left the window, or a menu opened, mid-press: drop it without counting it as a
     // click, so nothing is petted or thrown by accident, and put the pet back where it was.
     cancelPress() {
+      if (this.drag) { this.release(false); return; }
       const p = this.press;
       this.press = null;
-      const d = this.drag;
-      this.drag = null;
-      if (p) { this.mode = p.mode; this.x = p.px; this.alt = p.palt; }
-      else if (d) this.mode = !this.gravity ? 'float' : d.palt > 1 ? 'fall' : 'ground';
-      if (d) { this.vx = 0; this.vy = 0; this.timers.fall = 0; }
+      if (p) { this.mode = p.mode; this.x = p.px; this.alt = p.palt; this.vx = 0; this.vy = 0; this.timers.fall = 0; }
       this.updateHover();
       this.kick();
     }
@@ -247,19 +289,7 @@
         this.press = p;
         this.lift();
       }
-      const d = this.drag;
-      if (!d) return;
-      this.drag = null;
-      if (!this.gravity) {
-        // Released from a drag with gravity off: carry on floating from where it was let go.
-        this.mode = 'float'; this.vy = 0; this.vx = 0;
-      } else {
-        this.mode = 'fall'; this.timers.fall = 0;
-        this.vx = clamp(d.vx * 0.6, -1400, 1400);
-        this.vy = clamp(-d.vy * 0.5, -600, 900);
-      }
-      this.updateHover();
-      this.kick();
+      this.release(true);
     }
 
     setStatus(s) {
@@ -426,6 +456,9 @@
         const a = 1 - Math.exp(-dt * 14);
         d.vx += (ivx - d.vx) * a; d.vy += (-ivy - d.vy) * a;
         d.swing += (clamp(d.vx / 700, -1, 1) - d.swing) * (1 - Math.exp(-dt * 8));
+        // Clamped to this window's edges. After a carry the window is the new display's, and the
+        // cursor frame with it is rebased into it (#178), so the clamp is against the right window
+        // and never pins the pet to the display it was dragged from.
         this.x = clamp(nx, 10, this.w - 10); this.alt = nalt;
         this.vx = 0;
         return;

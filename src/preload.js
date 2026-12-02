@@ -10,6 +10,10 @@ contextBridge.exposeInMainWorld('petAPI', {
   setClickable: (on) => ipcRenderer.send('clickable', !!on),
   setKeysActive: (on) => ipcRenderer.send('keys-active', !!on),
   setAsleep: (asleep) => ipcRenderer.send('asleep', !!asleep),
+  // The pet is in hand (#178): true from pick-up to release, so the overlay window follows the
+  // pointer's display while it is dragged, and the drag is kept across a move. Every way a drag
+  // ends sends false, so a dropped pet never leaves the window following the pointer.
+  setHeld: (held) => ipcRenderer.send('pet-held', !!held),
   openApp: () => ipcRenderer.send('open-app'),
   openMenu: () => ipcRenderer.send('open-menu'),
   openLive: () => ipcRenderer.send('live-open'),

@@ -20,6 +20,8 @@
       if (shell) shell.petHover(on); else setClickable(on);
     },
     setAsleep(asleep) { api.setAsleep(asleep); },
+    // In hand (#178): the main process moves the window to the pointer's display while it is dragged.
+    setHeld(held) { api.setHeld(held); },
     frame() { if (shell) shell.frame(); },
   });
 
@@ -69,12 +71,18 @@
   // runs on the focused row). Escape reaches that handler; an outside click lands on the transparent
   // overlay behind it and closes the menu here. Losing focus (another app was clicked) closes it too.
   window.addEventListener('mousedown', (e) => { if (menu.isOpen && !menu.el.contains(e.target)) menu.close('outside'); }, true);
-  // Losing focus also cancels a press in flight (#106): the pointer left mid-gesture, so it is not a
-  // click, and the pet is put back where it was rather than being petted or left in the air.
+  // Losing focus also ends a press or a drag in flight (#106, #178): the pointer left mid-gesture,
+  // so it is not a click. A press that never lifted is put back where it stood; a drag puts the pet
+  // down, so its window stops following the pointer and it falls or floats in place.
   window.addEventListener('blur', () => {
     if (menu.isOpen) menu.close('blur');
     if (shell && shell.cards.barOn) shell.cards.closeAllReplies(); // clicked into another app: the bar goes (draft kept)
-    pet.cancelPress(); body.classList.remove('grabbing'); shell.dragEnd();
+    pet.drop(); body.classList.remove('grabbing'); shell.dragEnd();
+  });
+  // A pointer cancel (the OS took the pointer away) ends a drag the same way (#178).
+  window.addEventListener('pointercancel', () => {
+    if (menu.isOpen) return;
+    if (pet.drop()) body.classList.remove('grabbing');
   });
 
   api.on('cards', (list) => shell.setCards(Array.isArray(list) ? list : []));
@@ -158,5 +166,7 @@
     pet.pointerUp(); body.classList.remove('grabbing');
     shell.dragEnd();
   });
+  // If the renderer is torn down mid-drag, let the window stop following the pointer (#178).
+  window.addEventListener('pagehide', () => pet.drop());
   api.ready();
 })();

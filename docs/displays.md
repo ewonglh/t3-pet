@@ -42,3 +42,26 @@ Electron options do not call `user32` either; that is why PowerShell wins here.
 - Displays added or removed: `screen.on('display-added' / 'display-removed' /
   'display-metrics-changed')` re-runs the sync. With `never`, if the display the pet is on is gone,
   the pet moves to the nearest remaining one rather than staying on a display that no longer exists.
+## Dragging the pet to another display (#178)
+
+The window is one display's work area, so a drag that takes the pet past a seam has to move the
+window to the other display. That happens in every Display mode, because the pet is in your hand:
+
+- The renderer says when the pet is picked up and put down (`pet-held`, a boolean, via preload).
+  Every way a drag can end sends the "down": the release, a pointer cancel, the window losing focus,
+  and a renderer reload or crash (main clears it too, so a dead renderer cannot leave the window
+  following the pointer).
+- While held, main's cursor poll sends the window to the display the pointer is on, in every mode,
+  and tells the overlay `display` with the reason `carry`. The foreground window is not read while
+  the pet is held, so a drag does not launch the PowerShell helper on every tick.
+- `setBounds(..., 'carry')` in `src/renderer/pet.js` keeps the drag going: no drop-in, no mode
+  change. The next cursor frame, in the new work area's coordinates, puts the pet under the pointer
+  at the same size. Until then the drag does not clamp x to the window's edge, so the pet is not
+  pinned to the old edge while the window moves.
+- After the drop: gravity on falls to that display's floor, gravity off floats there. **Never** stays
+  on the new display; **Follow the cursor** is already there; **Follow the active window** returns to
+  the active window's display on its next poll.
+
+Which display a point is on, and the `carry` reason, are in `src/shared/carry.js`, tested in
+`test/carry.test.js` against a fake two-display layout. A point on a seam belongs to the display that
+lists it first, so a drag landing exactly on the edge does not flap.

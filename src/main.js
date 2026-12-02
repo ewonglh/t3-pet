@@ -24,6 +24,7 @@ const { foregroundRect } = require('./main/foreground-window');
 const { createUpdater } = require('./main/updater');
 const updateState = require('./shared/update-state');
 const displayFollow = require('./shared/display-follow');
+const carry = require('./shared/carry');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -46,6 +47,7 @@ let lastCursor = { x: NaN, y: NaN };
 let asleep = false;
 let following = false; // follow the cursor: off by default, remembered in settings.json
 let displayFollowMode = 'never'; // #62: 'cursor', 'window' or 'never'; 'never' is the default (#140)
+let held = false; // #178: the pet is in hand (a drag), so the window follows the pointer's display
 let live = null; // status from the DB, or null when there is none
 let livePhase = 'off'; // the live socket: 'off' | 'connecting' | 'connected' | 'failed' (#23)
 let forced = null; // status forced by a hotkey / tray
@@ -96,7 +98,8 @@ function createWindow() {
   win.once('ready-to-show', () => win.showInactive());
   win.on('closed', () => { win = null; replyFocus = false; });
   win.on('blur', releaseReplyFocus); // focus went elsewhere: the follow-up bar closes and the window is given back (#137)
-  win.webContents.on('render-process-gone', () => { ready = false; if (win) { replyFocus = false; win.setFocusable(false); win.setIgnoreMouseEvents(true, { forward: true }); win.reload(); } });
+  // A dead renderer cannot be holding the pet (#178): forget any drag.
+  win.webContents.on('render-process-gone', () => { ready = false; held = false; if (win) { replyFocus = false; win.setFocusable(false); win.setIgnoreMouseEvents(true, { forward: true }); win.reload(); } });
 }
 
 function sendDisplay(reason) {
@@ -109,7 +112,10 @@ function sendDisplay(reason) {
 // 'window' the caller supplies the foreground window's rect (or null when it cannot be read, which
 // leaves the pet on its current display).
 function syncToDisplay(rect, point, reason) {
-  const d = rect ? displayFollow.pickDisplay(screen.getAllDisplays(), rect) : screen.getDisplayNearestPoint(point);
+  const displays = screen.getAllDisplays();
+  // A carried pet (#178): the display the pointer is on, so a drag follows it across a seam.
+  const d = held && point ? carry.displayForPoint(displays, point)
+    : rect ? displayFollow.pickDisplay(displays, rect) : screen.getDisplayNearestPoint(point);
   if (!d) return;
   const wa = d.workArea;
   const changed = d.id !== displayId;
@@ -118,7 +124,10 @@ function syncToDisplay(rect, point, reason) {
   displayId = d.id;
   workArea = { ...wa };
   win.setBounds(workArea);
-  sendDisplay(changed ? 'switch' : reason || 'resize');
+  // A carried pet (#178) has to be given the cursor in the new work area at once; the next poll
+  // sends it even if the pointer itself did not move (only the display did).
+  if (held) lastCursor = { x: NaN, y: NaN };
+  sendDisplay(carry.reason({ held, changed, fallback: reason }));
 }
 
 // The cursor brings the pet to its display; the active-window mode asks the foreground window's
@@ -129,6 +138,10 @@ const ACTIVE_POLL_MS = 700;
 let activeAt = 0;
 let activeRect = null; // the last read foreground rect, or null
 function syncDisplay(point, reason) {
+  // A carried pet (#178) follows the pointer's display in every mode, so a drag can cross screens.
+  // The foreground window is not read while it is in hand, so a drag cannot launch the PowerShell
+  // helper on every cursor tick.
+  if (held) { syncToDisplay(null, point, reason); return; }
   if (displayFollowMode === 'never') {
     // Stay on the display it is on. If that display is gone (unplugged), pick the nearest remaining
     // one from the window's last rect, so the pet is never left on a display that no longer exists.
@@ -142,7 +155,7 @@ function syncDisplay(point, reason) {
       activeAt = Date.now();
       foregroundRect((line) => {
         activeRect = displayFollow.parseRect(line);
-        if (activeRect && displayFollowMode === 'window') syncToDisplay(activeRect, null, 'window');
+        if (activeRect && displayFollowMode === 'window' && !held) syncToDisplay(activeRect, null, 'window');
       });
     }
     if (activeRect) syncToDisplay(activeRect, null, reason);
@@ -151,7 +164,16 @@ function syncDisplay(point, reason) {
   syncToDisplay(null, point, reason);
 }
 
-// Poll the cursor: ~30 Hz while awake, 4 Hz while the pet sleeps. Only send when it moved.
+// The pet is in hand (#178). The poll speeds up at once, so a drag that starts from a sleeping pet
+// is followed at 30 Hz, and the window goes to the pointer's display (syncDisplay).
+function setHeld(on) {
+  on = !!on;
+  if (on === held) return;
+  held = on;
+  if (held && cursorTimer) { clearTimeout(cursorTimer); pollCursor(); }
+}
+
+// Poll the cursor: ~30 Hz while awake or in hand, 4 Hz while the pet sleeps. Only send when it moved.
 function pollCursor() {
   cursorTimer = null;
   if (!win || win.isDestroyed()) return;
@@ -162,7 +184,7 @@ function pollCursor() {
     lastCursor = { x, y };
     send('cursor', lastCursor);
   }
-  cursorTimer = setTimeout(pollCursor, asleep ? 250 : 33);
+  cursorTimer = setTimeout(pollCursor, held || !asleep ? 33 : 250);
 }
 
 // ---- status -------------------------------------------------------------------------------
@@ -660,7 +682,7 @@ function setDisplayFollow(mode) {
   settings = { ...settings, display: m };
   saveSettings('display to follow');
   activeAt = 0; activeRect = null;
-  if (win) syncDisplay(screen.getCursorScreenPoint(), 'switch');
+  if (win) syncDisplay(screen.getCursorScreenPoint(), held ? 'carry' : 'switch');
   updateTray();
   if (settingsWin) settingsWin.sendState();
 }
@@ -1036,9 +1058,17 @@ ipcMain.on('asleep', (_e, v) => {
   asleep = !!v;
   if (!asleep && cursorTimer) { clearTimeout(cursorTimer); pollCursor(); }
 });
+// A carried pet (#178): true from pick-up to release, so the window follows the pointer's display
+// while it is dragged. The renderer sends false on every way a drag can end, and this process also
+// clears it when the renderer reloads or goes away.
+ipcMain.on('pet-held', (e, on) => {
+  if (!win || e.sender !== win.webContents) return;
+  setHeld(on === true);
+});
 ipcMain.on('ready', (e) => {
   if (!win || e.sender !== win.webContents) return;
   ready = true;
+  held = false; // a reloaded renderer has dropped any drag it was in
   if (replyFocus) setReplyFocus(false); // a reloaded renderer starts with no bar up
   lastSent = '';
   lastCursor = { x: NaN, y: NaN };
@@ -1137,7 +1167,7 @@ app.whenReady().then(() => {
     updater.start();
   }
 
-  const resync = () => { if (win) syncDisplay(screen.getCursorScreenPoint(), 'resize'); };
+  const resync = () => { if (win) syncDisplay(screen.getCursorScreenPoint(), held ? 'carry' : 'resize'); };
   screen.on('display-metrics-changed', resync);
   screen.on('display-added', resync);
   screen.on('display-removed', resync);
