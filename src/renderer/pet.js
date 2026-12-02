@@ -113,7 +113,7 @@
         const c = this.cursor, d = this.drag;
         this.x = clamp(c.x - d.gx, 10, w - 10);
         this.alt = Math.max(0, this.groundY() - (c.y - d.gy));
-        this.kick();
+        this.drawNow();
         return;
       }
       if (first || reason === 'switch') {
@@ -712,6 +712,13 @@
         const ms = Math.min(1000 / ((f && f.fps) || 8), f && f.resting ? Math.max(16, f.waitMs + 1) : Infinity);
         this.timer = setTimeout(() => this.loop(performance.now()), ms);
       }
+    }
+
+    // Draw on the next display frame, not at the capped rate: the pet is hidden for a carry (#178)
+    // until this frame, so every frame waited is a frame it is missing from the screen.
+    drawNow() {
+      if (this.timer) { clearTimeout(this.timer); this.timer = 0; }
+      if (!this.raf) this.raf = requestAnimationFrame((n) => this.loop(n));
     }
 
     // Something changed: draw soon. A capped-rate timer is at most one frame away, so it is left to

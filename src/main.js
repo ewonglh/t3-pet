@@ -210,7 +210,10 @@ function setHeld(on) {
   if (held && cursorTimer) { clearTimeout(cursorTimer); pollCursor(); }
 }
 
-// Poll the cursor: ~30 Hz while awake or in hand, 4 Hz while the pet sleeps. Only send when it moved.
+// Poll the cursor: ~30 Hz while awake, 4 Hz while the pet sleeps, and 60 Hz while it is in hand
+// (#178), the overlay's drag frame rate, so a held pet keeps up with the pointer and a seam is
+// noticed within a frame. Only send when it moved.
+const HELD_POLL_MS = 16;
 function pollCursor() {
   cursorTimer = null;
   if (!win || win.isDestroyed()) return;
@@ -221,7 +224,7 @@ function pollCursor() {
     lastCursor = { x, y };
     send('cursor', lastCursor);
   }
-  cursorTimer = setTimeout(pollCursor, held || !asleep ? 33 : 250);
+  cursorTimer = setTimeout(pollCursor, held ? HELD_POLL_MS : asleep ? 250 : 33);
 }
 
 // ---- status -------------------------------------------------------------------------------

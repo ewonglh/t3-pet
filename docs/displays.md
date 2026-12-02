@@ -51,13 +51,20 @@ window to the other display. That happens in every Display mode, because the pet
   Every way a drag can end sends the "down": the release, a pointer cancel, the window losing focus,
   and a renderer reload or crash (main clears it too, so a dead renderer cannot leave the window
   following the pointer).
-- While held, main's cursor poll sends the window to the display the pointer is on, in every mode,
-  and tells the overlay `display` with the reason `carry`. The foreground window is not read while
-  the pet is held, so a drag does not launch the PowerShell helper on every tick.
-- `setBounds(..., 'carry')` in `src/renderer/pet.js` keeps the drag going: no drop-in, no mode
-  change. The next cursor frame, in the new work area's coordinates, puts the pet under the pointer
-  at the same size. Until then the drag does not clamp x to the window's edge, so the pet is not
-  pinned to the old edge while the window moves.
+- While held, main polls the pointer at 60 Hz (the drag frame rate) and sends the window to the
+  display the pointer is on, in every mode. The foreground window is not read while the pet is
+  held, so a drag does not launch the PowerShell helper on every tick.
+- The move is a short hand-off, because moving the window first would show the pet for a frame at
+  its old place on the new display (worst on screens of different sizes):
+  1. main sends `carry-prep`; the overlay hides the pet and its shadow and answers `carry-ready`
+     after two animation frames (or main goes ahead after 120 ms);
+  2. main moves the window and sends `display` with the reason `carry` and the pointer in the new
+     work area's coordinates, in one message;
+  3. `setBounds(..., 'carry')` in `src/renderer/pet.js` keeps the drag going (no drop-in, no mode
+     change), places the pet under that pointer, and draws on the next display frame, when the
+     pet is shown again. It is off screen for a few frames at the seam.
+- One window can't span both screens instead: it draws at one scale factor, and screens can differ
+  (125% and 100%, for example).
 - After the drop: gravity on falls to that display's floor, gravity off floats there. **Never** stays
   on the new display; **Follow the cursor** is already there; **Follow the active window** returns to
   the active window's display on its next poll.
