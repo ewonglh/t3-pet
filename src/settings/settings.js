@@ -490,7 +490,7 @@
     petQClear.hidden = !searching;
   }
 
-  const SOURCE_ICON = { petdex: 'i-petdex', codex: 'i-codex' };
+  const SOURCE_ICON = { petdex: 'i-petdex', codex: 'i-openai' };
   const SOURCE_LABEL = { petdex: 'Petdex pet', codex: 'Codex pet', builtin: 'built in' };
   function paintPets() {
     const all = state.pets || [];
@@ -521,7 +521,7 @@
       if (SOURCE_ICON[p.source]) {
         const ns = 'http://www.w3.org/2000/svg';
         const icon = document.createElementNS(ns, 'svg');
-        icon.setAttribute('class', 'icon pet-src');
+        icon.setAttribute('class', 'icon pet-src pet-src--' + p.source);
         icon.setAttribute('aria-hidden', 'true');
         const use = document.createElementNS(ns, 'use');
         use.setAttribute('href', '#' + SOURCE_ICON[p.source]);
