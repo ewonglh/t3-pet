@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { isDirectChild, planRemoval } = require('../src/shared/pet-remove');
-const { listPets, removePet } = require('../src/main/pets');
+const { listPets, removePet, hasCodexCopy } = require('../src/main/pets');
 const { migratePetFps } = require('../src/main/settings');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 't3pet-remove-'));
@@ -177,4 +177,20 @@ test('removePet refuses a pets root that is itself a junction leading elsewhere'
     assert.equal(fs.existsSync(path.join(real, 'boba')), false);
     assert.equal(fs.existsSync(real), true, 'the root it resolves to is never deleted');
   } finally { rm(real); rm(parent); }
+});
+
+test('hasCodexCopy: a Codex copy with the same name is found, so the confirm can say it takes over', () => {
+  const root = tmp(), codexDir = tmp();
+  try {
+    addPet(root, 'boba', { displayName: 'Boba' });
+    addPet(codexDir, 'boba', { displayName: 'Boba' });
+    addPet(root, 'amy', { displayName: 'Amy' });
+    assert.equal(hasCodexCopy('boba', [root, codexDir]), true);
+    assert.equal(hasCodexCopy('amy', [root, codexDir]), false);
+    assert.equal(hasCodexCopy('../boba', [root, codexDir]), false);
+    // After the Petdex copy goes, the Codex one is what listPets shows, and it is not removable.
+    assert.equal(removePet('boba', [root, codexDir]).ok, true);
+    const boba = listPets([root, codexDir]).find((p) => p.key === 'boba');
+    assert.equal(boba && boba.source, 'codex');
+  } finally { rm(root); rm(codexDir); }
 });

@@ -484,7 +484,6 @@
   // tile and the selection survive a filter or a rescan.
   const petFilter = window.T3PetFilter;
   const petQ = $('pet-q'), petQClear = $('pet-q-clear'), petRefresh = $('pet-refresh');
-  let pendingRemove = null; // the pet key whose Remove confirm is up, or null (#164)
 
   function updatePetSearchChrome() {
     const searching = !!petQ.value.trim();
@@ -495,7 +494,6 @@
     const all = state.pets || [];
     const shown = petFilter.filterPets(all, petQ.value);
     const box = $('pet-picker');
-    const hadFocus = box.contains(document.activeElement); // the buttons below are replaced
     box.innerHTML = '';
     updatePetSearchChrome();
     // "No pets found" is only when there are none at all; "No pets match" when a search hides them.
@@ -525,7 +523,7 @@
         rm.setAttribute('aria-label', 'Remove ' + p.name);
         rm.title = 'Remove ' + p.name;
         rm.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>';
-        rm.addEventListener('click', () => askRemove(p, wrap));
+        rm.addEventListener('click', () => askRemove(p));
         wrap.appendChild(rm);
       }
       box.appendChild(wrap);
@@ -544,58 +542,42 @@
     // One Tab stop: the chosen tile if it is shown, else the first one.
     const chosenIndex = Math.max(0, shown.findIndex((p) => (p.key || null) === chosen));
     r.items.forEach((t, i) => { t.tabIndex = i === chosenIndex ? 0 : -1; });
-    // A confirm still waiting is put back: a state push (the pairing state, a rescan) repaints the
-    // tiles, and the question must not vanish under the pointer.
-    if (pendingRemove) {
-      const again = box.querySelector('[data-remove="' + CSS.escape(pendingRemove) + '"]');
-      const pet = again && shown.find((x) => x.key === pendingRemove);
-      if (again && pet) askRemove(pet, again.closest('.pet-item'), { focus: hadFocus });
-      else pendingRemove = null; // the pet is no longer listed: nothing to ask about
-    }
   }
 
-  // Removing a pet (#164) asks first, in the row: the row says which pet goes and that its folder is
-  // deleted, with Remove and Cancel where the tile was. Nothing is sent until Remove is pressed, and
-  // the main process checks the folder again before deleting it. After a removal the answer carries
-  // the new tiles, so the picker, Browse and the tray all agree at once.
-  function askRemove(p, wrap, { focus = true } = {}) {
-    if (!wrap || wrap.dataset.confirm === 'true') return;
-    wrap.dataset.confirm = 'true';
-    pendingRemove = p.key;
-    const box = document.createElement('div');
-    box.className = 'pet-confirm';
-    box.setAttribute('role', 'group');
-    box.setAttribute('aria-label', 'Remove ' + p.name + '?');
-    const words = document.createElement('p');
-    words.className = 'pet-confirm__text';
-    words.textContent = 'Remove ' + p.name + '? This deletes its folder.';
-    const go = document.createElement('button');
-    go.type = 'button'; go.className = 'btn btn--danger'; go.textContent = 'Remove';
-    const cancel = document.createElement('button');
-    cancel.type = 'button'; cancel.className = 'btn'; cancel.textContent = 'Cancel';
-    const msg = document.createElement('p');
-    msg.className = 'conflict pet-confirm__msg'; msg.setAttribute('role', 'alert');
-    const acts = document.createElement('div');
-    acts.className = 'pet-confirm__acts';
-    acts.append(go, cancel);
-    box.append(words, acts, msg);
-    wrap.replaceChildren(box);
-    if (focus) cancel.focus(); // not on a repaint: a background state push must not take the keyboard
-    const back = () => {
-      pendingRemove = null;
-      paintPets();
-      const again = $('pet-picker').querySelector('[data-remove="' + CSS.escape(p.key) + '"]');
-      if (again) again.focus();
-    };
-    cancel.addEventListener('click', back);
-    go.addEventListener('click', async () => {
-      go.disabled = true; cancel.disabled = true;
+  // Removing a pet (#164) asks first, in a modal dialog in T3 Code's style: it names the pet, says
+  // its folder is deleted, and, when Codex's folder has a copy with the same name, that the copy
+  // stays and takes its place. Nothing is sent until Remove is pressed, and the main process checks
+  // the folder again before deleting it. The answer carries the new tiles, so the picker, Browse and
+  // the tray all agree at once. One dialog, reused; a state push repainting the tiles behind it
+  // leaves it alone.
+  const removeDlg = $('pet-remove-dialog');
+  let removing = null; // the pet the dialog is asking about
+  function askRemove(p) {
+    if (!removeDlg || removeDlg.open) return;
+    removing = p;
+    $('prd-title').textContent = 'Remove ' + p.name + '?';
+    $('prd-body').textContent = 'This deletes its folder from the Petdex pets folder. You can install it again from Browse.';
+    const note = $('prd-note');
+    note.hidden = !p.codexCopy;
+    note.textContent = p.codexCopy ? 'Codex\u2019s pets folder also has a copy of ' + p.name + '. That copy stays, and t3-pet will show it instead.' : '';
+    const err = $('prd-error'); err.hidden = true; err.textContent = '';
+    $('prd-go').disabled = false; $('prd-cancel').disabled = false;
+    removeDlg.showModal();
+    $('prd-cancel').focus(); // the safe choice has focus, as in T3 Code
+  }
+  if (removeDlg) {
+    $('prd-cancel').addEventListener('click', () => removeDlg.close());
+    // A click on the backdrop (the dialog element itself, outside its content) cancels too.
+    removeDlg.addEventListener('click', (e) => { if (e.target === removeDlg && !$('prd-go').disabled) removeDlg.close(); });
+    removeDlg.addEventListener('cancel', (e) => { if ($('prd-go').disabled) e.preventDefault(); }); // no Escape mid-delete
+    removeDlg.addEventListener('close', () => { removing = null; });
+    $('prd-go').addEventListener('click', async () => {
+      const p = removing;
+      if (!p) return;
+      $('prd-go').disabled = true; $('prd-cancel').disabled = true;
       let res = null;
       try { res = await api.removePet(p.key); } catch (e) { res = { ok: false, reason: e && e.message ? e.message : 'unknown error' }; }
       if (res && res.ok) {
-        pendingRemove = null;
-        // The main process has already pushed the new state (chosen pet, frame-rate key), so only the
-        // tiles and Browse are left: the pet is gone from the list and its Browse row shows Install.
         if (Array.isArray(res.pets)) {
           renderPets(res.pets, res.pet);
           const current = res.pets.find((x) => (x.key || null) === (res.pet || null)) || res.pets[0];
@@ -603,15 +585,16 @@
           renderFps();
         }
         if (browse) browse.refreshInstalled();
+        removeDlg.close();
+        // The removed tile is gone, so focus would fall to the page: put it on the pet picker.
+        const tile = $('pet-picker').querySelector('.pet-tile[tabindex="0"]');
+        if (tile) tile.focus();
       } else {
-        go.disabled = false; cancel.disabled = false;
-        msg.textContent = (res && res.reason) || 'Could not remove that pet.';
-        msg.dataset.show = 'true';
+        $('prd-go').disabled = false; $('prd-cancel').disabled = false;
+        const err = $('prd-error');
+        err.textContent = (res && res.reason) || 'Could not remove that pet.';
+        err.hidden = false;
       }
-    });
-    // Escape cancels, as it does for the rest of the window.
-    box.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); back(); }
     });
   }
 
@@ -663,7 +646,9 @@
       browse = window.createBrowse({
         api,
         mount: $('browse'),
-        installed: () => (state.pets || []).map((p) => p.key).filter(Boolean),
+        // Browse installs into ~/.petdex/pets, so only pets there count as installed for it (#164):
+        // a Codex-only copy with the same name shows Install, not a tick.
+        installed: () => (state.pets || []).filter((p) => p.source === 'petdex').map((p) => p.key).filter(Boolean),
         usePet: (key) => { state.pet = key; update({ pet: key }); },
         onInstalled: (pets) => { renderPets(pets, state.pet); },
         onKind: (kind) => { state.browseKind = kind; api.update({ browseKind: kind }); },

@@ -311,6 +311,16 @@
 <script src="../shared/keymap.js"></script>
 <script src="../shared/pet-filter.js"></script>
 <script src="../shared/petdex.js"></script>
+<dialog class="dialog" id="pet-remove-dialog" aria-labelledby="prd-title" aria-describedby="prd-body">
+  <h2 class="dialog__title" id="prd-title"></h2>
+  <p class="dialog__body" id="prd-body"></p>
+  <p class="dialog__body dialog__note" id="prd-note" hidden></p>
+  <p class="dialog__error" id="prd-error" role="alert" hidden></p>
+  <div class="dialog__actions">
+    <button type="button" class="btn" id="prd-cancel">Cancel</button>
+    <button type="button" class="btn btn--destructive" id="prd-go">Remove</button>
+  </div>
+</dialog>
 <script src="../shared/vlist.js"></script>
 <script src="../shared/sheet-grid.js"></script>
 <script src="browse.js"></script>

@@ -136,15 +136,26 @@ mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: i
 .pet-remove .icon { width: 13px; height: 13px; }
 .pet-remove:hover { background: var(--control-surface-hover); color: var(--error-foreground); }
 .pet-remove:focus-visible { box-shadow: var(--focus-ring); }
-/* The confirm (#164) takes the tile's place, across the whole row of tiles: the question with the
-   pet's name, then Remove and Cancel. It stays where the pet was, so the eye does not move. */
-.pet-item[data-confirm="true"] { grid-column: 1 / -1; }
-.pet-confirm { box-sizing: border-box; display: flex; align-items: center; gap: var(--space-2) var(--space-3); flex-wrap: wrap;
-  padding: var(--space-2) var(--space-3); border-radius: var(--radius-lg); border: 1px solid var(--error); background: var(--control-surface); }
-.pet-confirm__text { flex: 1 1 auto; margin: 0; font-size: var(--text-sm); }
-.pet-confirm__acts { display: flex; gap: var(--space-1); flex-wrap: wrap; }
-.pet-confirm__acts .btn { padding: 5px 10px; }
-.pet-confirm__msg { flex-basis: 100%; padding: 0; font-size: var(--text-sm); }
+/* A modal confirm in T3 Code's style (#164): a dimmed, blurred backdrop, a rounded popover card
+   with a title, a plain sentence and the actions bottom right, the destructive one last and filled.
+   A native <dialog> opened with showModal(), so focus stays inside, Escape cancels and focus goes
+   back to the button that opened it. */
+.dialog { box-sizing: border-box; width: min(420px, calc(100vw - 32px)); margin: auto; padding: var(--space-5, 20px);
+  border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--popover); color: var(--popover-foreground);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 0.35); }
+.dialog::backdrop { background: rgb(0 0 0 / 0.45); backdrop-filter: blur(2px); }
+.dialog[open] { animation: dialog-in var(--dur-fast, 160ms) var(--ease-out, ease-out); }
+@keyframes dialog-in { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="full"]) .dialog[open] { animation: none; } }
+:root[data-motion="reduce"] .dialog[open] { animation: none; }
+.dialog__title { margin: 0 0 var(--space-2); font-size: var(--text-lg); font-weight: var(--weight-semibold); }
+.dialog__body { margin: 0 0 var(--space-2); font-size: var(--text-sm); color: var(--muted-foreground); line-height: 1.5; }
+.dialog__body[hidden], .dialog__error[hidden] { display: none; }
+.dialog__error { margin: 0 0 var(--space-2); font-size: var(--text-sm); color: var(--error-foreground); }
+.dialog__actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }
+.btn--destructive { background: var(--error); color: #fff; }
+.btn--destructive:hover { background: color-mix(in srgb, var(--error) 88%, black); }
+.btn:disabled { opacity: 0.6; cursor: default; }
 .pet-tile__name { font-size: var(--text-sm); font-weight: var(--weight-medium); }
 /* A pet tile shows the first frame (top-left) of the sheet, not the whole strip: the image is laid
    out eight frames wide and cropped by the wrapper, the same trick pet.css uses for the overlay. */
