@@ -6,7 +6,7 @@
   'use strict';
   const api = window.settingsAPI;
   const root = document.documentElement;
-  const state = { section: 'general', theme: 'auto', gravity: false, display: 'never', petFps: {} };
+  const state = { section: 'general', theme: 'auto', gravity: false, display: 'never', petFps: {}, update: null };
   let browse = null; // the Petdex Browse tab, built the first time it is opened (#163)
 
   const $ = (id) => document.getElementById(id);
@@ -212,6 +212,7 @@
     if ('followUp' in next) renderFollowUp(next.followUp);
     if ('pairing' in next) renderPairing(next.pairing);
     if ('capabilities' in next) renderCapabilities(next.capabilities);
+    if ('update' in next) renderUpdate(next.update);
     // The resolved palette, so the window is right on its first paint and does not wait for the
     // settings:theme push (which follows whenever the choice or the OS theme changes).
     if (next.themeResolved) paintTheme(next.themeResolved);
@@ -957,6 +958,53 @@
     $('pair-cap-stop').textContent = c && c.interrupt ? yes : no;
     $('pair-cap-send').textContent = c && c.dispatch ? yes : no;
   }
+
+  // ---- automatic updates (#169) ---------------------------------------------------------------
+  // Settings > About shows the updater's state: a plain line, the release notes as text while an
+  // update is offered, and at most one button beyond "Check for updates" ("Update", then
+  // "Restart now"). The main process builds the words (src/shared/update-state.js); nothing here
+  // ever puts text in as HTML, so a release note cannot become markup.
+  function renderUpdate(u) {
+    if (!u) return;
+    state.update = u;
+    const msg = $('update-message');
+    msg.textContent = u.message || '';
+    msg.classList.toggle('is-error', u.tone === 'error');
+    const check = $('update-check');
+    check.disabled = !u.canCheck;
+    const busy = u.kind === 'checking' || u.kind === 'downloading';
+    if (busy) check.setAttribute('aria-busy', 'true'); else check.removeAttribute('aria-busy');
+    const primary = $('update-primary');
+    if (u.primary && u.primary.label) {
+      primary.hidden = false;
+      primary.textContent = u.primary.label;
+      primary.dataset.action = u.primary.action;
+      primary.disabled = false;
+    } else {
+      primary.hidden = true;
+      primary.removeAttribute('data-action');
+    }
+    // The notes while an update is offered or on its way, as text with its line breaks kept.
+    const notes = u.notes || '';
+    $('update-notes').hidden = !notes || (u.kind !== 'available' && u.kind !== 'downloading');
+    $('update-notes').textContent = notes;
+  }
+
+  // Each button answers with the About view right after the action, so the pane moves at once; the
+  // main process pushes later changes (progress, an error, the download finishing) on settings:state.
+  async function updateAction(fn) {
+    const primary = $('update-primary');
+    const check = $('update-check');
+    primary.disabled = true;
+    check.disabled = true;
+    const next = await fn().catch(() => null);
+    renderUpdate(next || state.update); // the state right after the action, or the one already shown
+  }
+  $('update-check').addEventListener('click', () => updateAction(() => api.updateCheck()));
+  $('update-primary').addEventListener('click', () => {
+    const fn = $('update-primary').dataset.action === 'restart' ? api.updateRestart : api.updateDownload;
+    updateAction(() => fn());
+  });
 
   // ---- window controls ----------------------------------------------------------------------
   $('wc-min').addEventListener('click', () => api.minimize());

@@ -82,6 +82,13 @@ mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: i
 .row__ctl { flex: none; display: flex; align-items: center; gap: var(--space-2); }
 .val { font-size: var(--text-sm); color: var(--muted-foreground); text-align: right; max-width: 30ch; }
 
+/* Automatic updates (#169), in About: the state line under "Updates", and the release notes below
+   it as plain text (white-space: pre-wrap keeps the line breaks, and the text is never markup). */
+.row__hint.is-error { color: var(--error-foreground); }
+.update-notes { margin: 2px 0 0; font-size: var(--text-sm); color: var(--muted-foreground); white-space: pre-wrap;
+  overflow-wrap: anywhere; max-height: 160px; overflow-y: auto; max-width: 46ch; }
+.update-notes[hidden] { display: none; }
+
 .seg { display: inline-flex; padding: 2px; border-radius: var(--radius-lg); background: var(--control-surface); }
 .seg button, .btn {
   font: var(--weight-medium) var(--text-sm)/1 var(--font-sans); color: var(--foreground);

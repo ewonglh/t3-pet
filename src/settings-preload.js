@@ -18,6 +18,11 @@ contextBridge.exposeInMainWorld('settingsAPI', {
   // pair resolves with the pairing state, which never includes the token or part of it.
   pair: (token) => ipcRenderer.invoke('settings:pair', String(token || '')),
   unpair: () => ipcRenderer.invoke('settings:unpair'),
+  // Automatic updates (#169), from Settings > About: check now, download the offered update, or
+  // restart into the downloaded one. The main process owns the updater; each answers with its state.
+  updateCheck: () => ipcRenderer.invoke('settings:update-check'),
+  updateDownload: () => ipcRenderer.invoke('settings:update-download'),
+  updateRestart: () => ipcRenderer.invoke('settings:update-restart'),
   // Petdex Browse (#163). The window names a slug, never a URL or a path; the main process owns
   // every download and file write. These are called only while the Browse tab is open.
   browseCatalogue: (force) => ipcRenderer.invoke('settings:browse-catalogue', force === true),

@@ -21,6 +21,8 @@ const { createCardStore } = require('./main/cards');
 const { createMenuActions } = require('./main/menu');
 const { createPetdex } = require('./main/petdex');
 const { foregroundRect } = require('./main/foreground-window');
+const { createUpdater } = require('./main/updater');
+const updateState = require('./shared/update-state');
 const displayFollow = require('./shared/display-follow');
 
 if (!app.requestSingleInstanceLock()) {
@@ -51,6 +53,7 @@ let forcedTimer = null;
 let lastSent = '';
 let cursorTimer = null;
 let menuOpen = false; // the overlay's right-click menu owns the pointer and the keyboard while up
+let updater = null; // automatic updates (#169): electron-updater behind src/main/updater.js
 
 function send(channel, data) {
   if (win && !win.isDestroyed() && ready) win.webContents.send(channel, data);
@@ -246,6 +249,9 @@ function updateTray() {
     : 'Demo mode: no T3 database found';
   const head = `T3: ${LABELS[s.state] || s.state}${s.title ? ` — ${s.title}` : ''}`;
   tray.setToolTip(head.length > 120 ? head.slice(0, 117) + '…' : head);
+  // Automatic updates (#169): only an offered update puts an item at the top; no update, a check in
+  // progress and an error leave the menu as it is. Pressing it downloads, or restarts once it has.
+  const updateItem = updaterItem();
   const radio = (label, state, command) => ({
     // The shortcut shows only when the test keys are on, as #38 asked. It is the saved binding.
     label: testKeysOn && command ? `${label}\t${keyLabel(settings.test[command]) || ''}`.trimEnd() : label,
@@ -254,6 +260,7 @@ function updateTray() {
     click: () => force(state),
   });
   tray.setContextMenu(Menu.buildFromTemplate([
+    ...(updateItem ? [updateItem, { type: 'separator' }] : []),
     { label: head.length > 60 ? head.slice(0, 59) + '…' : head, enabled: false },
     { label: source, enabled: false },
     { type: 'separator' },
@@ -294,6 +301,20 @@ function updateTray() {
     { type: 'separator' },
     { label: 'Quit', click: () => app.quit() },
   ]));
+}
+
+// The tray's update row (#169), from the state machine in src/shared/update-state.js: "Update to
+// vX.Y.Z…" while one is offered, "Downloading update… 40%", "Restart to update" once it has
+// downloaded, and nothing for the other states. A label is the whole of what the tray says.
+function updaterItem() {
+  if (!updater) return null;
+  const t = updateState.tray(updater.state());
+  if (!t) return null;
+  return {
+    label: t.label,
+    enabled: t.enabled,
+    click: () => { if (t.action === 'download') updater.download(); else if (t.action === 'restart') updater.restart(); },
+  };
 }
 
 // Testing aid, off by default: global shortcuts clash with other tools. Turn them on with
@@ -679,7 +700,17 @@ function settingsState() {
     pairing: t3 ? t3.state() : { paired: false, phase: 'off', viaEnv: false },
     capabilities: { interrupt: canCommand(), dispatch: canCommand() },
     aboutVersion: app.getVersion(),
+    // Automatic updates (#169): the About banner's text and its one button, from the state machine.
+    // In a dev run, and when T3PET_NO_UPDATE=1, it says so and offers nothing.
+    update: updateState.about(updater ? updater.state() : updateState.initial(), updateOff()),
   };
+}
+
+// Why updates are off in this run, for Settings > About: the env switch, or a build from source.
+function updateOff() {
+  if (updater) return { enabled: true };
+  if (process.env.T3PET_NO_UPDATE === '1') return { enabled: false, offMessage: 'Updates are off for this run (T3PET_NO_UPDATE=1).' };
+  return { enabled: false, offMessage: 'Updates only run in an installed build.' };
 }
 
 // Login item: it is a Windows setting, kept in settings.json so the window shows what was asked
@@ -1065,6 +1096,10 @@ app.whenReady().then(() => {
     // Live data (#23): the token is saved encrypted by the service and never returned.
     pair: (token) => (t3 ? t3.pair(token) : { saved: false, error: 'The status source is not ready.' }),
     unpair: () => (t3 ? t3.unpair() : { saved: false }),
+    // Automatic updates (#169): the About pane's Check, Update and Restart now buttons. A getter,
+    // because the updater is made after this window; it is null in a dev run and when
+    // T3PET_NO_UPDATE=1, so About says updates are off.
+    updater: () => updater,
   });
   createWindow();
   tray = new Tray(trayImage());
@@ -1086,6 +1121,22 @@ app.whenReady().then(() => {
   livePhase = t3.state().phase;
   updateTray();
 
+  // Automatic updates (#169): one check about five seconds after start-up, and again only when the
+  // user presses "Check for updates" in Settings > About; never a timer. An installed build is the
+  // only one that checks, and T3PET_NO_UPDATE=1 turns it off for one run. electron-updater is
+  // required only here, so a dev run does not load it at all.
+  if (updateState.shouldCheck({ packaged: app.isPackaged, env: process.env })) {
+    updater = createUpdater({
+      autoUpdater: require('electron-updater').autoUpdater,
+      packaged: app.isPackaged,
+      env: process.env,
+      log: (m) => console.log(`[t3-pet] ${m}`),
+      // Every change repaints the tray's update row and the About banner; nothing else shows it.
+      onChange: () => { updateTray(); if (settingsWin) settingsWin.sendState(); },
+    });
+    updater.start();
+  }
+
   const resync = () => { if (win) syncDisplay(screen.getCursorScreenPoint(), 'resize'); };
   screen.on('display-metrics-changed', resync);
   screen.on('display-added', resync);
@@ -1102,5 +1153,6 @@ app.whenReady().then(() => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   if (t3) t3.stop();
+  if (updater) updater.stop();
 });
 app.on('window-all-closed', () => app.quit());
