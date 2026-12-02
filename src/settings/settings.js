@@ -490,7 +490,7 @@
     petQClear.hidden = !searching;
   }
 
-  const SOURCE_ICON = { petdex: 'i-petdex', codex: 'i-terminal' };
+  const SOURCE_ICON = { petdex: 'i-petdex', codex: 'i-codex' };
   const SOURCE_LABEL = { petdex: 'Petdex pet', codex: 'Codex pet', builtin: 'built in' };
   function paintPets() {
     const all = state.pets || [];
