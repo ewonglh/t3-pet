@@ -20,17 +20,30 @@ with no `display` key, or an unknown value, gets `never`.
 
 ## How the active window is found
 
-`src/main/foreground-window.js` runs a short PowerShell script that calls `GetForegroundWindow`
-and `GetWindowRect` in `user32.dll` and prints the rectangle (`left,top,right,bottom`, physical px),
-or `none`. PowerShell ships with Windows, so there is no native build step and nothing is added to
-`package.json`. A `koffi` addon would drag in a `.node` binary per ABI and platform, and the pure-JS
-Electron options do not call `user32` either; that is why PowerShell wins here.
+`src/main/foreground-window.js` starts one long-lived `powershell.exe` that calls `GetForegroundWindow`
+and `GetWindowRect` in `user32.dll`. It compiles the C# wrapper once, then answers one line per line
+read on its stdin: the rectangle (`left,top,right,bottom`, physical px), or `none`. Before #156 each
+poll was a new process that recompiled the wrapper, which cost about 0.7 CPU seconds a poll
+(`docs/performance.md`); one helper costs about 1% of a core. PowerShell ships with Windows, so there
+is no native build step and nothing is added to `package.json`. A `koffi` addon would drag in a
+`.node` binary per ABI and platform, and the pure-JS Electron options do not call `user32` either;
+that is why PowerShell wins here.
 
-- It is asked at most every 700 ms (`ACTIVE_POLL_MS`), only when the setting is `window`, and only
-  on Windows. A launch per cursor tick (30 Hz) would be far too much.
+- The helper starts on the first read, not at launch. It is stopped when the mode leaves `window` and
+  on quit, so no `powershell.exe` is left behind.
+- At most one request is in flight. A read refused because one is still running is a missed poll; the
+  next cursor tick tries again.
+- A request with no answer within 2 s calls back null and drops the helper. A helper that dies or
+  cannot start is answered by the old one-shot `execFile` for that read, and is not started again for
+  a minute, so a broken PowerShell costs one fallback a minute rather than a spawn a poll.
+- It is asked at most every 700 ms (`ACTIVE_POLL_MS`), only when the setting is `window`, only on
+  Windows, and not while the pet sleeps or when there is only one display: with one display the
+  answer cannot move the pet anywhere.
 - Only the rectangle is returned — never a title, process, or path.
 - The window is in physical px; `screen.getDisplayNearestPoint` and the display `bounds` are too, so
   they compare directly.
+- The loop, the in-flight guard and the restart back-off are in `src/main/foreground-helper.js`, with
+  no PowerShell in them, so `test/foreground-helper.test.js` runs them against a fake child.
 
 ## Two displays
 

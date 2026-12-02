@@ -20,7 +20,7 @@ const { createLiveService } = require('./main/live-service');
 const { createCardStore } = require('./main/cards');
 const { createMenuActions } = require('./main/menu');
 const { createPetdex } = require('./main/petdex');
-const { foregroundRect } = require('./main/foreground-window');
+const { foregroundRect, stopForegroundHelper } = require('./main/foreground-window');
 const { createUpdater } = require('./main/updater');
 const updateState = require('./shared/update-state');
 const displayFollow = require('./shared/display-follow');
@@ -175,12 +175,19 @@ function finishCarry() {
 }
 
 // The cursor brings the pet to its display; the active-window mode asks the foreground window's
-// display instead, at most every ACTIVE_POLL_MS so a PowerShell launch does not run 30 times a
-// second. 'never' does not move the window at all, except to keep it a valid size when the display
-// it is on changes its work area.
+// display instead, at most every ACTIVE_POLL_MS. 'never' does not move the window at all, except to
+// keep it a valid size when the display it is on changes its work area.
+//
+// The read is a line to a long-lived PowerShell helper (#156), so it costs about a millisecond. It is
+// still skipped while the pet sleeps and when there is only one display, where the answer cannot
+// change which display the pet is on. A read refused because one is already in flight is not counted
+// as this poll: the next cursor tick tries again.
 const ACTIVE_POLL_MS = 700;
 let activeAt = 0;
 let activeRect = null; // the last read foreground rect, or null
+function activeReadWanted() {
+  return displayFollowMode === 'window' && process.platform === 'win32' && !asleep && screen.getAllDisplays().length > 1;
+}
 function syncDisplay(point, reason) {
   // A carried pet (#178) follows the pointer's display in every mode, so a drag can cross screens.
   // The foreground window is not read while it is in hand, so a drag cannot launch the PowerShell
@@ -195,12 +202,12 @@ function syncDisplay(point, reason) {
     return;
   }
   if (displayFollowMode === 'window' && process.platform === 'win32') {
-    if (Date.now() - activeAt >= ACTIVE_POLL_MS) {
-      activeAt = Date.now();
-      foregroundRect((line) => {
+    if (activeReadWanted() && Date.now() - activeAt >= ACTIVE_POLL_MS) {
+      const asked = foregroundRect((line) => {
         activeRect = displayFollow.parseRect(line);
         if (activeRect && displayFollowMode === 'window' && !held) syncToDisplay(activeRect, null, 'window');
       });
+      if (asked) activeAt = Date.now();
     }
     if (activeRect) syncToDisplay(activeRect, null, reason);
     return;
@@ -729,6 +736,7 @@ function setDisplayFollow(mode) {
   settings = { ...settings, display: m };
   saveSettings('display to follow');
   activeAt = 0; activeRect = null;
+  if (m !== 'window') stopForegroundHelper(); // #156: no powershell.exe left behind by the mode
   if (win) syncDisplay(screen.getCursorScreenPoint(), held ? 'carry' : 'switch');
   updateTray();
   if (settingsWin) settingsWin.sendState();
@@ -1235,6 +1243,7 @@ app.whenReady().then(() => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  stopForegroundHelper(); // #156: end the helper's stdin, so it exits rather than lingering
   if (t3) t3.stop();
   if (updater) updater.stop();
 });
