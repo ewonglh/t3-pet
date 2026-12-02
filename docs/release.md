@@ -32,7 +32,9 @@ npm run dist       # the installer, dist/t3-pet Setup <version>.exe
   `dist\win-unpacked\t3-pet.exe --user-data-dir=<empty folder>`. Check that Pip appears, the tray
   works, the settings window opens, and the log says `[t3] mode: live` when T3 Code is running.
   Both readers count: `--user-data-dir` with and without `T3PET_SQLITE=child` (the second uses the
-  system `node` fallback poller, whose files are unpacked beside the asar for this reason).
+  system `node` fallback poller, whose files are unpacked beside the asar for this reason). The
+  default worker reader loads `src/status/poll-worker.js` and the `queries.js` it requires from the
+  same unpacked folder, so `build.asarUnpack` must keep covering `src/status/*.js`.
 
 ## The tag and the release
 

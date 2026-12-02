@@ -54,6 +54,6 @@ What breaks, and how it shows:
 4. Update the tables section above with what you found, and the date it was checked.
 5. Run `npm test`. The tests build their own throwaway database, so update the table definitions in `test/` to match.
 
-To override paths without editing code: `T3_STATE_DB` (database file), `T3_ENVIRONMENT_ID_FILE` (environment id), `T3PET_SCHEME=t3code-dev` (dev builds of T3 Code), `T3PET_SQLITE=child` (read through a system `node` process instead of Electron's). For the optional live source: `T3PET_T3_TOKEN` (a pairing token used for one run, never saved) and `T3PET_T3_URL` (the server's base URL, default `http://127.0.0.1:3773`).
+To override paths without editing code: `T3_STATE_DB` (database file), `T3_ENVIRONMENT_ID_FILE` (environment id), `T3PET_SCHEME=t3code-dev` (dev builds of T3 Code), `T3PET_SQLITE=child` (read through a system `node` process instead of Electron's; the default reader is a `node:sqlite` Worker on its own thread, see `docs/performance.md`). For the optional live source: `T3PET_T3_TOKEN` (a pairing token used for one run, never saved) and `T3PET_T3_URL` (the server's base URL, default `http://127.0.0.1:3773`).
 
 The optional live source (T3 Code's own WebSocket, off by default) and settled threads are covered in `docs/live-data.md`.

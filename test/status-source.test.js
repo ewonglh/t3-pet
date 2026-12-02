@@ -25,7 +25,9 @@ function setup() {
   const addThread = (id, title, { archived = null, deleted = null } = {}) =>
     db.prepare('INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?)').run(id, title, archived, deleted);
   addThread('th-1', 'Fix login redirect');
-  const src = createStatusSource({ dbPath: file, log: () => {} });
+  // These tests drive tick() synchronously, so they keep the reader on this thread (useWorker uses a
+  // Worker, which is asynchronous by design; test/status-worker.test.js covers that path).
+  const src = createStatusSource({ dbPath: file, useWorker: false, log: () => {} });
   const addRun = (id, status, completedMsAgo, thread = 'th-1') => {
     const now = Date.now();
     db.prepare('INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, ?, ?)').run(
@@ -49,7 +51,7 @@ test('setInterval changes the cadence while running, and seeds from the construc
   const file = path.join(dir, 'state.sqlite');
   const db = new DatabaseSync(file);
   db.exec('CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, title TEXT, archived_at TEXT, deleted_at TEXT)');
-  const src = createStatusSource({ dbPath: file, intervalMs: 5000, log: () => {} });
+  const src = createStatusSource({ dbPath: file, intervalMs: 5000, useWorker: false, log: () => {} });
   try {
     assert.equal(src.intervalMs, 5000, 'the saved choice is used at start-up');
     src.start();
@@ -151,7 +153,7 @@ test('runs on archived or deleted threads are skipped', () => {
 });
 
 test('a missing database is demo mode with a null activity', () => {
-  const src = createStatusSource({ dbPath: path.join(os.tmpdir(), 'does-not-exist.sqlite'), log: () => {} });
+  const src = createStatusSource({ dbPath: path.join(os.tmpdir(), 'does-not-exist.sqlite'), useWorker: false, log: () => {} });
   const modes = [];
   const acts = [];
   src.onModeChange((m) => modes.push(m));
