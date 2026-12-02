@@ -165,7 +165,8 @@ function createSettingsWindow(hooks) {
   // answers with the About view of the state right after it. Quitting for an install happens only
   // through 'update-restart', which is the "Restart now" button.
   const updateOf = () => (hooks.updater ? hooks.updater() : null);
-  const aboutUpdate = (u) => updateState.about(u.state(), { enabled: u.enabled });  ipcMain.handle('settings:update-check', (e) => {
+  const aboutUpdate = (u) => updateState.about(u.state(), { enabled: u.enabled });
+  ipcMain.handle('settings:update-check', (e) => {
     const u = updateOf(); if (!channelFor(e.sender) || !u) return null;
     u.check();
     return aboutUpdate(u);
