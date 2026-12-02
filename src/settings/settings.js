@@ -490,6 +490,8 @@
     petQClear.hidden = !searching;
   }
 
+  const SOURCE_ICON = { petdex: 'i-petdex', codex: 'i-terminal' };
+  const SOURCE_LABEL = { petdex: 'Petdex pet', codex: 'Codex pet', builtin: 'built in' };
   function paintPets() {
     const all = state.pets || [];
     const shown = petFilter.filterPets(all, petQ.value);
@@ -511,10 +513,26 @@
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'pet-tile'; b.setAttribute('role', 'radio');
       b.setAttribute('aria-checked', String((p.key || null) === chosen));
-      b.setAttribute('aria-label', p.name);
+      // Where it comes from (#164): a small icon before the name, and said in words for a screen reader.
+      const src = SOURCE_LABEL[p.source] || '';
+      b.setAttribute('aria-label', src ? p.name + ', ' + src : p.name);
       const name = document.createElement('span');
       name.className = 'pet-tile__name';
-      name.textContent = p.name;
+      if (SOURCE_ICON[p.source]) {
+        const ns = 'http://www.w3.org/2000/svg';
+        const icon = document.createElementNS(ns, 'svg');
+        icon.setAttribute('class', 'icon pet-src');
+        icon.setAttribute('aria-hidden', 'true');
+        const use = document.createElementNS(ns, 'use');
+        use.setAttribute('href', '#' + SOURCE_ICON[p.source]);
+        icon.appendChild(use);
+        name.title = src;
+        name.appendChild(icon);
+      }
+      const label = document.createElement('span');
+      label.className = 'pet-tile__label';
+      label.textContent = p.name;
+      name.appendChild(label);
       b.append(petVisual(p), name);
       wrap.appendChild(b);
       if (removable) {
@@ -545,8 +563,7 @@
   }
 
   // Removing a pet (#164) asks first, in a modal dialog in T3 Code's style: it names the pet, says
-  // its folder is deleted, and, when Codex's folder has a copy with the same name, that the copy
-  // stays and takes its place. Nothing is sent until Remove is pressed, and the main process checks
+  // its folder is deleted. Nothing is sent until Remove is pressed, and the main process checks
   // the folder again before deleting it. The answer carries the new tiles, so the picker, Browse and
   // the tray all agree at once. One dialog, reused; a state push repainting the tiles behind it
   // leaves it alone.
@@ -557,9 +574,6 @@
     removing = p;
     $('prd-title').textContent = 'Remove ' + p.name + '?';
     $('prd-body').textContent = 'This deletes its folder from the Petdex pets folder. You can install it again from Browse.';
-    const note = $('prd-note');
-    note.hidden = !p.codexCopy;
-    note.textContent = p.codexCopy ? 'Codex\u2019s pets folder also has a copy of ' + p.name + '. That copy stays, and t3-pet will show it instead.' : '';
     const err = $('prd-error'); err.hidden = true; err.textContent = '';
     $('prd-go').disabled = false; $('prd-cancel').disabled = false;
     removeDlg.showModal();

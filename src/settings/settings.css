@@ -150,13 +150,17 @@ mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: i
 :root[data-motion="reduce"] .dialog[open] { animation: none; }
 .dialog__title { margin: 0 0 var(--space-2); font-size: var(--text-lg); font-weight: var(--weight-semibold); }
 .dialog__body { margin: 0 0 var(--space-2); font-size: var(--text-sm); color: var(--muted-foreground); line-height: 1.5; }
-.dialog__body[hidden], .dialog__error[hidden] { display: none; }
+.dialog__error[hidden] { display: none; }
 .dialog__error { margin: 0 0 var(--space-2); font-size: var(--text-sm); color: var(--error-foreground); }
 .dialog__actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }
 .btn--destructive { background: var(--error); color: #fff; }
 .btn--destructive:hover { background: color-mix(in srgb, var(--error) 88%, black); }
 .btn:disabled { opacity: 0.6; cursor: default; }
 .pet-tile__name { font-size: var(--text-sm); font-weight: var(--weight-medium); }
+/* Where a pet comes from (#164): Petdex's mark for Petdex, a terminal for Codex, before its name. */
+.pet-tile__name { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+.pet-tile__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pet-src { width: 12px; height: 12px; flex: none; color: var(--muted-foreground); vertical-align: -1px; }
 /* A pet tile shows the first frame (top-left) of the sheet, not the whole strip: the image is laid
    out eight frames wide and cropped by the wrapper, the same trick pet.css uses for the overlay. */
 .pet-wrap { position: relative; width: calc(var(--pet-frame-w) * 0.34 * 1px); height: calc(var(--pet-frame-h) * 0.34 * 1px); overflow: hidden; }

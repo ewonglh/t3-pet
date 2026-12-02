@@ -169,14 +169,6 @@ function removePet(key, roots = petRoots()) {
   return { ok: true, key, name };
 }
 
-// True when a folder after the Petdex one (Codex's) holds a loadable pet with this key. listPets
-// shows only the Petdex copy of such a pet, so removing that copy brings the Codex one back in its
-// place; the Remove confirm says so (#164).
-function hasCodexCopy(key, roots = petRoots()) {
-  if (typeof key !== 'string' || !PET_KEY.test(key)) return false;
-  return roots.slice(1).some((root) => loadPetFolder(path.join(root, key), { headerOnly: true }).ok);
-}
-
 // spec is an absolute folder path, or a pet id / folder name to look for in the install folders.
 function resolvePet(spec, roots = petRoots()) {
   if (!spec) return fail('no pet chosen');
@@ -196,4 +188,4 @@ const DEFAULT_PET_DIR = path.join(__dirname, '..', '..', 'assets', 'pets', 'pip'
 
 function loadDefaultPet() { return loadPetFolder(DEFAULT_PET_DIR); }
 
-module.exports = { PET_KEY, DEFAULT_PET_DIR, petRoots, readImageSize, loadPetFolder, loadDefaultPet, listPets, removePet, hasCodexCopy, resolvePet };
+module.exports = { PET_KEY, DEFAULT_PET_DIR, petRoots, readImageSize, loadPetFolder, loadDefaultPet, listPets, removePet, resolvePet };

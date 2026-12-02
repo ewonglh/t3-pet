@@ -165,6 +165,7 @@ if both are present. See `docs/pets.md`.
 
 - [kausthubh-coder/t3-pet](https://github.com/kausthubh-coder/t3-pet), the original project, MIT.
 - [Lucide](https://lucide.dev) icons, ISC licence.
+- The Petdex mark, from [crafter-station/petdex](https://github.com/crafter-station/petdex), MIT, © 2026 Crafter Station. It marks pets that come from Petdex.
 - Pip, the built-in pet, original work for this repository, MIT.
 
 ## License

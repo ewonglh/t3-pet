@@ -10,7 +10,7 @@ const theme = require('./shared/theme');
 const { readEnvironmentId } = require('./status/environment');
 const { trayImage } = require('./main/icon');
 const { buildThreadLink } = require('./main/thread-link');
-const { resolvePet, listPets, loadDefaultPet, removePet, hasCodexCopy } = require('./main/pets');
+const { resolvePet, listPets, loadDefaultPet, removePet } = require('./main/pets');
 const petChoice = require('./shared/pet-choice');
 const petRemove = require('./shared/pet-remove');
 const { readSettings, writeSettings, SECTIONS, POLL_CHOICES, GAZE_MIN, GAZE_MAX, BUILTIN_FPS_KEY, FPS_MIN, FPS_MAX, fpsKeyFor, readPetFps, petFpsFor, migratePetFps, IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, readIdleDelay, PET_SCALE_MIN, PET_SCALE_MAX, PET_SCALE_STEP, readPetScale, FOLLOW_UP_CHOICES, readFollowUp, readBrowseKind } = require('./main/settings');
@@ -807,13 +807,12 @@ function updateSettings(patch) {
 function petTiles() {
   const pip = loadDefaultPet();
   const pipFps = Math.max(FPS_MIN, Math.min(FPS_MAX, Math.round((pip && pip.ok && pip.fps && pip.fps[0]) || DEFAULT_FPS)));
-  const tiles = [{ key: null, name: 'Pip (built-in)', dataUrl: petPicture(pip), defaultFps: pipFps, fpsKey: fpsKeyFor(null), removable: false }];
+  const tiles = [{ key: null, name: 'Pip (built-in)', dataUrl: petPicture(pip), defaultFps: pipFps, fpsKey: fpsKeyFor(null), source: 'builtin', removable: false }];
   for (const p of installedPets) {
     const loaded = resolvePet(p.key);
     const defaultFps = Math.max(FPS_MIN, Math.min(FPS_MAX, Math.round((loaded && loaded.ok && loaded.fps && loaded.fps[0]) || DEFAULT_FPS)));
-    const removable = p.source === 'petdex';
     tiles.push({ key: p.key, name: p.name, dataUrl: petPicture(loaded), defaultFps, fpsKey: fpsKeyFor(p.name),
-      source: p.source, removable, codexCopy: removable && hasCodexCopy(p.key) });
+      source: p.source, removable: p.source === 'petdex' });
   }
   return tiles;
 }
