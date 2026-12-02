@@ -165,7 +165,8 @@ mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: i
 .pet-tile__name .pet-src { margin-top: 3px; }
 .pet-tile__name .pet-src--codex { margin: -2px -5px -5px; }
 .pet-tile__label { min-width: 0; text-align: center; overflow: hidden; overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+  line-height: 1.3; min-height: 2.6em; } /* two lines kept for every name, so every tile is the same height */
 .pet-src { width: 12px; height: 12px; flex: none; color: var(--muted-foreground); vertical-align: -1px; }
 /* OpenAI's Blossom, used as provided: its file carries its own clear space (about half the box), so
    the box is larger and pulled in with negative margins, and it is filled only black (light theme)
