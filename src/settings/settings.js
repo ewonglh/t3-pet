@@ -484,6 +484,7 @@
   // tile and the selection survive a filter or a rescan.
   const petFilter = window.T3PetFilter;
   const petQ = $('pet-q'), petQClear = $('pet-q-clear'), petRefresh = $('pet-refresh');
+  let pendingRemove = null; // the pet key whose Remove confirm is up, or null (#164)
 
   function updatePetSearchChrome() {
     const searching = !!petQ.value.trim();
@@ -494,6 +495,7 @@
     const all = state.pets || [];
     const shown = petFilter.filterPets(all, petQ.value);
     const box = $('pet-picker');
+    const hadFocus = box.contains(document.activeElement); // the buttons below are replaced
     box.innerHTML = '';
     updatePetSearchChrome();
     // "No pets found" is only when there are none at all; "No pets match" when a search hides them.
@@ -503,6 +505,11 @@
     box.hidden = false;
     const chosen = state.pet || null;
     shown.forEach((p) => {
+      // A removable pet (#164) is a button that also carries a small Remove control beside it, so the
+      // tile keeps choosing the pet and the Remove acts on it. A Codex pet and Pip have no Remove.
+      const removable = p.removable === true && typeof p.key === 'string' && p.key;
+      const wrap = document.createElement('div');
+      wrap.className = 'pet-item';
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'pet-tile'; b.setAttribute('role', 'radio');
       b.setAttribute('aria-checked', String((p.key || null) === chosen));
@@ -511,11 +518,21 @@
       name.className = 'pet-tile__name';
       name.textContent = p.name;
       b.append(petVisual(p), name);
-      box.appendChild(b);
+      wrap.appendChild(b);
+      if (removable) {
+        const rm = document.createElement('button');
+        rm.type = 'button'; rm.className = 'pet-remove'; rm.dataset.remove = p.key;
+        rm.setAttribute('aria-label', 'Remove ' + p.name);
+        rm.title = 'Remove ' + p.name;
+        rm.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>';
+        rm.addEventListener('click', () => askRemove(p, wrap));
+        wrap.appendChild(rm);
+      }
+      box.appendChild(wrap);
     });
     const r = radios(box, (t) => {
-      const i = Array.prototype.indexOf.call(box.children, t);
-      const pet = shown[i];
+      const tiles = Array.prototype.slice.call(box.querySelectorAll('.pet-tile'));
+      const pet = shown[tiles.indexOf(t)];
       if (pet) {
         state.pet = pet.key || null;
         state.fpsKey = pet.fpsKey;
@@ -527,6 +544,75 @@
     // One Tab stop: the chosen tile if it is shown, else the first one.
     const chosenIndex = Math.max(0, shown.findIndex((p) => (p.key || null) === chosen));
     r.items.forEach((t, i) => { t.tabIndex = i === chosenIndex ? 0 : -1; });
+    // A confirm still waiting is put back: a state push (the pairing state, a rescan) repaints the
+    // tiles, and the question must not vanish under the pointer.
+    if (pendingRemove) {
+      const again = box.querySelector('[data-remove="' + CSS.escape(pendingRemove) + '"]');
+      const pet = again && shown.find((x) => x.key === pendingRemove);
+      if (again && pet) askRemove(pet, again.closest('.pet-item'), { focus: hadFocus });
+      else pendingRemove = null; // the pet is no longer listed: nothing to ask about
+    }
+  }
+
+  // Removing a pet (#164) asks first, in the row: the row says which pet goes and that its folder is
+  // deleted, with Remove and Cancel where the tile was. Nothing is sent until Remove is pressed, and
+  // the main process checks the folder again before deleting it. After a removal the answer carries
+  // the new tiles, so the picker, Browse and the tray all agree at once.
+  function askRemove(p, wrap, { focus = true } = {}) {
+    if (!wrap || wrap.dataset.confirm === 'true') return;
+    wrap.dataset.confirm = 'true';
+    pendingRemove = p.key;
+    const box = document.createElement('div');
+    box.className = 'pet-confirm';
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', 'Remove ' + p.name + '?');
+    const words = document.createElement('p');
+    words.className = 'pet-confirm__text';
+    words.textContent = 'Remove ' + p.name + '? This deletes its folder.';
+    const go = document.createElement('button');
+    go.type = 'button'; go.className = 'btn btn--danger'; go.textContent = 'Remove';
+    const cancel = document.createElement('button');
+    cancel.type = 'button'; cancel.className = 'btn'; cancel.textContent = 'Cancel';
+    const msg = document.createElement('p');
+    msg.className = 'conflict pet-confirm__msg'; msg.setAttribute('role', 'alert');
+    const acts = document.createElement('div');
+    acts.className = 'pet-confirm__acts';
+    acts.append(go, cancel);
+    box.append(words, acts, msg);
+    wrap.replaceChildren(box);
+    if (focus) cancel.focus(); // not on a repaint: a background state push must not take the keyboard
+    const back = () => {
+      pendingRemove = null;
+      paintPets();
+      const again = $('pet-picker').querySelector('[data-remove="' + CSS.escape(p.key) + '"]');
+      if (again) again.focus();
+    };
+    cancel.addEventListener('click', back);
+    go.addEventListener('click', async () => {
+      go.disabled = true; cancel.disabled = true;
+      let res = null;
+      try { res = await api.removePet(p.key); } catch (e) { res = { ok: false, reason: e && e.message ? e.message : 'unknown error' }; }
+      if (res && res.ok) {
+        pendingRemove = null;
+        // The main process has already pushed the new state (chosen pet, frame-rate key), so only the
+        // tiles and Browse are left: the pet is gone from the list and its Browse row shows Install.
+        if (Array.isArray(res.pets)) {
+          renderPets(res.pets, res.pet);
+          const current = res.pets.find((x) => (x.key || null) === (res.pet || null)) || res.pets[0];
+          showRadiusPet(current);
+          renderFps();
+        }
+        if (browse) browse.refreshInstalled();
+      } else {
+        go.disabled = false; cancel.disabled = false;
+        msg.textContent = (res && res.reason) || 'Could not remove that pet.';
+        msg.dataset.show = 'true';
+      }
+    });
+    // Escape cancels, as it does for the rest of the window.
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); back(); }
+    });
   }
 
   // The state carries the full list and the chosen key; remember both and repaint through the filter.

@@ -124,9 +124,27 @@ mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: i
 .btn__label { display: inline; }
 .pet-tile { all: unset; box-sizing: border-box; cursor: pointer; display: grid; justify-items: center; gap: 2px; padding: var(--space-2);
   border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--control-surface); }
+.pet-item { position: relative; display: grid; }
+.pet-item .pet-tile { width: 100%; }
 .pet-tile:hover { background: var(--control-surface-hover); }
 .pet-tile[aria-checked="true"] { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); background: var(--chip-active); }
 .pet-tile:focus-visible { box-shadow: var(--focus-ring); }
+/* Remove one installed Petdex pet (#164): a small cross in the tile's top-right corner. It is a
+   sibling of the tile, not inside it, because the tile is a radio button and may hold no button. */
+.pet-remove { all: unset; position: absolute; top: 4px; right: 4px; display: grid; place-items: center;
+  width: 22px; height: 22px; border-radius: var(--radius-sm); color: var(--muted-foreground); cursor: pointer; }
+.pet-remove .icon { width: 13px; height: 13px; }
+.pet-remove:hover { background: var(--control-surface-hover); color: var(--error-foreground); }
+.pet-remove:focus-visible { box-shadow: var(--focus-ring); }
+/* The confirm (#164) takes the tile's place, across the whole row of tiles: the question with the
+   pet's name, then Remove and Cancel. It stays where the pet was, so the eye does not move. */
+.pet-item[data-confirm="true"] { grid-column: 1 / -1; }
+.pet-confirm { box-sizing: border-box; display: flex; align-items: center; gap: var(--space-2) var(--space-3); flex-wrap: wrap;
+  padding: var(--space-2) var(--space-3); border-radius: var(--radius-lg); border: 1px solid var(--error); background: var(--control-surface); }
+.pet-confirm__text { flex: 1 1 auto; margin: 0; font-size: var(--text-sm); }
+.pet-confirm__acts { display: flex; gap: var(--space-1); flex-wrap: wrap; }
+.pet-confirm__acts .btn { padding: 5px 10px; }
+.pet-confirm__msg { flex-basis: 100%; padding: 0; font-size: var(--text-sm); }
 .pet-tile__name { font-size: var(--text-sm); font-weight: var(--weight-medium); }
 /* A pet tile shows the first frame (top-left) of the sheet, not the whole strip: the image is laid
    out eight frames wide and cropped by the wrapper, the same trick pet.css uses for the overlay. */

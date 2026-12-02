@@ -142,9 +142,10 @@ function petFpsFor(petFps, key) {
 // pet's name. Unknown keys stay (a pet that is not installed now keeps its value). A key that is also
 // the name of some installed pet is left alone, since it is probably already a name. When the name
 // already has a value, that value wins and the folder key is dropped. Safe to run again: once moved,
-// there is nothing left to match. installed: [{ key, name }] as listPets() returns.
+// there is nothing left to match. installed: [{ key, name }] as listPets() returns. `exclude` names a
+// folder being removed (#164): its key is moved or dropped too, since it is about to go.
 // Returns { petFps, changed }.
-function migratePetFps(petFps, installed) {
+function migratePetFps(petFps, installed, { exclude } = {}) {
   const out = { ...readPetFps(petFps) };
   const list = Array.isArray(installed) ? installed : [];
   const names = new Set(list.map((p) => fpsKeyFor(p && p.name)));
@@ -152,8 +153,9 @@ function migratePetFps(petFps, installed) {
   for (const p of list) {
     if (!p || typeof p.key !== 'string') continue;
     const to = fpsKeyFor(p.name);
+    const going = exclude !== undefined && p.key === exclude;
     if (p.key === to || !Object.hasOwn(out, p.key) || names.has(p.key)) continue;
-    if (!Object.hasOwn(out, to)) out[to] = out[p.key];
+    if (!going && !Object.hasOwn(out, to)) out[to] = out[p.key];
     delete out[p.key];
     changed = true;
   }

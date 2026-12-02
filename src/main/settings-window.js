@@ -141,6 +141,14 @@ function createSettingsWindow(hooks) {
     hooks.refresh();
     return { pets: hooks.pets(), pet: hooks.settings().pet };
   });
+  // Remove one installed Petdex pet (#164). The window sends the pet key only; main re-finds the
+  // folder in ~/.petdex/pets and deletes it there (hooks.removePet, removeInstalledPet in main.js),
+  // which also moves the chosen pet to Pip and rescans. The answer carries the new tiles, so the
+  // Installed list and Browse update at once, plus any reason a removal was refused.
+  ipcMain.handle('settings:remove-pet', (e, key) => {
+    if (!channelFor(e.sender) || !hooks.removePet || typeof key !== 'string') return { ok: false, reason: 'No pet chosen.' };
+    return hooks.removePet(key);
+  });
   // Live data pairing (#23). Only this window may pair. The token is passed straight to the main
   // process's store and never comes back: the reply is the pairing state, token-free.
   ipcMain.handle('settings:pair', (e, token) => {
