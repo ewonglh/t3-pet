@@ -51,7 +51,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $installer = Get-ChildItem dist -Filter '*.exe' | Where-Object { $_.Name -notlike '__uninstaller*' } | Select-Object -First 1
+          $installer = Get-ChildItem dist -Filter '*.exe' | Where-Object { $_.Name -notlike '*__uninstaller*' } | Select-Object -First 1
           if (-not $installer) { throw 'no installer in dist' }
           gh release create $env:GITHUB_REF_NAME $installer.FullName dist/latest.yml `
             --draft `

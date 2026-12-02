@@ -1,6 +1,6 @@
 {
   "name": "t3-pet",
-  "version": "0.1.0",
+  "version": "0.6.0",
   "private": true,
   "description": "A pixel-art T3 Code desktop pet that follows your cursor and shows your agents' status.",
   "repository": "github:kausthubh-coder/t3-pet",
@@ -10,8 +10,8 @@
     "start": "node scripts/start.js",
     "test": "node --test",
     "icon": "node scripts/make-ico.mjs",
-    "dist": "npm run icon && electron-builder --win",
-    "dist:dir": "npm run icon && electron-builder --win --dir"
+    "dist": "npm run icon && electron-builder --win --publish never",
+    "dist:dir": "npm run icon && electron-builder --win --dir --publish never"
   },
   "license": "MIT",
   "devDependencies": {
