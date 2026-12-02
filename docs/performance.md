@@ -355,3 +355,107 @@ Through `scripts/measure-inject.mjs` driving the actual settings renderer, again
 Not measured or not automated: the settings window in light and dark themes by eye, reduced motion,
 keyboard-only navigation of the grid, and the offline message with a real network drop. These are
 listed as manual checks on the PR.
+
+## #157: a large pet sheet, and what is left after Settings closes
+
+Measured on 02/12/2026 on `main` at `c81d37d`, Windows 11, Electron 44.11.6, a 240 Hz display, with the
+scripts in `scripts/` unchanged. Private memory is the total over every Electron process of the
+instance, averaged over samples 15 s apart and reported as two readings (run 1 / run 2). Default
+settings unless a row says otherwise, so the pet floats.
+
+The large pet is `keqing`, a real third-party Petdex pet with a 2,552,174-byte (2.4 MB) WebP sheet of
+1536×1872. It was read from a throwaway copy of the pet folders (`T3PET_PETDEX_DIR`), with all four
+installed pets present; the other three sheets are 2.44, 2.06 and 1.86 MB. A 2.4 MB sheet is about the
+top of what Petdex serves, and the app caps a sheet at 16 MB, so this is the "large third-party pet"
+case rather than an extreme.
+
+| State | Private MB (run 1 / run 2) | Δ vs baseline |
+|---|---|---|
+| **Baseline, Pip only** (empty pet folder) | 297 / 291 | — |
+| **Large pet (Keqing), 4 pets installed** | 320 (324 / 316) | **+26** |
+| **Settings open** (large pet, 4 pets) | 407 / 392 | **+110 / +101** |
+| *Control:* Settings open, Pip only | 366 / 355 | +69 / +64 |
+
+What is left after the settings window closes, against the same pet with Settings never opened (320 MB,
+the large-pet row above), because that isolates the cost of opening it:
+
+| State | Private MB | Δ vs the same pet, Settings never opened |
+|---|---|---|
+| **Settings closed, 30 s** | 354 / 350 | **+34 / +30** |
+| Settings closed, 60 s | 324 / 324 | +4 / +4 |
+| Settings closed, 90 s | 326 / 322 | +6 / +2 |
+| *Control:* Browse opened, then Settings closed, 30 s (four batches) | 370 / 368, 363 / 361, 365 / 362, 361 / 362 | **+50 / +48, +43 / +41, +45 / +42, +41 / +42** |
+| *Control:* same, from 60 s on (three 30 s windows of the first batch) | 361 / 362 / 363 | +41 / +42 / +43 |
+
+Rows with a range (the large pet, Settings open, Settings closed) move by up to 15 MB between readings
+of the same state, so read the smaller and larger numbers rather than their average. The per-process
+table below rounds to the nearest MB for the same reason.
+
+Private MB per process type, average of the two readings:
+
+| State | main | GPU | network utility | overlay renderer | settings renderer |
+|---|---|---|---|---|---|
+| Baseline (Pip) | 91 | 101 | 65 | 37 | — |
+| Large pet, 4 pets | 96 | 111 | 65 | 48 | — |
+| Settings open (4 pets) | 101 | 140 | 65 | 42 | 51 |
+| Settings open (Pip only) | 94 | 129 | 66 | 32 | 40 |
+| Settings closed, 30 s | 121 | 123 | 65 | 42 | — |
+| Settings closed, 60–90 s | 96 | 122 | 65 | 40 | — |
+| Browse opened, then closed, 30–90 s | 129 | 129 | 65 | 39 | — |
+
+### 1. A large third-party sheet costs about 26 MB, and most of it is in the renderers
+
+- **+27 and +25 MB for a 2.4 MB sheet**, split main about +5 MB, GPU about +10 MB and overlay
+  renderer about +11 MB. The overlay renderer is the bigger half because it decodes the sheet to
+  1536×1872 RGBA (11.0 MB), which is the same decoded cost Pip has: the frame size is fixed, so a
+  large sheet is cheap, only its compression differs (41 KB for Pip, 2.4 MB here).
+- Main holds the file as a `Buffer` and as a base64 string at the same time (2.4 MB + 3.25 MB), and
+  the base64 string is what is sent to both renderers. That matches its +5 MB.
+- **The re-encode on each Settings open is real but small.** While Settings is open, the main process is
+  94 MB with Pip alone and 101 MB with the four pets installed: the **7 MB between them is the four
+  pets' base64 strings, about 1.5 to 2 MB each** (the four sheets are 8.5 MB raw and 11.3 MB as base64).
+  It is gone as soon as the window closes: main returns to the 96 MB it held with the same pet and no
+  Settings open, so the strings are not retained.
+- So the cost of a big sheet is paid once, by the overlay that shows it, and the per-open re-encode
+  costs about 1.5 MB of transient main memory per installed pet. A few hundred installed pets would
+  make that the thing to fix; four do not.
+
+### 2. The ~55 MB after closing Settings: real at 30 s, gone by 60 s
+
+- The like-for-like control is the same pet with Settings never opened: 320 MB (324 / 316).
+  **At 30 s after a plain close the total is 352 MB (354 / 350), +30 to +34 MB over that control.**
+  Against the Pip baseline of 294 MB it is +56 to +60 MB, which is the ~55 MB the issue reported,
+  reproduced.
+- **By 60 s it is back to the control's level**: 324 / 324 MB at 60 s and 326 / 322 MB at 90 s, +2 to
+  +6 MB over the same pet without Settings. Two separate batches gave the same shape (355 → 324 → 326
+  and 350 → 324 → 322 MB), so the fall is not a one-off.
+- The 55 MB is real, then, but it is a release in progress, not a leak. At 30 s it is the main process
+  that is still high (121 MB against 96 MB for the same pet without Settings); by 60 s main is back to
+  96 MB, and what is left is the GPU process at 122 MB against 111 MB. That +11 MB of GPU compositor
+  memory, kept once a window has been shown, is the same effect #163 recorded (335 MB after a close,
+  and 335 MB on `main` with no Browse code at all). The settings renderer process is gone as soon as
+  the window closes (four processes, as at start).
+- **Browse is the case that does not come back.** Opening Settings, opening Browse and closing Settings
+  leaves the main process at **129 MB, 33 MB above the same pet's 96 MB**, and it is still 128 to 129 MB
+  after 90 s: flat across four batches, whereas a plain Settings open and close returns main to 96 MB.
+  It is the same whether the Browse tab is closed before Settings or Settings is closed from inside it,
+  and the grid with thumbnails was never opened in any of the four batches, so it is not the rows or the
+  thumbnails. `petdex.release()` on `closed` does drop the parsed catalogue, and #163 measured that
+  catalogue at about 25 MB, so the likeliest cause is V8 holding the freed pages rather than returning
+  them to Windows. Not proven.
+
+**Conclusion: noise, for the question as it was asked.** The ~55 MB is not a leak: it is the 30 s
+mark of a release that finishes by 60 s, after which the total is the same as with Settings never
+opened; the single reading in the issue was simply taken mid-release. A large third-party sheet costs
+about 26 MB, and the per-open re-encode costs about 1.5 MB of transient main memory per installed pet,
+which is not worth changing at today's pet counts. The one thing found here that is worth an issue is
+separate from both: **fix: release what Browse leaves in the main process after Settings closes,
+expected saving 33 MB per Settings open**, because that residue is still there after 90 s where the
+55 MB has gone.
+
+What was not done: nothing in `src/` or `scripts/` was changed. The Browse-then-close state was driven
+with the existing `measure-inject.mjs` actions (`settings`, `browse-open`, `browse-close`,
+`settings-close`) during a longer warm-up, because `measure-resources.ps1` has no action that opens
+Browse and then closes Settings. The grid with thumbnails (`browse-grid`) was not used for this
+question: it drives the live catalogue and scrolls 100 pets, and the interest was in what is left after
+a close, not in the grid's own cost. Memory is located by Chromium process role, not by allocation.
