@@ -213,21 +213,22 @@ function createPetdex(options) {
   }
 
   // The cache's size on disk, in bytes (catalogue + thumbnails), for the footer's "Clear cache
-  // (34 MB)". A stat walk of a folder that holds at most a few hundred small files: cheap enough to
-  // run when the catalogue is asked for, never on a timer. Returns 0 for a missing cache.
-  function cacheBytes() {
+  // (34 MB)". Run when the catalogue is asked for, never on a timer. The folder can hold thousands
+  // of thumbnails, so the walk is async: a sync walk blocks the main process and, with it, the
+  // mouse (#177). Resolves to 0 for a missing cache.
+  async function cacheBytes() {
     let total = 0;
-    const add = (dir) => {
+    const add = async (dir) => {
       let names;
-      try { names = fs.readdirSync(dir); } catch { return; }
+      try { names = await fsp.readdir(dir); } catch { return; }
       for (const n of names) {
         const fp = path.join(dir, n);
-        let st; try { st = fs.statSync(fp); } catch { continue; }
-        if (st.isDirectory()) add(fp);
+        let st; try { st = await fsp.stat(fp); } catch { continue; }
+        if (st.isDirectory()) await add(fp);
         else if (st.isFile()) total += st.size;
       }
     };
-    add(cacheDir);
+    await add(cacheDir);
     return total;
   }
 

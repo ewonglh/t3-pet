@@ -380,16 +380,16 @@ test('cacheBytes counts the catalogue and thumbnails, and zero before there is a
   try {
     const { fakeFetch } = makeFetch();
     const pd = createPetdex({ fetchImpl: fakeFetch, cacheDir, petsDir });
-    assert.equal(pd.cacheBytes(), 0, 'nothing cached yet');
+    assert.equal((await pd.cacheBytes()), 0, 'nothing cached yet');
     await pd.getCatalogue();
-    const withCatalogue = pd.cacheBytes();
+    const withCatalogue = (await pd.cacheBytes());
     assert.ok(withCatalogue > 0, 'the catalogue file counts');
     // A thumbnail written to the cache adds its own bytes to the same total.
     const png = 'data:image/png;base64,' + Buffer.from('x'.repeat(400)).toString('base64');
     await pd.putThumbnail('boba', png);
-    assert.ok(pd.cacheBytes() > withCatalogue, 'thumbnails count too');
+    assert.ok((await pd.cacheBytes()) > withCatalogue, 'thumbnails count too');
     pd.clearCache();
-    assert.equal(pd.cacheBytes(), 0, 'a cleared cache is nothing');
+    assert.equal((await pd.cacheBytes()), 0, 'a cleared cache is nothing');
   } finally { rm(cacheDir); rm(petsDir); }
 });
 

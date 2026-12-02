@@ -192,8 +192,8 @@ function createSettingsWindow(hooks) {
     const p = pd(); if (!channelFor(e.sender) || !p) return { ok: false, reason: 'Browse is not available.' };
     const res = p.getCatalogue({ force: force === true });
     // Never a promise: wait for it, then add the cache size for the footer's "Clear cache (34 MB)".
-    return Promise.resolve(res).then((r) => {
-      if (r && r.ok && typeof p.cacheBytes === 'function') r.cacheSize = petdexShared.formatCacheSize(p.cacheBytes());
+    return Promise.resolve(res).then(async (r) => {
+      if (r && r.ok && typeof p.cacheBytes === 'function') r.cacheSize = petdexShared.formatCacheSize(await p.cacheBytes());
       return r;
     });
   });
