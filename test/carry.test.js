@@ -56,3 +56,21 @@ test('a dropped pet crossing displays is a switch, and a re-fit keeps its reason
   assert.equal(C.reason({ held: false, changed: false, fallback: 'resize' }), 'resize');
   assert.equal(C.reason({ held: false, changed: false }), 'resize'); // no reason given: the old default
 });
+
+// The owner's layout (02/12/2026): a 2160x1440 screen above a 1920x1080 one.
+const STACKED = [
+  { id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 } },
+  { id: 2, bounds: { x: -120, y: -1440, width: 2160, height: 1440 } },
+];
+
+test('screens of different sizes stacked top and bottom split at the seam', () => {
+  assert.equal(C.displayForPoint(STACKED, { x: 900, y: -1 }).id, 2);
+  assert.equal(C.displayForPoint(STACKED, { x: 900, y: 0 }).id, 1);
+  // The top screen is wider: left of the bottom one is still the top screen.
+  assert.equal(C.displayForPoint(STACKED, { x: -100, y: -10 }).id, 2);
+});
+
+test('rebase puts a screen point in the work area coordinates', () => {
+  assert.deepEqual(C.rebase({ x: 900, y: -5 }, { x: -120, y: -1440, width: 2160, height: 1400 }), { x: 1020, y: 1435 });
+  assert.deepEqual(C.rebase({ x: 900, y: 3 }, { x: 0, y: 0, width: 1920, height: 1040 }), { x: 900, y: 3 });
+});

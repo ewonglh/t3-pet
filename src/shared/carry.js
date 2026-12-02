@@ -43,5 +43,11 @@
     return fallback || 'resize';
   }
 
-  return { displayForPoint, reason };
+  // A screen point in a work area's own coordinates (the overlay window's), for the pointer sent
+  // with a carried move.
+  function rebase(point, workArea) {
+    return { x: point.x - workArea.x, y: point.y - workArea.y };
+  }
+
+  return { displayForPoint, reason, rebase };
 });

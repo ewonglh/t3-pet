@@ -48,6 +48,7 @@ let asleep = false;
 let following = false; // follow the cursor: off by default, remembered in settings.json
 let displayFollowMode = 'never'; // #62: 'cursor', 'window' or 'never'; 'never' is the default (#140)
 let held = false; // #178: the pet is in hand (a drag), so the window follows the pointer's display
+let carryPending = null; // #178: { timer } while the overlay hides the pet before a carried move
 let live = null; // status from the DB, or null when there is none
 let livePhase = 'off'; // the live socket: 'off' | 'connecting' | 'connected' | 'failed' (#23)
 let forced = null; // status forced by a hotkey / tray
@@ -99,7 +100,7 @@ function createWindow() {
   win.on('closed', () => { win = null; replyFocus = false; });
   win.on('blur', releaseReplyFocus); // focus went elsewhere: the follow-up bar closes and the window is given back (#137)
   // A dead renderer cannot be holding the pet (#178): forget any drag.
-  win.webContents.on('render-process-gone', () => { ready = false; held = false; if (win) { replyFocus = false; win.setFocusable(false); win.setIgnoreMouseEvents(true, { forward: true }); win.reload(); } });
+  win.webContents.on('render-process-gone', () => { ready = false; held = false; cancelCarry(); if (win) { replyFocus = false; win.setFocusable(false); win.setIgnoreMouseEvents(true, { forward: true }); win.reload(); } });
 }
 
 function sendDisplay(reason) {
@@ -121,6 +122,9 @@ function syncToDisplay(rect, point, reason) {
   const changed = d.id !== displayId;
   const resized = !changed && (wa.x !== workArea.x || wa.y !== workArea.y || wa.width !== workArea.width || wa.height !== workArea.height);
   if (!changed && !resized) return;
+  // A carried pet going to another display (#178): the overlay hides it first, then finishCarry
+  // moves the window. Moving first would show the pet at its old place on the new display.
+  if (held && changed) { startCarry(); return; }
   displayId = d.id;
   workArea = { ...wa };
   win.setBounds(workArea);
@@ -128,6 +132,39 @@ function syncToDisplay(rect, point, reason) {
   // sends it even if the pointer itself did not move (only the display did).
   if (held) lastCursor = { x: NaN, y: NaN };
   sendDisplay(carry.reason({ held, changed, fallback: reason }));
+}
+
+// A carry (#178) in two steps. startCarry asks the overlay to hide the pet; it answers carry-ready
+// once a frame without the pet is on screen, or CARRY_WAIT_MS passes. finishCarry then moves the
+// window to the pointer's display and sends the new size with the pointer in the new work area's
+// coordinates, in one message, so the pet is placed under the pointer before it is shown again.
+const CARRY_WAIT_MS = 120;
+function startCarry() {
+  if (carryPending) return;
+  carryPending = { timer: setTimeout(finishCarry, CARRY_WAIT_MS) };
+  send('carry-prep');
+}
+function cancelCarry() {
+  if (!carryPending) return;
+  clearTimeout(carryPending.timer);
+  carryPending = null;
+}
+function finishCarry() {
+  if (!carryPending) return;
+  cancelCarry();
+  if (!win || win.isDestroyed()) return;
+  const p = screen.getCursorScreenPoint();
+  const d = carry.displayForPoint(screen.getAllDisplays(), p);
+  const changed = !!d && d.id !== displayId;
+  if (d) {
+    displayId = d.id;
+    workArea = { ...d.workArea };
+    win.setBounds(workArea);
+  }
+  lastCursor = carry.rebase(p, workArea);
+  // Always answered, even when the pointer went back or no display was found: the overlay shows
+  // the pet again on any display message.
+  send('display', { width: workArea.width, height: workArea.height, reason: carry.reason({ held, changed }), cursor: lastCursor });
 }
 
 // The cursor brings the pet to its display; the active-window mode asks the foreground window's
@@ -1065,10 +1102,16 @@ ipcMain.on('pet-held', (e, on) => {
   if (!win || e.sender !== win.webContents) return;
   setHeld(on === true);
 });
+// The overlay has hidden the pet for a carry (#178): move the window now.
+ipcMain.on('carry-ready', (e) => {
+  if (!win || e.sender !== win.webContents) return;
+  finishCarry();
+});
 ipcMain.on('ready', (e) => {
   if (!win || e.sender !== win.webContents) return;
   ready = true;
   held = false; // a reloaded renderer has dropped any drag it was in
+  cancelCarry(); // and is not hiding the pet for a carry
   if (replyFocus) setReplyFocus(false); // a reloaded renderer starts with no bar up
   lastSent = '';
   lastCursor = { x: NaN, y: NaN };

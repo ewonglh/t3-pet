@@ -87,7 +87,17 @@
 
   api.on('cards', (list) => shell.setCards(Array.isArray(list) ? list : []));
 
-  api.on('display', (d) => pet.setBounds(d.width, d.height, d.reason));
+  // A carried move (#178) brings the pointer in the new display's coordinates in the same message,
+  // so the pet is placed from it, not from the last pointer on the old display.
+  api.on('display', (d) => {
+    if (d.cursor) { pet.pointer(d.cursor.x, d.cursor.y); shell.pointer(d.cursor.x, d.cursor.y); }
+    pet.setBounds(d.width, d.height, d.reason);
+  });
+  // Before a carried move (#178): hide the pet, and tell main once a frame without it is drawn.
+  api.on('carry-prep', () => {
+    pet.hideForCarry();
+    requestAnimationFrame(() => requestAnimationFrame(() => api.carryReady()));
+  });
   api.on('cursor', (c) => { if (menu.isOpen) return; pet.pointer(c.x, c.y); shell.pointer(c.x, c.y); });
   api.on('status', (s) => { pet.setStatus(s); shell.setLive(s && s.live); shell.setCanCommand(!!(s && s.canCommand)); });
   // The outcome of a Stop or a follow-up (#25): the card clears its busy state, or a failed follow-up

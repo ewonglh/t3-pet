@@ -101,11 +101,21 @@
     setBounds(w, h, reason) {
       const first = !this.sized;
       this.w = w; this.h = h; this.sized = true;
+      // Hidden for a carry (#178): shown again after the next frame is drawn, whatever the reason.
+      if (this.carryHidden) this.showAfterRender = true;
       // A carried pet (#178): the window moved to another display mid-drag. Keep the drag going and
       // reset nothing: no drop-in, no mode change, no clamp of the pet's old x into the new width.
       // Main sends this just before the cursor frame rebased into the new work area, so the next
       // drag frame places the pet under the pointer using this window's size and origin.
-      if (reason === 'carry' && this.mode === 'drag') { this.kick(); return; }
+      if (reason === 'carry' && this.mode === 'drag' && this.drag) {
+        // Place it under the pointer now, in this window's coordinates (the overlay has just passed
+        // the rebased pointer), so the first frame on the new display is already in the right place.
+        const c = this.cursor, d = this.drag;
+        this.x = clamp(c.x - d.gx, 10, w - 10);
+        this.alt = Math.max(0, this.groundY() - (c.y - d.gy));
+        this.kick();
+        return;
+      }
       if (first || reason === 'switch') {
         // drop in from above, near the cursor if we know where it is
         const tx = this.cursor.has ? this.cursor.x - CFG.stopDist * this.k() : w * 0.72;
@@ -219,6 +229,14 @@
       // drag can cross a seam. drop() sends the matching false on every way the drag can end.
       this.host.setHeld && this.host.setHeld(true);
       this.kick();
+    }
+
+    // A carry to another display (#178): hide the pet and its shadow while the window moves, so it
+    // never shows at its old place on the new display. setBounds shows it again after a frame.
+    hideForCarry() {
+      this.carryHidden = true;
+      this.stage.style.visibility = 'hidden';
+      this.shadow.style.visibility = 'hidden';
     }
 
     // The pet leaves the hand (#178): gravity on falls to this display's floor, gravity off floats
@@ -669,6 +687,10 @@
       this.last = now; this.loopAt = now;
       this.update(dt, now);
       this.render(now);
+      if (this.showAfterRender) {
+        this.showAfterRender = false; this.carryHidden = false;
+        this.stage.style.visibility = this.sheet ? '' : 'hidden'; this.shadow.style.visibility = '';
+      }
       this.updateHover();
       this.schedule();
     }
