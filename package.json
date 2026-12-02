@@ -10,8 +10,8 @@
     "start": "node scripts/start.js",
     "test": "node --test",
     "icon": "node scripts/make-ico.mjs",
-    "dist": "npm run icon && electron-builder --win",
-    "dist:dir": "npm run icon && electron-builder --win --dir"
+    "dist": "npm run icon && electron-builder --win --publish never",
+    "dist:dir": "npm run icon && electron-builder --win --dir --publish never"
   },
   "license": "MIT",
   "devDependencies": {
