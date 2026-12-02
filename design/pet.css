@@ -313,7 +313,9 @@
 .menu__check .icon { width: 16px; height: 16px; }
 .menu__hint { flex: none; margin-left: auto; font-size: 11px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .menu__item:hover, .menu__item.is-hover { background: var(--control-surface-hover); }
-.menu__item:focus-visible, .menu__item.is-focus { outline: none; background: var(--control-surface-hover); box-shadow: inset 0 0 0 2px var(--accent-glass); }
+/* No blue ring (owner, 03/12/2026, #186; the same choice as the card arrows, #180). The menu moves
+   focus to the row under the pointer, so hover and keyboard focus are one state: a fill, no ring. */
+.menu__item:focus-visible, .menu__item.is-focus { outline: none; background: var(--control-surface-hover); }
 .menu__item[aria-expanded="true"] { background: var(--control-surface-hover); }
 .menu__item:hover .icon, .menu__item.is-focus .icon, .menu__item:focus-visible .icon { color: var(--foreground); }
 .menu__sep { height: 1px; margin: 4px 6px; background: var(--border); list-style: none; }
