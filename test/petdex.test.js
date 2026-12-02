@@ -444,6 +444,17 @@ test('getCatalogue reports offline when the network fails and nothing is cached'
   } finally { rm(cacheDir); rm(petsDir); }
 });
 
+test('a redirect cancelled by the fetch itself (Electron net.fetch) is refused, not reported offline', async () => {
+  const cacheDir = mktmp('t3pet-cache-');
+  const petsDir = mktmp('t3pet-pets-');
+  try {
+    const pd = createPetdex({ fetchImpl: async () => { throw new Error('Redirect was cancelled'); }, cacheDir, petsDir });
+    const r = await pd.getCatalogue();
+    assert.equal(r.ok, false);
+    assert.equal(r.reason, 'redirect not allowed');
+  } finally { rm(cacheDir); rm(petsDir); }
+});
+
 // ---- thumbnail store and eviction ---------------------------------------------------------------
 test('thumbnails round-trip through the disk cache; clearCache empties it', async () => {
   const cacheDir = mktmp('t3pet-cache-');

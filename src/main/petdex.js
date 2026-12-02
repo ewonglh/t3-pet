@@ -78,7 +78,11 @@ function createPetdex(options) {
       seen.add(here);
       let res;
       try { res = await fetchImpl(here, { redirect: 'manual' }); }
-      catch (e) { throw new Error('offline'); }
+      catch (e) {
+        // Electron's net.fetch throws "Redirect was cancelled" for a redirect under 'manual' (#172):
+        // that is a refusal, not a network failure, so it must not read as "offline".
+        throw new Error(/redirect/i.test(String(e && e.message)) ? 'redirect not allowed' : 'offline');
+      }
       if (res.status >= 300 && res.status < 400) {
         const loc = res.headers.get('location');
         try { res.body && res.body.cancel(); } catch {}
