@@ -37,10 +37,13 @@ function createPetdex(options) {
   const catFile = path.join(cacheDir, 'catalogue.json');
   const metaFile = path.join(cacheDir, 'catalogue.meta.json');
   const thumbsDir = path.join(cacheDir, 'thumbs');
+  const cacheCap = opts.cacheCap || CACHE_CAP; // tests pass a small cap
 
   let catalogue = null;   // the parsed compact list, kept in memory once loaded
   let loadedAt = 0;       // when the in-memory list was fetched
   let catPromise = null;  // one fetch at a time
+  let cacheKnown = null;  // bytes on disk at the last scan plus writes since, or null before one
+  let evicting = null;    // the eviction pass in flight, so writes never start a second
 
   // ---- fetching, capped and re-validated on every hop -----------------------------------------
   // Read a whole response up to capBytes, refusing anything larger by content-length or by the
@@ -164,61 +167,75 @@ function createPetdex(options) {
     if (!p || !body) return { ok: false };
     try {
       await fsp.mkdir(thumbsDir, { recursive: true });
-      await fsp.writeFile(p, Buffer.from(body, 'base64'));
-      evict();
+      const bytes = Buffer.from(body, 'base64');
+      await fsp.writeFile(p, bytes);
+      // Count the write instead of scanning the folder for every thumbnail (#177): a scan per write
+      // stalled the main process, and with it the mouse, once the cache held a few thousand files.
+      // A rewrite of the same slug is counted twice, which only brings the next scan forward.
+      if (cacheKnown !== null) cacheKnown += bytes.length;
+      if (cacheKnown === null || cacheKnown > cacheCap) evict();
       return { ok: true };
     } catch (e) { return { ok: false, reason: e.message }; }
   }
 
-  // Keep the cache under its cap by deleting the least recently used thumbnails first. Run after a
-  // write; a cache already under cap is left alone.
+  // Keep the cache under its cap by deleting the least recently used thumbnails first. One scan per
+  // session, then again only once the counted writes pass the cap (#177). The scan is async, so it
+  // never blocks the main process, and calls while one runs share it. Over the cap it trims to 90%,
+  // so a full cache is not rescanned on every write that follows. Resolves when done.
   function evict() {
+    if (!evicting) evicting = evictNow().finally(() => { evicting = null; });
+    return evicting;
+  }
+  async function evictNow() {
     try {
-      fs.mkdirSync(thumbsDir, { recursive: true });
-      const names = fs.readdirSync(thumbsDir);
+      await fsp.mkdir(thumbsDir, { recursive: true });
+      const names = await fsp.readdir(thumbsDir);
       const files = [];
       let total = 0;
       for (const n of names) {
         if (!n.endsWith('.png')) continue;
         const fp = path.join(thumbsDir, n);
-        let st; try { st = fs.statSync(fp); } catch { continue; }
+        let st; try { st = await fsp.stat(fp); } catch { continue; }
         if (!st.isFile()) continue;
         total += st.size;
         files.push({ path: fp, size: st.size, at: st.mtimeMs });
       }
       // The catalogue file counts toward the same cap.
       let catSize = 0;
-      try { catSize = fs.statSync(catFile).size; total += catSize; } catch {}
-      if (total <= CACHE_CAP) return;
-      for (const f of petdex.planEviction(files, Math.max(0, CACHE_CAP - catSize))) {
-        try { fs.rmSync(f.path); } catch {}
+      try { catSize = (await fsp.stat(catFile)).size; total += catSize; } catch {}
+      if (total > cacheCap) {
+        for (const f of petdex.planEviction(files, Math.max(0, Math.floor(cacheCap * 0.9) - catSize))) {
+          try { await fsp.rm(f.path); total -= f.size; } catch {}
+        }
       }
+      cacheKnown = total;
     } catch (e) { if (opts.log) opts.log('petdex: cache eviction skipped: ' + e.message); }
   }
 
   // The cache's size on disk, in bytes (catalogue + thumbnails), for the footer's "Clear cache
-  // (34 MB)". A stat walk of a folder that holds at most a few hundred small files: cheap enough to
-  // run when the catalogue is asked for, never on a timer. Returns 0 for a missing cache.
-  function cacheBytes() {
+  // (34 MB)". Run when the catalogue is asked for, never on a timer. The folder can hold thousands
+  // of thumbnails, so the walk is async: a sync walk blocks the main process and, with it, the
+  // mouse (#177). Resolves to 0 for a missing cache.
+  async function cacheBytes() {
     let total = 0;
-    const add = (dir) => {
+    const add = async (dir) => {
       let names;
-      try { names = fs.readdirSync(dir); } catch { return; }
+      try { names = await fsp.readdir(dir); } catch { return; }
       for (const n of names) {
         const fp = path.join(dir, n);
-        let st; try { st = fs.statSync(fp); } catch { continue; }
-        if (st.isDirectory()) add(fp);
+        let st; try { st = await fsp.stat(fp); } catch { continue; }
+        if (st.isDirectory()) await add(fp);
         else if (st.isFile()) total += st.size;
       }
     };
-    add(cacheDir);
+    await add(cacheDir);
     return total;
   }
 
   // Remove the whole Browse cache (catalogue + thumbnails). The pet folders in ~/.petdex/pets are
   // not touched — installed pets are the user's, not cache.
   function clearCache() {
-    catalogue = null; loadedAt = 0;
+    catalogue = null; loadedAt = 0; cacheKnown = null;
     try { fs.rmSync(cacheDir, { recursive: true, force: true }); } catch (e) { return { ok: false, reason: e.message }; }
     return { ok: true };
   }
