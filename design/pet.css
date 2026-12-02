@@ -100,7 +100,7 @@
 @media (prefers-reduced-motion: reduce) { .pill__btn[data-live="working"] .icon { animation: none; } }
 :root[data-motion="reduce"] .pill__btn[data-live="working"] .icon { animation: none; }
 .pill__btn[aria-expanded="true"] { background: var(--chip-active); }
-.pill__btn:focus-visible, .edge :focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.pill__btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 /* Badge (#49). It pops when its count changes while up, and scales in / fades out when it appears
    or goes. Same pattern as the deck: entry is an animation (a transition cannot start from
    display: none without @starting-style, which hangs the reverse transition in Electron's
@@ -256,7 +256,9 @@
    chips (owner's choice; #61, design/pill-nav.html option "chips"). They are never in the pill, so
    the bell cannot move. Each is 22px, with the count between them; all three are centred on the
    card by shell.css, which also flips the group to the left edge when the right has no room. */
-.edge-chip { transition: border-color var(--dur-fade) linear; }
+/* No blue rings on the chips (owner, 02/12/2026): keyboard focus and the keys-active cue show as a
+   lighter fill, the same kind of change as hover, so the arrows stay quiet on any wallpaper. */
+.edge-chip:focus-visible { box-shadow: none; background-image: linear-gradient(var(--chip-active), var(--chip-active)); }
 /* One line, always: "12 / 12" is wider than a chip and would wrap at the count's narrow column,
    which would make the group taller than the card and push the top chip off it. The group is as
    wide as its widest child, so the count sets the width and both chips centre on it. */
@@ -269,7 +271,7 @@
 .card__line .is-failed { font-size: 12.5px; margin-inline-end: var(--space-2); }
 
 /* ---------- Keys-active cue: the overlay has focus while the pointer is over the stack ----------
-   A border, a soft halo and the dot only, so the chips do not change size when the keys come live
+   A lighter fill on the chips and the dot only, so the chips do not change size when the keys come live
    (the shell is re-placed every frame and must not be nudged). The dot is out of flow, on the
    deck's side of the chips, so it adds no height. --accent-glass, not --ring: the chips sit on glass
    over any wallpaper, where the palette accent fails 3:1 in dark. */
@@ -279,7 +281,7 @@
 }
 .edge[data-side="right"] .edge__live { right: calc(100% + 2px); }
 .edge[data-side="left"] .edge__live { left: calc(100% + 2px); }
-[data-keys="on"] .edge-chip { border-color: var(--accent-glass); box-shadow: 0 0 0 2px var(--chip-active); }
+[data-keys="on"] .edge-chip { background-image: linear-gradient(var(--pill-hover), var(--pill-hover)); }
 [data-keys="on"] .edge__live { opacity: 1; }
 [data-keys="on"] .edge__count { color: var(--accent-glass); }
 @media (prefers-reduced-motion: reduce) { .edge__live { transition: none; } }
