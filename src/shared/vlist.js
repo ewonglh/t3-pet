@@ -55,9 +55,13 @@
       }
       for (let i = 0; i < pool.length; i++) {
         const el = pool[i];
-        if (i >= want) { el.hidden = true; continue; }
+        // A spare row is hidden twice over: `hidden` for assistive tech, and an inline display:none,
+        // because a row class with its own `display` (.brow, .btiles) beats the [hidden] rule and
+        // left stale rows on screen under a shorter result list (#163).
+        if (i >= want) { el.hidden = true; el.style.display = 'none'; continue; }
         const index = s + i;
         el.hidden = false;
+        el.style.display = '';
         el.style.transform = 'translateY(' + (index * height) + 'px)';
         el.dataset.index = String(index);
         opts.update(el, index);
