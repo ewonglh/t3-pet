@@ -162,10 +162,10 @@ is paid once per visit to the mode, not per poll. The 1.1% figure includes that 
 - The float motion is slow (a 3.2 s bob, a 24 s drift), so 30 per second should look the same.
   Not checked by eye in this spike.
 
-### 4. Status poll interval and `node:sqlite` against the child process: not a problem
+### 4. Status poll: CPU is small, but on a large database it blocked the main thread (#177)
 
-- The default reader is `node:sqlite` in the main process (confirmed in the log line `reader:
-  node:sqlite in Electron`).
+- The reader is `node:sqlite` in a `worker_threads` Worker off the main thread (log line `reader:
+  node:sqlite worker`). Before #177 it ran in the main process (`reader: node:sqlite in Electron`).
 - Benchmark of the same three calls a poll makes, on a made-up 30 MB database (300 threads, 3,000
   runs, 30,000 messages), no indexes: 3.4 ms a poll, **0.34% of one core at 1 s**. With indexes 2.5 ms,
   0.25%. A small database: 0.5 ms, 0.05%. The real database's size and indexes are not known (and not
@@ -173,10 +173,22 @@ is paid once per visit to the mode, not per poll. The 1.1% figure includes that 
 - In Electron, with a made-up database, gravity on and the pet asleep: main process 0.8% against 0.2%
   with no database, so about **0.6% of one core** for the 1 s poll. 5 s and 30 s would save at most
   0.5 points.
+- The CPU was never the problem. On the owner's ~3 GB database one poll took **88 ms mean (p95 144,
+  max 192)** in the main process, because every query scans a large table. That mattered because the
+  overlay runs `setIgnoreMouseEvents(true, {forward: true})`, which on Windows installs a system-wide
+  low-level mouse hook on the main thread: each poll stalled the whole system cursor. Measured
+  03/12/2026 with a 30 s idle trace, that was **28 stalls over 50 ms (up to 133 ms) attributed to
+  `tickNative`**.
+- Two changes fixed it, both in `src/status/`:
+  - **A 64 MB page cache** on the reader (`PRAGMA cache_size=-65536`) cut one poll from ~73 ms to
+    ~15 ms. It is set in the Worker and in the in-thread fallback.
+  - **The Worker** moves the remaining read off the main thread. Over 30 s idle against the real
+    database the main thread showed **0 stalls over 50 ms** in two of three runs (one start-up stall
+    in the first run), and `tick` (the message post) is **0.6 ms mean**; the read itself runs on the
+    Worker's thread. This was a measurement instance, not the packaged app.
 - The child-process fallback (`T3PET_SQLITE=child`) is about the same CPU (node 0.55%, main 0.16%) but
-  **adds a `node.exe` (26 MB private, 114 MB working set) and a `conhost.exe` (1.4 MB)**. The default is
-  the better one; the fallback is only for a build without `node:sqlite`.
-- Nothing to fix here. Poll interval changes are not worth an issue.
+  **adds a `node.exe` (26 MB private, 114 MB working set) and a `conhost.exe` (1.4 MB)**. It is now the
+  second fallback: used only if the Worker cannot start and the in-thread reader is unavailable.
 
 ### 5. The settings window: destroyed on close, costs RAM while open
 

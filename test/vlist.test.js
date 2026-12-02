@@ -32,3 +32,21 @@ test('vlist: rows beyond a shorter list get display:none, and come back when it 
     assert.equal(rows.filter((r) => !r.hidden && r.style.display === '').length, 3);
   } finally { delete global.document; }
 });
+
+test('vlist: range() is the painted [start, end) window, and empty before the first paint', () => {
+  global.document = { createElement: () => fakeEl() };
+  try {
+    let n = 100;
+    const viewport = Object.assign(fakeEl(), { clientHeight: 400, scrollTop: 0 });
+    const list = V.create({ viewport, height: 40, overscan: 2, count: () => n,
+      create: () => fakeEl(), update: () => {} });
+    assert.deepEqual(list.range(), { start: 0, end: 0 });
+    list.refresh(true);
+    // 400 px / 40 px = 10 rows on screen, plus two of overscan at each end.
+    assert.deepEqual(list.range(), { start: 0, end: 12 });
+    viewport.scrollTop = 4000; list.refresh(true);
+    assert.deepEqual(list.range(), { start: 98, end: 100 });
+    n = 0; list.refresh(true);
+    assert.deepEqual(list.range(), { start: 0, end: 0 });
+  } finally { delete global.document; }
+});
