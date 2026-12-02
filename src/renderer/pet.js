@@ -238,12 +238,13 @@
       this.kick();
     }
 
-    // A carry to another display (#178): hide the pet and its shadow while the window moves, so it
-    // never shows at its old place on the new display. setBounds shows it again after a frame.
+    // A move to another display (#178): hide the whole overlay (pet, shadow, status dot, pill and
+    // cards; see .t3-carrying in shell.css) while the window moves, so nothing shows for a frame at
+    // its old place on the new display. Shown again after the next frame, which places the pet and,
+    // through host.frame(), the dot and the pill.
     hideForCarry() {
       this.carryHidden = true;
-      this.stage.style.visibility = 'hidden';
-      this.shadow.style.visibility = 'hidden';
+      this.stage.ownerDocument.documentElement.classList.add('t3-carrying');
     }
 
     // The pet leaves the hand (#178): gravity on falls to this display's floor, gravity off floats
@@ -696,7 +697,7 @@
       this.render(now);
       if (this.showAfterRender) {
         this.showAfterRender = false; this.carryHidden = false;
-        this.stage.style.visibility = this.sheet ? '' : 'hidden'; this.shadow.style.visibility = '';
+        this.stage.ownerDocument.documentElement.classList.remove('t3-carrying');
       }
       this.updateHover();
       this.schedule();
