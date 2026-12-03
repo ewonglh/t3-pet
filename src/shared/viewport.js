@@ -54,13 +54,14 @@
     return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
   }
 
-  // Whole DIP: x and y rounded, the far edges rounded separately, so the box keeps its width to
-  // within a DIP and an integer transform never blurs the pet.
+  // Whole DIP: the near edges floored and the size rounded up plus one, so the box always holds the
+  // content and keeps the same size while the content moves by fractions of a DIP. Rounding each
+  // edge on its own made the width flap by 1 as the pet walked, which resized the window every other
+  // frame. An integer transform never blurs the pet.
   function round(rect) {
     if (!rect) return null;
-    const x = Math.round(rect.x), y = Math.round(rect.y);
-    const r = Math.round(rect.x + rect.width), b = Math.round(rect.y + rect.height);
-    return { x, y, width: Math.max(1, r - x), height: Math.max(1, b - y) };
+    const x = Math.floor(rect.x), y = Math.floor(rect.y);
+    return { x, y, width: Math.max(1, Math.ceil(rect.width) + 1), height: Math.max(1, Math.ceil(rect.height) + 1) };
   }
 
   // The window's box for this frame: the union of what is visible, padded, kept inside the work
@@ -70,7 +71,9 @@
     if (!area || !(area.width > 0) || !(area.height > 0)) return null;
     const u = union(rects);
     if (!u) return null;
-    return round(clamp(pad(u, padding), area));
+    // Rounded before it is clamped, so the size is steady in open space and the edges of an
+    // integer work area stay whole at the screen's edges.
+    return clamp(round(pad(u, padding)), area);
   }
 
   // The box in screen DIP, which is what win.setBounds takes: the work area's screen origin plus
