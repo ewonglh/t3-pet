@@ -27,6 +27,7 @@ const { createUpdater } = require('./main/updater');
 const updateState = require('./shared/update-state');
 const displayFollow = require('./shared/display-follow');
 const carry = require('./shared/carry');
+const { oneLine: thoughtLine } = require('./shared/thought');
 const viewport = require('./shared/viewport');
 
 if (!app.requestSingleInstanceLock()) {
@@ -56,6 +57,7 @@ let livePhase = 'off'; // the live socket: 'off' | 'connecting' | 'connected' | 
 let forced = null; // status forced by a hotkey / tray
 let forcedTimer = null;
 let lastSent = '';
+let lastTraySent = ''; // the status as the tray sees it (thought dropped), to skip needless rebuilds
 let cursorTimer = null;
 let menuOpen = false; // the overlay's right-click menu owns the pointer and the keyboard while up
 let updater = null; // automatic updates (#169): electron-updater behind src/main/updater.js
@@ -274,12 +276,17 @@ function threadForToken(token) { return tokenThreads.get(String(token)) || null;
 // The live card: the thread working or waiting on you. `threads` holds a token for every thread
 // running or waiting, so the renderer can hide their older completed cards. A forced working or
 // waiting state has no thread, so its card has no title, opens nothing and hides nothing.
+// `thought` (#195) is the agent's latest thought cut to one short line, only while the setting is on
+// and the run has a fresh reasoning step; the renderer shows it in place of "Working…".
 function liveCard() {
   if (forced) return forced.state === 'working' || forced.state === 'waiting' ? { state: forced.state, title: '', thread: null, more: 0, threads: [] } : null;
   const l = live && live.live;
   if (!l) return null;
   const threads = (l.threadIds || []).map(tokenFor).filter(Boolean);
-  return { state: l.state, title: l.title || '', thread: tokenFor(l.threadId), more: l.more || 0, subagents: l.subagents || 0, threads };
+  const card = { state: l.state, title: l.title || '', thread: tokenFor(l.threadId), more: l.more || 0, subagents: l.subagents || 0, threads };
+  const thought = settings.showThought !== false && typeof l.thought === 'string' ? thoughtLine(l.thought) : '';
+  if (thought) card.thought = thought;
+  return card;
 }
 
 // What the renderer sees of the status: no thread ids. `canCommand` (#25) is true only while the
@@ -299,8 +306,20 @@ function pushStatus() {
   if (k !== lastSent) {
     lastSent = k;
     send('status', s);
-    updateTray();
+    // The tray shows the state and title, not the card's thought, so a change in the thought alone
+    // must not rebuild the whole menu (#195): a thought changes about every 10 s per live run. Every
+    // other change still does, since it is compared with the thought taken out.
+    const t = trayK(s);
+    if (t !== lastTraySent) { lastTraySent = t; updateTray(); }
   }
+}
+
+// The status as the tray sees it: the live card's thought is not on the menu or in the tooltip, so
+// it is dropped before comparing, letting a thought-only change skip the tray rebuild.
+function trayK(s) {
+  if (!s.live || s.live.thought === undefined) return JSON.stringify(s);
+  const { thought, ...live } = s.live;
+  return JSON.stringify({ ...s, live });
 }
 
 function demoTitle() {
@@ -776,6 +795,7 @@ function settingsState() {
     followUp: settings.followUp,
     browseView: settings.browseView,
     browseKind: settings.browseKind,
+    showThought: settings.showThought !== false,
     pollChoices: POLL_CHOICES,
     gazeRange: [GAZE_MIN, GAZE_MAX],
     section: settings.section,
@@ -888,6 +908,13 @@ function updateSettings(patch) {
   // is remembered the same way; only the four offered values count.
   if (patch.browseView === 'list' || patch.browseView === 'grid') next.browseView = patch.browseView;
   if ('browseKind' in patch) next.browseKind = readBrowseKind(patch.browseKind);
+  // The live card's thought (#195) applies at once: the next status push carries it or drops it.
+  // Only a boolean counts, so a stray value leaves the setting as it is.
+  let thoughtChanged = false;
+  if ('showThought' in patch && typeof patch.showThought === 'boolean' && patch.showThought !== next.showThought) {
+    next.showThought = patch.showThought;
+    thoughtChanged = true;
+  }
   // The theme (#19) applies at once, to both windows, without a restart.
   if ('theme' in patch && theme.CHOICES.includes(patch.theme) && patch.theme !== next.theme) {
     next.theme = patch.theme;
@@ -915,6 +942,7 @@ function updateSettings(patch) {
   if (displayChanged) setDisplayFollow(next.display);
   if (retheme) pushTheme();
   if (rebind) rebindKeys(); else updateTray();
+  if (thoughtChanged) { lastSent = ''; pushStatus(); } // resend the status so the card changes at once
   return settingsState();
 }
 
@@ -1142,6 +1170,7 @@ ipcMain.on('ready', (e) => {
   held = false; // a reloaded renderer has dropped any drag it was in
   if (replyFocus) setReplyFocus(false); // a reloaded renderer starts with no bar up
   lastSent = '';
+  lastTraySent = '';
   lastCursor = { x: NaN, y: NaN };
   sendDisplay('init');
   send('paused', !following);

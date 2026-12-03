@@ -106,7 +106,11 @@
     const hide = held || new Set();
     const rest = busy.size || hide.size ? list.filter((c) => !busy.has(c.thread) && !hide.has(c.id)) : list;
     if (!live) return rest;
-    return [{ id: LIVE_ID, live: true, state: live.state, title: live.title || '', more: live.more || 0, subagents: live.subagents || 0, thread: live.thread || null }, ...rest];
+    const card = { id: LIVE_ID, live: true, state: live.state, title: live.title || '', more: live.more || 0, subagents: live.subagents || 0, thread: live.thread || null };
+    // The agent's latest thought (#195): one short line shown in place of "Working…". Absent when
+    // the setting is off or the run has no fresh reasoning step, so the card keeps its status word.
+    if (typeof live.thought === 'string' && live.thought) card.thought = live.thought;
+    return [card, ...rest];
   }
 
   // The follow-up bar (#137) belongs to the front card and exists only while every one of these

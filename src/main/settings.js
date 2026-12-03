@@ -38,6 +38,8 @@ const followUp = require('../shared/follow-up');
 //   Anything else reads as 'queue'. See src/shared/follow-up.js.
 // browseView: the Browse tab's view (#163), 'list' (the default) or 'grid'. Remembered, per the
 //   owner's decision; anything else reads as 'list'.
+// showThought: whether the live card shows the agent's latest thought in place of "Working…"
+//   (#195). On by default; a file with no showThought key means on. See src/shared/thought.js.
 // browseKind: the Browse tab's kind filter (#163): '' (All kinds, the default), 'character',
 //   'creature' or 'object'. Remembered; anything else reads as ''.
 const BROWSE_KINDS = ['', 'character', 'creature', 'object'];
@@ -76,6 +78,7 @@ const DEFAULTS = {
   followUp: followUp.DEFAULT,
   browseView: 'list',
   browseKind: '',
+  showThought: true,
 };
 const MAX_BYTES = 64 * 1024; // room for 200 per-pet frame rates with long names (#130)
 const MIN_W = 560;
@@ -208,6 +211,7 @@ function readSettings(file) {
       followUp: followUp.read(raw.followUp),
       browseView: raw.browseView === 'grid' ? 'grid' : 'list',
       browseKind: readBrowseKind(raw.browseKind),
+      showThought: raw.showThought !== false, // on unless the file says off (#195)
     };
   } catch {
     return structuredClone(DEFAULTS);
@@ -238,6 +242,7 @@ function writeSettings(file, settings) {
       followUp: followUp.read(settings.followUp),
       browseView: settings.browseView === 'grid' ? 'grid' : 'list',
       browseKind: readBrowseKind(settings.browseKind),
+      showThought: settings.showThought !== false,
     };
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(out, null, 2));

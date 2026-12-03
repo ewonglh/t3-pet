@@ -4,6 +4,9 @@
 
 const RECENT_MS = 6000; // how long "done" / "error" stays up after a run finishes
 const STALE_RUN_MS = 6 * 60 * 60 * 1000; // ignore "running" rows left behind by a crash
+// A thought older than this is not shown on the live card (#195): a run can go a while between
+// reasoning steps (a long tool call), and a line that stopped changing 60 s ago reads as stuck.
+const THOUGHT_MAX_AGE_MS = 60 * 1000;
 
 const LIVE = `t.thread_id IS NULL OR (t.archived_at IS NULL AND t.deleted_at IS NULL)`;
 
@@ -28,7 +31,7 @@ const SUB_DONE = `('completed', 'failed', 'cancelled', 'interrupted', 'rolled_ba
 const notSubagent = (has, col) => (has ? `AND NOT EXISTS (SELECT 1 FROM ${SUBAGENTS} c WHERE c.child_thread_id = ${col})` : '');
 
 const sqlFor = (hasSubagents, hasPayload) => ({
-  running: `SELECT r.thread_id, r.requested_at, t.title FROM orchestration_v2_projection_runs r
+  running: `SELECT r.run_id, r.thread_id, r.requested_at, t.title FROM orchestration_v2_projection_runs r
     LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
     WHERE r.status = 'running' AND (${LIVE}) ${notSubagent(hasSubagents, 'r.thread_id')} ${notSettled(hasPayload)} ORDER BY r.requested_at DESC`,
   // Parent threads with subagents still running, whether or not the parent's own run has ended.
@@ -61,6 +64,12 @@ const sqlFor = (hasSubagents, hasPayload) => ({
     WHERE run_id = ? AND role = 'assistant' AND streaming = 0
       AND json_extract(payload_json, '$.text') IS NOT NULL
     ORDER BY created_at DESC LIMIT 1`,
+  // The live card's thought (#195): the newest reasoning step of the run that thread is doing. A
+  // run-scoped lookup on the (run_id, ordinal) index, so it is a short range scan rather than a
+  // table scan. Only the first 200 characters are read here; src/shared/thought.js cuts it to a line.
+  thought: `SELECT substr(json_extract(payload_json, '$.text'), 1, 200) AS text, updated_at
+    FROM orchestration_v2_projection_turn_items
+    WHERE run_id = ? AND type = 'reasoning' ORDER BY ordinal DESC LIMIT 1`,
 });
 
 const LOOKBACK_MS = 24 * 60 * 60 * 1000; // how far back completed runs are reported at start-up
@@ -117,6 +126,15 @@ function computeStatus(db, now = Date.now()) {
   const failed = recent.find((r) => r.status === 'failed');
   const completed = recent.find((r) => r.status === 'completed');
   const live = liveOf(pending, running, subagents);
+  // The live card's thought (#195): the newest reasoning step of the run the live card's thread is
+  // doing. A waiting thread has no running row of its own in `pending`, so `running` is where its
+  // run_id is. A parent working only for a subagent has no run_id here, and gets no thought rather
+  // than another thread's.
+  if (live && live.state === 'working') {
+    const top = running.find((r) => r.thread_id === live.threadId);
+    const thought = top && top.run_id ? thoughtOf(db, top.run_id, now) : null;
+    if (thought) Object.assign(live, thought);
+  }
 
   if (pending.length) {
     const p = pending[0];
@@ -129,6 +147,20 @@ function computeStatus(db, now = Date.now()) {
     return { state: 'working', title: r.title || '', count: running.length, key: `working:${r.thread_id}`, threadId: r.thread_id || null, live };
   }
   return { state: 'idle', title: '', count: 0, key: 'idle', live: null };
+}
+
+// The latest reasoning step of one run, as the live card's source (#195): the first 200 characters
+// of its text and when it was written (epoch ms). Null when the run has no reasoning row yet, or the
+// newest one is older than THOUGHT_MAX_AGE_MS. The display line (markdown stripped, cut to 60) is
+// made from this in the main process by src/shared/thought.js: this file is loaded by the poller's
+// Worker and child too, and they cannot reach a module inside app.asar.
+function thoughtOf(db, runId, now) {
+  let row;
+  try { row = stmts(db).thought.get(runId); } catch { return null; } // no turn_items table: no thought
+  if (!row || typeof row.text !== 'string') return null;
+  const at = parseTime(row.updated_at);
+  if (!at || now - at > THOUGHT_MAX_AGE_MS) return null;
+  return { thought: row.text, thoughtAt: at };
 }
 
 // The thread to show on the live card, whatever the pet is showing: the latest one waiting on you,
