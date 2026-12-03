@@ -11,14 +11,15 @@
   const MAX = 60;
 
   // A reasoning text to one short line, or '' when there is nothing to show. Fenced code blocks are
-  // dropped (they are not a thought line), as are bare fence markers; then the first non-empty line
+  // dropped (they are not a thought line). A fence left open, as when the text was cut short inside a
+  // code block, drops everything after it, so a line of code is never shown; then the first non-empty line
   // gets its markdown marks removed and its whitespace collapsed, and is cut at `max` with "…".
   function oneLine(text, max = MAX) {
     if (typeof text !== 'string') return '';
     const clean = text
       .replace(/\r\n?/g, '\n')
       .replace(/```[^\n]*\n[\s\S]*?```/g, '\n')
-      .replace(/^\s*```[^\n]*$/gm, '\n');
+      .replace(/```[\s\S]*$/, '');
     for (const raw of clean.split('\n')) {
       const line = raw
         .replace(/^\s{0,3}(#{1,6}|[-*+>]|\d+[.)])\s+/, '')
