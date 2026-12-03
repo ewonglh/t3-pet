@@ -309,11 +309,11 @@
           <div class="row"><div class="row__text"><div class="row__label">Version</div></div><div class="row__ctl"><span class="val" id="about-version"></span></div></div>
           <!-- Automatic updates (#169). Every line here is filled in with textContent by settings.js,
                so a release note is shown as written and never as markup. -->
-          <div class="row" id="update-row">
+          <div class="row row--stack" id="update-row">
             <div class="row__text">
               <div class="row__label">Updates</div>
               <p class="row__hint" id="update-message"></p>
-              <p class="update-notes" id="update-notes" hidden></p>
+              <div class="update-notes" id="update-notes" hidden></div>
             </div>
             <div class="row__ctl">
               <button type="button" class="btn" id="update-primary" hidden>Update</button>
