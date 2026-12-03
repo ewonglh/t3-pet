@@ -80,6 +80,13 @@ mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: i
 .row__label { font-weight: var(--weight-medium); }
 .row__hint { margin: 1px 0 0; font-size: var(--text-sm); color: var(--muted-foreground); max-width: 46ch; }
 .row__ctl { flex: none; display: flex; align-items: center; gap: var(--space-2); }
+/* The Updates row (#191) stacks: label, state line, notes, then the buttons under the notes, left
+   aligned and in full width. Only this row; every other row stays side by side. */
+.row--stack { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: var(--space-2); }
+.row--stack .row__text { display: flex; flex-direction: column; gap: var(--space-2); }
+.row--stack .row__hint { max-width: none; margin-top: 0; }
+.row--stack .update-notes { margin-top: 0; }
+.row--stack .row__ctl { justify-content: flex-start; }
 .val { font-size: var(--text-sm); color: var(--muted-foreground); text-align: right; max-width: 30ch; }
 
 /* Automatic updates (#169, #190), in About: the state line under "Updates", and the release notes
@@ -88,7 +95,7 @@ mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: i
    nested by depth, so they read as lists and not as one flat column. */
 .row__hint.is-error { color: var(--error-foreground); }
 .update-notes { margin: 2px 0 0; font-size: var(--text-sm); color: var(--muted-foreground); line-height: 1.5;
-  overflow-wrap: anywhere; max-width: 60ch; max-height: 240px; overflow-y: auto;
+  overflow-wrap: anywhere; max-height: 240px; overflow-y: auto;
   scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
 .update-notes[hidden] { display: none; }
 .update-notes > :first-child { margin-top: 0; }
