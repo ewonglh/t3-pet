@@ -12,6 +12,9 @@
 
   // Ground shadow canvas, in art pixels (drawn at 3x, like the 192 px sheet frame at 1:1).
   const SH_W = 44, SH_H = 8;
+  // Height in art px at which the ground shadow has faded out completely: half the 192x208 frame, well
+  // above a hop or a bounce, below a floating pet's resting height.
+  const SHADOW_GONE = 96;
 
   const CFG = {
     stopDist: 70, // how close (CSS px at 3x) the pet gets to the cursor
@@ -38,15 +41,20 @@
     return e;
   }
 
-  // A soft three-tone pixel ellipse. alt = how high the pet is in art px; it shrinks and fades as it rises.
+  // A soft three-tone pixel ellipse. alt = how high the pet is in art px; it shrinks and fades as it rises,
+  // and is gone at SHADOW_GONE. Returns how much of it is left (0 to 1). A gone shadow is not part of the
+  // window's box (#189), so a pet floating high up does not stretch the window down to the floor.
   function drawShadow(ctx, width, alt) {
     const cx = SH_W / 2, cy = SH_H / 2;
-    const k = 1 / (1 + Math.max(0, alt) / 30);
+    const up = Math.max(0, alt);
+    const k = 1 / (1 + up / 30);
+    const fade = Math.max(0, 1 - up / SHADOW_GONE);
     const rx = (width / 2) * (0.5 + 0.5 * k);
     const ry = 2.6 * (0.6 + 0.4 * k);
     const a = k * k;
-    const tones = [70 * a + 10, 46 * a + 8, 24 * a + 6].map((v) => `rgba(0,0,0,${(Math.round(v) / 255).toFixed(3)})`);
+    const tones = [70 * a + 10, 46 * a + 8, 24 * a + 6].map((v) => `rgba(0,0,0,${(Math.round(v * fade) / 255).toFixed(3)})`);
     ctx.clearRect(0, 0, SH_W, SH_H);
+    if (!fade) return 0;
     for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++) {
       for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
         const dx = (x + 0.5 - cx) / rx, dy = (y + 0.5 - cy) / ry;
@@ -56,6 +64,7 @@
         ctx.fillRect(x, y, 1, 1);
       }
     }
+    return fade;
   }
 
   class PetController {
@@ -667,12 +676,13 @@
       }
 
       // shadow stays on the ground
-      drawShadow(this.shctx, sit ? 36 : 30 + Math.max(0, f.pose.squash || 0) * 30, (this.alt + lift) / u);
+      const shown = drawShadow(this.shctx, sit ? 36 : 30 + Math.max(0, f.pose.squash || 0) * 30, (this.alt + lift) / u) > 0;
       const shLeft = this.snap(this.x - (SH_W / 2) * u), shTop = this.snap(ground - (SH_H / 2 + 1.5) * u);
       this.shadow.style.width = SH_W * u + 'px';
       this.shadow.style.height = SH_H * u + 'px';
       this.shadow.style.transform = `translate3d(${shLeft}px,${shTop}px,0)`;
-      this.shadowRect = { x: shLeft, y: shTop, width: SH_W * u, height: SH_H * u };
+      this.shadow.style.visibility = shown ? '' : 'hidden';
+      this.shadowRect = shown ? { x: shLeft, y: shTop, width: SH_W * u, height: SH_H * u } : null;
 
       this.host.frame && this.host.frame();
     }
