@@ -92,6 +92,12 @@ that this workflow attaches to the GitHub release, so the download comes from `e
   fallback poller can be started in a packaged build. Plain Node cannot read inside an asar.
 - Per-user install (no admin prompt), install folder can be chosen, Start menu shortcut. Uninstall
   from Windows Settings > Apps; it leaves `%APPDATA%\t3-pet` (settings and card marks) in place.
+- **The desktop shortcut is optional** (#193): setup shows a "Create a desktop shortcut" checkbox,
+  ticked by default, and an unchecked box means none. It is drawn by `build/installer.nsh` (the NSIS
+  include electron-builder picks up), with `build.nsis.createDesktopShortcut: false` so
+  electron-builder's own shortcut code is out of the way. A silent update (`--updated`) skips the
+  page and the shortcut code, so it keeps whatever choice the user made, and uninstall removes the
+  shortcut only if it is there.
 
 ## Installer size
 
