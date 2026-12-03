@@ -78,8 +78,11 @@
   const HANDOFF_MS = 2500; // how long a finished live card waits for its completed card
 
   // host: { setClickable(on), openApp(), openMenu(), openCard(id), dismissCard(id), openLive(),
-  //         stopCard(token), sendFollowUp(token, text, mode), replyFocus(on) }. mode is 'queue' or
-  //         'steer' from the live card's bar (#125), and absent for a Reply.
+  //         stopCard(token), sendFollowUp(token, text, mode), replyFocus(on), placed(),
+  //         origin() }. mode is 'queue' or 'steer' from the live card's bar (#125), and absent for a
+  //         Reply. `origin()` is the window's box in work-area coordinates: DOM rects are window-local
+  //         and the pointer/placement here are work-area coordinates (#189). `placed()` says the
+  //         shell moved, so the window's box (which covers the shell) has to be worked out again.
   // pet: the PetController.
   class Shell {
     constructor(root, pet, host) {
@@ -415,6 +418,22 @@
       if (this.dotOn) this.placeDot();
     }
 
+    // The shell's own boxes, for the window's box (#189), in window-local rects (overlay.js turns
+    // them back into work-area coordinates with the box's origin). Only what is painted counts: the
+    // pill while shown, the deck (with a reply bar) while laid out, the chips while they hang off
+    // it, and the dot while on. The shell is display: none at rest, so a gone element adds nothing.
+    boxes() {
+      const out = [];
+      if (this.presence.rendered) {
+        out.push(this.el.getBoundingClientRect());
+        // The chips are placed outside the deck's box (they never widen it, #61), so the shell's own
+        // rectangle does not hold them.
+        if (this.view === 'deck' && !this.chips.hidden) out.push(this.chips.getBoundingClientRect());
+      }
+      if (this.dotOn) out.push(this.dot.getBoundingClientRect());
+      return out;
+    }
+
     // ---- internals ---------------------------------------------------------------------
     // The pointer decides only the pill's hover and whether the shell takes clicks (#101). It never
     // opens or closes the stack: see nextState. While the stack is open the pet is on hold, so it
@@ -513,14 +532,15 @@
         this.dotOn = on;
         this.dot.dataset.on = on ? 'true' : 'false';
         if (on) this.placeDot();
+        this.host.placed && this.host.placed(); // the dot appeared or went: the box changes (#189)
       }
       if (key === this.dotKey) return;
       this.dotKey = key;
       if (on) { this.dot.dataset.kind = m.kind; this.dot.dataset.pulse = m.pulse ? 'on' : 'off'; }
     }
 
-    // Just above the pet's head, centred on it, and never off the top of the window. It follows the
-    // pet's steady box, so it does not jump while the pet hops in an animation.
+    // Just above the pet's head, centred on it, and never off the top of the work area. It follows
+    // the pet's steady box, so it does not jump while the pet hops in an animation.
     placeDot() {
       const b = this.pet.petBox(true);
       const size = this.dot.offsetWidth || 10;
@@ -593,24 +613,29 @@
       const foot = this.chips.hidden ? L.CHIP : this.chips.offsetWidth + L.GAP_CHIP;
       const side = L.chipSide({ left: p.left, width, w: this.pet.w, chip: foot });
       if (this.chips.dataset.side !== side) this.chips.dataset.side = side;
+      // The shell moved (with the pet, or on its own): the window's box has to cover it (#189).
+      this.host.placed && this.host.placed();
     }
 
     // The pointer is over the shell when it is over the shell's box (pad 8 so -7px corner badges
     // like dismiss and reply stay clickable) or, while the stack is open, over the chips, which
-    // hang outside that box (#61, #119).
+    // hang outside that box (#61, #119). The pointer is in work-area coordinates, and a DOM rect is
+    // window-local, so the box's origin is added back (#189).
     overShellAt(x, y) {
+      const o = this.host.origin ? this.host.origin() : { x: 0, y: 0 };
+      const at = (r) => ({ left: r.left + o.x, right: r.right + o.x, top: r.top + o.y, bottom: r.bottom + o.y });
       // A deck or a follow-up bar that is fading out is still laid out but takes no pointer (#102,
       // #150), so the box shrinks back to what is left while it goes (see P.hitBox).
       const deckPhase = this.deckPres.phase, barPhase = this.cards.barPhase;
       const fading = deckPhase === 'out' || barPhase === 'out';
       const rect = P.hitBox({
-        shell: this.el.getBoundingClientRect(),
-        pill: fading ? this.pill.getBoundingClientRect() : null,
-        stack: barPhase === 'out' ? this.cards.root.getBoundingClientRect() : null,
+        shell: at(this.el.getBoundingClientRect()),
+        pill: fading ? at(this.pill.getBoundingClientRect()) : null,
+        stack: barPhase === 'out' ? at(this.cards.root.getBoundingClientRect()) : null,
         deckPhase, barPhase, edge: this.stack.dataset.bar,
       });
       if (L.contains(rect, x, y, 8)) return true;
-      return this.view === 'deck' && !this.chips.hidden && L.contains(this.chips.getBoundingClientRect(), x, y, 4);
+      return this.view === 'deck' && !this.chips.hidden && L.contains(at(this.chips.getBoundingClientRect()), x, y, 4);
     }
 
     // Height when expanded: the pill, one gap, then the deck (front card plus the peeking edges
