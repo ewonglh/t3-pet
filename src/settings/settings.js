@@ -1026,11 +1026,15 @@
         appendRuns(li, b.runs);
         return;
       }
-      closeTo(0);
+      // A paragraph after a nested list inside an item stays in that item; anything else ends the lists.
+      const depth = b.kind === 'paragraph' ? Math.max(0, b.depth | 0) : -1;
+      closeTo(depth + 1);
+      const owner = depth >= 0 && open.length && open[open.length - 1].depth === depth ? open[open.length - 1].li : null;
+      if (!owner) closeTo(0);
       const el = document.createElement(b.kind === 'heading' ? 'h4' : 'p');
       el.className = b.kind === 'heading' ? 'update-notes__heading' : 'update-notes__para';
       appendRuns(el, b.runs);
-      host.appendChild(el);
+      (owner || host).appendChild(el);
     });
   }
 
