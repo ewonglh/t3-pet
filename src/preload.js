@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-const CHANNELS = ['display', 'cursor', 'status', 'paused', 'command', 'pet', 'cards', 'key', 'settings', 'menu', 'theme', 'command-result', 'reply', 'carry-prep'];
+const CHANNELS = ['display', 'cursor', 'status', 'paused', 'command', 'pet', 'cards', 'key', 'settings', 'menu', 'theme', 'command-result', 'reply'];
 
 contextBridge.exposeInMainWorld('petAPI', {
   on(channel, cb) {
@@ -10,12 +10,13 @@ contextBridge.exposeInMainWorld('petAPI', {
   setClickable: (on) => ipcRenderer.send('clickable', !!on),
   setKeysActive: (on) => ipcRenderer.send('keys-active', !!on),
   setAsleep: (asleep) => ipcRenderer.send('asleep', !!asleep),
-  // The pet is in hand (#178): true from pick-up to release, so the overlay window follows the
-  // pointer's display while it is dragged, and the drag is kept across a move. Every way a drag
-  // ends sends false, so a dropped pet never leaves the window following the pointer.
+  // The pet is in hand (#178): true from pick-up to release, so the window follows the pointer's
+  // display while it is dragged, and the drag is kept across a move. Every way a drag ends sends
+  // false, so a dropped pet never leaves the window following the pointer.
   setHeld: (held) => ipcRenderer.send('pet-held', !!held),
-  // The pet is hidden for a carry (#178), so the main process can move the window.
-  carryReady: () => ipcRenderer.send('carry-ready'),
+  // The window's rectangle, in screen DIP (#189): the box around what is visible, at the work
+  // area's origin. Sent once per frame whose box changed; main puts the window there.
+  setBox: (rect) => ipcRenderer.send('box', { x: rect.x, y: rect.y, width: rect.width, height: rect.height }),
   openApp: () => ipcRenderer.send('open-app'),
   openMenu: () => ipcRenderer.send('open-menu'),
   openLive: () => ipcRenderer.send('live-open'),

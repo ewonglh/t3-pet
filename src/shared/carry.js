@@ -1,11 +1,14 @@
-// Carrying the pet across displays (#178): which display a held pet belongs to, and what the
-// overlay is told when the window moves. The window is always exactly one display's work area, so a
-// drag that crosses a seam has to move the window there; the overlay gets the reason 'carry' and
-// keeps the drag going, rather than dropping the pet in from above as 'switch' does.
+// Carrying the pet across displays (#178), for the pet-sized window (#189): which display a held
+// pet belongs to, and what the overlay is told when its display changes.
+//
+// The window is now only as big as the pet and its open UI, so it no longer has to be resized to a
+// display; Windows moves it across a seam on its own. What the overlay still needs is the display a
+// point is on (a held pet follows the pointer's display) and the pointer rebased into the new work
+// area, so the pet is placed under it at once.
 //
 // Pure and shared, so the rule is tested against a fake two-display layout without Electron (as
 // display-follow.js is). Kept separate from display-follow.js so that file's tests stay about the
-// three Display modes; this one is about the fourth way the window moves, the one a drag causes.
+// three Display modes; this one is about the fourth way the display changes, the one a drag causes.
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -34,7 +37,7 @@
     return nearest;
   }
 
-  // The reason the overlay is told the window moved. A carried pet keeps its drag going ('carry');
+  // The reason the overlay is told its display changed. A carried pet keeps its drag going ('carry');
   // otherwise a move to a different display is a fresh drop-in ('switch'), and a same-display re-fit
   // keeps the caller's reason ('resize', 'window', …). A dropped pet never leaves 'carry' behind.
   function reason({ held, changed, fallback } = {}) {
@@ -43,20 +46,11 @@
     return fallback || 'resize';
   }
 
-  // A screen point in a work area's own coordinates (the overlay window's), for the pointer sent
-  // with a carried move.
+  // A screen point in a work area's own coordinates (the overlay's layout coordinates), for the
+  // pointer sent with a display change.
   function rebase(point, workArea) {
     return { x: point.x - workArea.x, y: point.y - workArea.y };
   }
 
-  // Where a move that waited for the overlay ends: a held pet goes to the display the pointer is on
-  // now (it may have moved on while the pet was hidden); any other move goes to the display it was
-  // sent to, if that display is still there. Null when there is nowhere to go.
-  function target({ held, displays, point, wanted } = {}) {
-    if (held) return displayForPoint(displays, point);
-    if (!wanted || !Array.isArray(displays)) return null;
-    return displays.find((x) => x.id === wanted.id) || null;
-  }
-
-  return { displayForPoint, reason, rebase, target };
+  return { displayForPoint, reason, rebase };
 });

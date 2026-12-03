@@ -1,6 +1,8 @@
-// T3 desktop pet: one transparent, click-through, always-on-top window over the work area of
-// the display the cursor is on. The renderer draws and animates the pet; this process feeds it
-// the cursor position and T3 Code's status, and owns the tray menu and the demo hotkeys.
+// T3 desktop pet: one transparent, click-through, always-on-top window that covers only the pet and
+// its open UI and moves with it (#189). The renderer lays everything out in the work area of the
+// display the pet is on and sends the box around what is visible each frame; this process puts the
+// window there. It feeds the renderer the cursor position and T3 Code's status, and owns the tray
+// menu and the demo hotkeys.
 'use strict';
 const path = require('node:path');
 const { app, BrowserWindow, screen, ipcMain, Tray, Menu, globalShortcut, shell, nativeTheme, safeStorage, net } = require('electron');
@@ -25,6 +27,7 @@ const { createUpdater } = require('./main/updater');
 const updateState = require('./shared/update-state');
 const displayFollow = require('./shared/display-follow');
 const carry = require('./shared/carry');
+const viewport = require('./shared/viewport');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -47,8 +50,7 @@ let lastCursor = { x: NaN, y: NaN };
 let asleep = false;
 let following = false; // follow the cursor: off by default, remembered in settings.json
 let displayFollowMode = 'never'; // #62: 'cursor', 'window' or 'never'; 'never' is the default (#140)
-let held = false; // #178: the pet is in hand (a drag), so the window follows the pointer's display
-let carryPending = null; // #178: { display, reason, timer } while the overlay hides the pet before a move
+let held = false; // #178/#189: the pet is in hand (a drag), so the window follows the pointer's display
 let live = null; // status from the DB, or null when there is none
 let livePhase = 'off'; // the live socket: 'off' | 'connecting' | 'connected' | 'failed' (#23)
 let forced = null; // status forced by a hotkey / tray
@@ -63,12 +65,20 @@ function send(channel, data) {
 }
 
 // ---- window -------------------------------------------------------------------------------
+// The window is only as big as what the pet is drawing, and moves with it (#189). It starts hidden,
+// as a 1x1 rectangle at the work area's top-left corner: the renderer measures its content in
+// work-area coordinates on the assumption that a DOM rect at the window's origin is the work area's
+// origin, and that only holds when the window is at (work area + box) with box 0. The renderer's
+// first box (applied by applyBox) then sizes and shows it, so there is no full-screen flash.
+function startRect() {
+  return { x: Math.round(workArea.x), y: Math.round(workArea.y), width: 1, height: 1 };
+}
 function createWindow() {
   const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   displayId = d.id;
   workArea = { ...d.workArea };
   win = new BrowserWindow({
-    ...workArea,
+    ...startRect(),
     transparent: true,
     backgroundColor: '#00000000',
     frame: false,
@@ -96,22 +106,60 @@ function createWindow() {
   win.setIgnoreMouseEvents(true, { forward: true });
   if (process.platform === 'darwin') win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-  win.once('ready-to-show', () => win.showInactive());
+  // The window is not shown until the renderer's first box is applied (applyBox), so there is no
+  // empty window and no full-screen flash at start-up (#189).
   win.on('closed', () => { win = null; replyFocus = false; });
   win.on('blur', releaseReplyFocus); // focus went elsewhere: the follow-up bar closes and the window is given back (#137)
-  // A dead renderer cannot be holding the pet (#178): forget any drag.
-  win.webContents.on('render-process-gone', () => { ready = false; held = false; cancelCarry(); if (win) { replyFocus = false; win.setFocusable(false); win.setIgnoreMouseEvents(true, { forward: true }); win.reload(); } });
+  // A dead renderer cannot be holding the pet (#178): forget any drag. The window is hidden until
+  // the reloaded renderer applies its first box, rather than showing a stale tile of the old pet.
+  win.webContents.on('render-process-gone', () => {
+    ready = false; held = false;
+    appliedBox = null; windowShown = false;
+    if (win) { replyFocus = false; win.setFocusable(false); win.setIgnoreMouseEvents(true, { forward: true }); win.hide(); win.reload(); }
+  });
 }
 
-function sendDisplay(reason) {
-  send('display', { width: workArea.width, height: workArea.height, reason });
+// ---- the window's box (#189) ----------------------------------------------------------------
+// The window is a viewport onto the work area: the renderer keeps every position in work-area
+// coordinates and wraps its content in one element moved by -box.x, -box.y, so this process only
+// has to put the window at the work area's origin plus the box. One IPC message per frame whose box
+// changed, in screen DIP. Everything here is called from the renderer's frame loop, so a burst of
+// messages is applied in order and the last one wins; a frame that repeats an earlier box is skipped.
+let windowShown = false;
+let appliedBox = null; // the last box applied, in screen DIP
+
+// Put the window where the renderer says. The renderer sends whole DIP; an unchanged rectangle is
+// skipped. Windows reports a rectangle back that can be 1 DIP off in size at a fractional scale
+// (125% rounds the window's edges to whole device pixels): that is rounding, and retrying cannot fix
+// it, so it counts as applied (viewport.matches). A real mismatch is asked for once more, as the
+// prototype did. A box with no size is ignored, so a bad message can never make the window vanish.
+function applyBox(rect) {
+  if (!win || win.isDestroyed() || !rect) return;
+  const want = { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) };
+  if (!Number.isFinite(want.x) || !Number.isFinite(want.y) || !(want.width >= 1) || !(want.height >= 1)) return;
+  const same = appliedBox && want.x === appliedBox.x && want.y === appliedBox.y && want.width === appliedBox.width && want.height === appliedBox.height;
+  if (same) return;
+  win.setBounds(want);
+  if (!viewport.matches(want, win.getBounds())) win.setBounds(want);
+  appliedBox = want;
+  // The first box is the first thing drawn: show the window on it. Show inactive, so the overlay
+  // keeps the focus it has: it only takes the keyboard for the menu or the follow-up bar (§137).
+  if (!windowShown) { windowShown = true; win.showInactive(); }
+}
+
+// The pet's layout lives in one work area's coordinates (§ the renderer's root is in DIP from its
+// top-left corner). A display change sends the new work area's size and screen origin — the renderer
+// needs the origin to turn its box into screen DIP — and the pointer rebased into it, so the pet is
+// placed at once even when the pointer itself did not move.
+function sendDisplay(reason, cursor) {
+  send('display', { x: workArea.x, y: workArea.y, width: workArea.width, height: workArea.height, reason, cursor });
 }
 
 // Keep the window on the display it should follow (#62): the cursor, the active window, or never
-// (stay where it is). The window is always sized to exactly one display's work area, so the pet and
-// the pill are never split across displays. `target` is a screen point or rect to follow; for
-// 'window' the caller supplies the foreground window's rect (or null when it cannot be read, which
-// leaves the pet on its current display).
+// (stay where it is). The pet's layout is in the work area of one display, so a move to another
+// display rebases the pet into the new work area and the next frame's box carries the window there
+// (§ #178, #189). `target` is a screen point or rect to follow; for 'window' the caller supplies the
+// foreground window's rect (or null when it cannot be read, which leaves the pet on its display).
 function syncToDisplay(rect, point, reason) {
   const displays = screen.getAllDisplays();
   // A carried pet (#178): the display the pointer is on, so a drag follows it across a seam.
@@ -122,56 +170,18 @@ function syncToDisplay(rect, point, reason) {
   const changed = d.id !== displayId;
   const resized = !changed && (wa.x !== workArea.x || wa.y !== workArea.y || wa.width !== workArea.width || wa.height !== workArea.height);
   if (!changed && !resized) return;
-  // Any move to another display (#178): a carried pet, Active window, Follow the cursor, a display
-  // unplugged. The overlay hides the pet first, then finishCarry moves the window. Moving first would
-  // show the pet for a frame at its old place on the new display. Before the overlay is ready
-  // there is no pet to hide, so the window moves at once.
-  if (changed && ready) { startCarry(d, reason); return; }
   displayId = d.id;
   workArea = { ...wa };
-  win.setBounds(workArea);
-  // A carried pet (#178) has to be given the cursor in the new work area at once; the next poll
-  // sends it even if the pointer itself did not move (only the display did).
-  if (held) lastCursor = { x: NaN, y: NaN };
-  sendDisplay(carry.reason({ held, changed, fallback: reason }));
-}
-
-// A move to another display (#178) in two steps. startCarry asks the overlay to hide the pet; it
-// answers carry-ready once a frame without the pet is on screen, or CARRY_WAIT_MS passes.
-// finishCarry then moves the window and sends the new size with the pointer in the new work area's
-// coordinates, in one message, so the pet is placed (under the pointer for a carry, dropped in for
-// a switch) before it is shown again. A newer target while one is pending replaces it.
-const CARRY_WAIT_MS = 120;
-function startCarry(display, reason) {
-  if (carryPending) { carryPending.display = display; carryPending.reason = reason; return; }
-  carryPending = { display, reason, timer: setTimeout(finishCarry, CARRY_WAIT_MS) };
-  send('carry-prep');
-}
-function cancelCarry() {
-  if (!carryPending) return;
-  clearTimeout(carryPending.timer);
-  carryPending = null;
-}
-function finishCarry() {
-  const pending = carryPending;
-  if (!pending) return;
-  cancelCarry();
-  if (!win || win.isDestroyed()) return;
+  // The pointer in the new work area, sent with the size. A carried pet follows it (pointer), any
+  // other move only rebases it (placeCursor), which is why the reason matters. The next poll sends a
+  // carried pet's pointer again even if it did not move, so a drag keeps up across the seam.
   const p = screen.getCursorScreenPoint();
-  const displays = screen.getAllDisplays();
-  // A held pet goes where the pointer is now; any other move goes to the display it was sent to,
-  // if that display is still there.
-  const d = carry.target({ held, displays, point: p, wanted: pending.display });
-  const changed = !!d && d.id !== displayId;
-  if (d) {
-    displayId = d.id;
-    workArea = { ...d.workArea };
-    win.setBounds(workArea);
-  }
   lastCursor = carry.rebase(p, workArea);
-  // Always answered, even when the pointer went back or no display was found: the overlay shows
-  // the pet again on any display message.
-  send('display', { width: workArea.width, height: workArea.height, reason: carry.reason({ held, changed, fallback: pending.reason }), cursor: lastCursor });
+  // The renderer rebases the pet into the new work area (under the pointer for a carry, dropped in
+  // for a switch) and the next frame's box moves the window. Nothing is hidden in between, and the
+  // window is never resized to the work area: Windows moves it across the seam.
+  sendDisplay(carry.reason({ held, changed, fallback: reason }), lastCursor);
+  if (held) lastCursor = { x: NaN, y: NaN };
 }
 
 // The cursor brings the pet to its display; the active-window mode asks the foreground window's
@@ -1120,16 +1130,16 @@ ipcMain.on('pet-held', (e, on) => {
   if (!win || e.sender !== win.webContents) return;
   setHeld(on === true);
 });
-// The overlay has hidden the pet for a carry (#178): move the window now.
-ipcMain.on('carry-ready', (e) => {
-  if (!win || e.sender !== win.webContents) return;
-  finishCarry();
+// The renderer's every-frame box: the window's rectangle in screen DIP (#189), one message for a
+// frame whose box changed. Whole DIP is applied here, and a repeat is skipped.
+ipcMain.on('box', (e, rect) => {
+  if (!win || e.sender !== win.webContents || !rect) return;
+  applyBox(rect);
 });
 ipcMain.on('ready', (e) => {
   if (!win || e.sender !== win.webContents) return;
   ready = true;
   held = false; // a reloaded renderer has dropped any drag it was in
-  cancelCarry(); // and is not hiding the pet for a carry
   if (replyFocus) setReplyFocus(false); // a reloaded renderer starts with no bar up
   lastSent = '';
   lastCursor = { x: NaN, y: NaN };

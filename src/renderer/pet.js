@@ -1,10 +1,13 @@
 // PetController: behaviour + rendering for the pet inside a container element. The pet is drawn
 // from a Petdex sheet (spritesheet.js): Pip, or the pet the user chose.
-// Used by the Electron overlay (full-screen transparent window) and by preview.html's playground.
-// Coordinates are CSS px relative to the container; the host feeds it cursor positions.
+// Used by the Electron overlay (a pet-sized window onto one display's work area, #189) and by
+// preview.html's playground. Coordinates are CSS px relative to the container; the host feeds it
+// cursor positions. In the overlay the container is a work-area-sized root moved by a transform, so
+// these are work-area coordinates, not window coordinates.
 (function () {
   'use strict';
   const A = window.T3Anims, G = window.T3SheetGrid, P = window.T3PetRows, ST = window.T3SheetTiming, F = window.T3Float, PR = window.T3Press, LR = window.T3LoopRate;
+  const V = window.T3Viewport || { union: (rs) => rs[0] || null }; // preview.html may not load it
   const PS = window.T3PetScale || { readPetScale: (v) => (typeof v === 'number' && v > 0 ? v : 1) }; // preview.html may not load it
 
   // Ground shadow canvas, in art pixels (drawn at 3x, like the 192 px sheet frame at 1:1).
@@ -98,22 +101,21 @@
     }
 
     // ---- host API ---------------------------------------------------------------------
+    // The size of the space the pet moves in: the work area of the display it is on, in the
+    // overlay (#189). `reason` says why it changed: 'init' (the first size), 'switch' (another
+    // display, so the pet drops in there), 'carry' (another display while in hand, so it stays under
+    // the pointer), or 'resize' (the same display's work area changed). W and h are the new space.
     setBounds(w, h, reason) {
       const first = !this.sized;
       this.w = w; this.h = h; this.sized = true;
-      // Hidden for a carry (#178): shown again after the next frame is drawn, whatever the reason.
-      if (this.carryHidden) { this.showAfterRender = true; this.drawNow(); }
-      // A carried pet (#178): the window moved to another display mid-drag. Keep the drag going and
-      // reset nothing: no drop-in, no mode change, no clamp of the pet's old x into the new width.
-      // Main sends this just before the cursor frame rebased into the new work area, so the next
-      // drag frame places the pet under the pointer using this window's size and origin.
+      // A carried pet (#178): the display changed mid-drag. Keep the drag going and reset nothing:
+      // no drop-in, no mode change, no clamp of the pet's old x into the new width. The pointer in
+      // the new work area was just given to pointer()/placeCursor(), so it places the pet there.
       if (reason === 'carry' && this.mode === 'drag' && this.drag) {
-        // Place it under the pointer now, in this window's coordinates (the overlay has just passed
-        // the rebased pointer), so the first frame on the new display is already in the right place.
         const c = this.cursor, d = this.drag;
         this.x = clamp(c.x - d.gx, 10, w - 10);
         this.alt = Math.max(0, this.groundY() - (c.y - d.gy));
-        this.drawNow();
+        this.kick();
         return;
       }
       if (first || reason === 'switch') {
@@ -236,15 +238,6 @@
       // drag can cross a seam. drop() sends the matching false on every way the drag can end.
       this.host.setHeld && this.host.setHeld(true);
       this.kick();
-    }
-
-    // A move to another display (#178): hide the whole overlay (pet, shadow, status dot, pill and
-    // cards; see .t3-carrying in shell.css) while the window moves, so nothing shows for a frame at
-    // its old place on the new display. Shown again after the next frame, which places the pet and,
-    // through host.frame(), the dot and the pill.
-    hideForCarry() {
-      this.carryHidden = true;
-      this.stage.ownerDocument.documentElement.classList.add('t3-carrying');
     }
 
     // The pet leaves the hand (#178): gravity on falls to this display's floor, gravity off floats
@@ -670,15 +663,26 @@
         this.stage.style.width = G.FRAME_W * s + 'px';
         this.stage.style.height = G.FRAME_H * s + 'px';
         this.stage.style.transform = `translate3d(${left}px,${top}px,0)`;
+        this.stageRect = { x: left, y: top, width: G.FRAME_W * s, height: G.FRAME_H * s };
       }
 
       // shadow stays on the ground
       drawShadow(this.shctx, sit ? 36 : 30 + Math.max(0, f.pose.squash || 0) * 30, (this.alt + lift) / u);
+      const shLeft = this.snap(this.x - (SH_W / 2) * u), shTop = this.snap(ground - (SH_H / 2 + 1.5) * u);
       this.shadow.style.width = SH_W * u + 'px';
       this.shadow.style.height = SH_H * u + 'px';
-      this.shadow.style.transform = `translate3d(${this.snap(this.x - (SH_W / 2) * u)}px,${this.snap(ground - (SH_H / 2 + 1.5) * u)}px,0)`;
+      this.shadow.style.transform = `translate3d(${shLeft}px,${shTop}px,0)`;
+      this.shadowRect = { x: shLeft, y: shTop, width: SH_W * u, height: SH_H * u };
 
       this.host.frame && this.host.frame();
+    }
+
+    // The box around what the pet has drawn, in work-area coordinates (#189): its sprite frame and
+    // its ground shadow. The sprite frame (192x208 art px, scaled) holds every pose, arms out and
+    // jumps included, so the window never clips a frame's edge. Null until a sheet has been drawn.
+    drawnBox() {
+      if (!this.sheet || !this.stageRect) return null;
+      return V.union([this.stageRect, this.shadowRect]);
     }
 
     // What loop-rate.js needs to know. A floating pet moves (drifts, bobs) unless it rests: asleep,
@@ -695,10 +699,6 @@
       this.last = now; this.loopAt = now;
       this.update(dt, now);
       this.render(now);
-      if (this.showAfterRender) {
-        this.showAfterRender = false; this.carryHidden = false;
-        this.stage.ownerDocument.documentElement.classList.remove('t3-carrying');
-      }
       this.updateHover();
       this.schedule();
     }
@@ -720,13 +720,6 @@
         const ms = Math.min(1000 / ((f && f.fps) || 8), f && f.resting ? Math.max(16, f.waitMs + 1) : Infinity);
         this.timer = setTimeout(() => this.loop(performance.now()), ms);
       }
-    }
-
-    // Draw on the next display frame, not at the capped rate: the pet is hidden for a carry (#178)
-    // until this frame, so every frame waited is a frame it is missing from the screen.
-    drawNow() {
-      if (this.timer) { clearTimeout(this.timer); this.timer = 0; }
-      if (!this.raf) this.raf = requestAnimationFrame((n) => this.loop(n));
     }
 
     // Something changed: draw soon. A capped-rate timer is at most one frame away, so it is left to

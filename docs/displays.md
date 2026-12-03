@@ -1,7 +1,9 @@
 # Displays
 
-The pet lives in one always-on-top window, sized to exactly one display's work area, so the pet and
-the pill are never split across two screens. Issue #62: which display it follows.
+The pet lives in one always-on-top window that covers only the pet and its open UI, and moves with
+it (#189). The window is a viewport onto one display's work area: the renderer lays the pet, the pill
+and the cards out in work-area coordinates, and only the box around what is visible is shown. Issue
+#62: which display it follows.
 
 ## The choice
 
@@ -55,35 +57,55 @@ that is why PowerShell wins here.
 - Displays added or removed: `screen.on('display-added' / 'display-removed' /
   'display-metrics-changed')` re-runs the sync. With `never`, if the display the pet is on is gone,
   the pet moves to the nearest remaining one rather than staying on a display that no longer exists.
+
+## The window (#189)
+
+The overlay used to be one transparent window the size of a display's whole work area. Window-mode
+screenshots (Win+Shift+S → Window) then picked that invisible window instead of the app under the
+pointer, which broke per-window captures while the pet was running.
+
+Now the window is only as big as what the pet is drawing, and moves with it:
+
+- The renderer keeps every position in work-area coordinates, as it always did. `#root` is sized to
+  the work area and moved by `translate(-box.x, -box.y)`, so the content stays where it was while
+  the window shows only the box (#189).
+- Each frame, after the pet and the shell have placed themselves, the box around everything visible
+  is worked out: the pet's drawn box (including its shadow), the status dot, the pill, an open card
+  stack, the right-click menu and the reply bar. The box gets 8 DIP of padding, is clamped to the
+  work area and rounded to whole DIP. The maths is in `src/shared/viewport.js`, tested in
+  `test/viewport.test.js`.
+- When the box changes, the renderer sends it to main in screen DIP (the work area's origin plus the
+  box). Main applies it with `win.setBounds`: integer x/y, skipping an unchanged rectangle. A size
+  1 DIP off what Windows reports at a fractional scale (125%) is rounding, not a failure, and is not
+  retried.
+- The window is shown only once the first box has been applied, so there is no full-screen flash at
+  start-up.
+- Click-through is unchanged: `setIgnoreMouseEvents(true, { forward: true })`, made clickable over
+  the pet and open UI (`clickable`), and the menu or reply bar make the window clickable and
+  focusable while they are up.
+
 ## Dragging the pet to another display (#178)
 
-The window is one display's work area, so a drag that takes the pet past a seam has to move the
-window to the other display. That happens in every Display mode, because the pet is in your hand:
+The window is the size of the pet, so Windows moves it across a seam on its own; the hide-move-show
+hand-off from #178 is gone. What is left is which display the pet is laid out on:
 
 - The renderer says when the pet is picked up and put down (`pet-held`, a boolean, via preload).
   Every way a drag can end sends the "down": the release, a pointer cancel, the window losing focus,
   and a renderer reload or crash (main clears it too, so a dead renderer cannot leave the window
   following the pointer).
-- While held, main polls the pointer at 60 Hz (the drag frame rate) and sends the window to the
-  display the pointer is on, in every mode. The foreground window is not read while the pet is
-  held, so a drag does not launch the PowerShell helper on every tick.
-- The move is a short hand-off, because moving the window first would show the pet for a frame at
-  its old place on the new display (worst on screens of different sizes). Every move to another
-  display uses it, not only a drag: Active window, Follow the cursor, and a display unplugged. For
-  those the reason is `switch`, and the pet drops in on the new display before it is shown:
-  1. main sends `carry-prep`; the overlay hides the pet and its shadow and answers `carry-ready`
-     after two animation frames (or main goes ahead after 120 ms);
-  2. main moves the window and sends `display` with the reason `carry` and the pointer in the new
-     work area's coordinates, in one message;
-  3. `setBounds(..., 'carry')` in `src/renderer/pet.js` keeps the drag going (no drop-in, no mode
-     change), places the pet under that pointer, and draws on the next display frame, when the
-     pet is shown again. It is off screen for a few frames at the seam.
-- One window can't span both screens instead: it draws at one scale factor, and screens can differ
-  (125% and 100%, for example).
+- While held, main polls the pointer at 60 Hz and follows the display the pointer is on, in every
+  mode. The foreground window is not read while the pet is held, so a drag does not launch the
+  PowerShell helper on every tick.
+- When the display changes, main sends `display` with the new work area's size and screen origin and
+  the pointer rebased into it. It no longer resizes the window to the work area, and never hides or
+  shows it. The renderer rebases the pet into the new work area — under the pointer for a carry
+  (`reason: 'carry'`), dropped in for a switch (`reason: 'switch'`) — and the next frame's box moves
+  the window.
 - After the drop: gravity on falls to that display's floor, gravity off floats there. **Never** stays
   on the new display; **Follow the cursor** is already there; **Follow the active window** returns to
   the active window's display on its next poll.
 
-Which display a point is on, and the `carry` reason, are in `src/shared/carry.js`, tested in
-`test/carry.test.js` against a fake two-display layout. A point on a seam belongs to the display that
-lists it first, so a drag landing exactly on the edge does not flap.
+Which display a point is on, the `carry`/`switch` reason, and the pointer rebased into the work area
+are in `src/shared/carry.js`, tested in `test/carry.test.js` against a fake two-display layout. A
+point on a seam belongs to the display that lists it first, so a drag landing exactly on the edge
+does not flap.

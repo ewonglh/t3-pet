@@ -74,13 +74,3 @@ test('rebase puts a screen point in the work area coordinates', () => {
   assert.deepEqual(C.rebase({ x: 900, y: -5 }, { x: -120, y: -1440, width: 2160, height: 1400 }), { x: 1020, y: 1435 });
   assert.deepEqual(C.rebase({ x: 900, y: 3 }, { x: 0, y: 0, width: 1920, height: 1040 }), { x: 900, y: 3 });
 });
-
-test('a held pet ends where the pointer is now, any other move where it was sent', () => {
-  assert.equal(C.target({ held: true, displays: STACKED, point: { x: 900, y: 10 }, wanted: STACKED[1] }).id, 1);
-  assert.equal(C.target({ held: false, displays: STACKED, point: { x: 900, y: 10 }, wanted: STACKED[1] }).id, 2);
-});
-
-test('a move to a display that has gone goes nowhere', () => {
-  assert.equal(C.target({ held: false, displays: [STACKED[0]], point: { x: 0, y: 0 }, wanted: { id: 2 } }), null);
-  assert.equal(C.target({ held: false, displays: STACKED, point: null, wanted: null }), null);
-});

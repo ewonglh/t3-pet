@@ -248,8 +248,3 @@
 .reply-bar[data-error] { box-shadow: var(--card-highlight), var(--card-shadow), inset 0 0 0 1px var(--error); }
 .reply-bar:has(.reply-bar__input:focus-visible) { box-shadow: var(--card-highlight), var(--card-shadow), var(--focus-ring); }
 .reply-bar[data-error]:has(.reply-bar__input:focus-visible) { box-shadow: var(--card-highlight), var(--card-shadow), inset 0 0 0 1px var(--error), var(--focus-ring); }
-
-/* A move to another display (#178): the whole overlay is hidden for the few frames the window takes
-   to move, so nothing shows at its old place on the new display. Opacity, not visibility: a child
-   that sets visibility: visible (the status dot) would show through a hidden parent. */
-html.t3-carrying body { opacity: 0 !important; transition: none !important; }
