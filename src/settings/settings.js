@@ -984,10 +984,72 @@
       primary.hidden = true;
       primary.removeAttribute('data-action');
     }
-    // The notes while an update is offered or on its way, as text with its line breaks kept.
+    // The notes while an update is offered or on its way. The main process has already read them
+    // into blocks of text (#190); they are built here with createElement and textContent only, so a
+    // release note is shown as written and never parsed as markup.
     const notes = u.notes || '';
-    $('update-notes').hidden = !notes || (u.kind !== 'available' && u.kind !== 'downloading');
-    $('update-notes').textContent = notes;
+    const blocks = u.blocks || [];
+    const host = $('update-notes');
+    host.hidden = (!notes && !blocks.length) || (u.kind !== 'available' && u.kind !== 'downloading');
+    // A download's progress repaints About often; the notes only change with a different update.
+    const key = JSON.stringify(blocks);
+    if (host.dataset.blocks !== key) {
+      host.dataset.blocks = key;
+      renderNotes(host, blocks);
+    }
+  }
+
+  // Release-note blocks (#190) as real elements: an h4 for a heading, a p for a paragraph, and one
+  // ul per run of items, nested by depth so screen readers get real lists. A bold run is a strong
+  // and a code run a code; the text goes in with textContent and nothing else.
+  function renderNotes(host, blocks) {
+    host.textContent = '';
+    const open = []; // the lists in progress, outermost first: { depth, ul, li }
+    function closeTo(depth) {
+      while (open.length && open[open.length - 1].depth >= depth) open.pop();
+    }
+    blocks.forEach((b) => {
+      if (b.kind === 'item') {
+        const depth = Math.max(0, b.depth | 0);
+        closeTo(depth + 1);
+        if (!open.length || open[open.length - 1].depth !== depth) {
+          const ul = document.createElement('ul');
+          ul.className = 'update-notes__list';
+          const parent = open[open.length - 1];
+          (parent && parent.li ? parent.li : host).appendChild(ul);
+          open.push({ depth, ul, li: null });
+        }
+        const list = open[open.length - 1];
+        const li = document.createElement('li');
+        list.li = li;
+        list.ul.appendChild(li);
+        appendRuns(li, b.runs);
+        return;
+      }
+      closeTo(0);
+      const el = document.createElement(b.kind === 'heading' ? 'h4' : 'p');
+      el.className = b.kind === 'heading' ? 'update-notes__heading' : 'update-notes__para';
+      appendRuns(el, b.runs);
+      host.appendChild(el);
+    });
+  }
+
+  function appendRuns(el, runs) {
+    (runs || []).forEach((r) => {
+      if (!r || !r.text) return;
+      let node = document.createTextNode(r.text);
+      if (r.code) {
+        const code = document.createElement('code');
+        code.appendChild(node);
+        node = code;
+      }
+      if (r.bold) {
+        const strong = document.createElement('strong');
+        strong.appendChild(node);
+        node = strong;
+      }
+      el.appendChild(node);
+    });
   }
 
   // Each button answers with the About view right after the action, so the pane moves at once; the

@@ -3,6 +3,8 @@
 // Electron wiring (src/main/updater.js) driven by a fake autoUpdater. No Electron and no network.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const U = require('../src/shared/update-state');
 const { createUpdater, START_DELAY_MS } = require('../src/main/updater');
 
@@ -56,6 +58,85 @@ test('update state: release notes are plain text, never markup', () => {
   assert.equal(U.notesText('x'.repeat(5000)).length, U.MAX_NOTES);
   // The available state carries the text; an element filled with textContent would show it as written.
   assert.equal(U.available({ version: '1.0.0', releaseNotes: '<img src=x onerror=alert(1)>hi' }).notes, 'hi');
+});
+
+// ---- release notes as blocks (#190) -----------------------------------------------------------
+
+const NOTES_V062 = fs.readFileSync(path.join(__dirname, 'fixtures', 'release-notes-v062.html'), 'utf8');
+const firstText = (b) => (b.runs[0] ? b.runs[0].text : '');
+
+test('update notes: the real v0.6.2 HTML reads as headings, paragraphs and nested items', () => {
+  const blocks = U.noteBlocks(NOTES_V062);
+  assert.equal(blocks[0].kind, 'paragraph', 'the summary line comes first');
+  assert.equal(blocks[1].kind, 'heading');
+  assert.deepEqual([blocks[1].level, firstText(blocks[1])], [2, 'Fixes']);
+  const fix = blocks[2];
+  assert.deepEqual([fix.kind, fix.depth], ['item', 0]);
+  assert.deepEqual(fix.runs[0], { text: 'The mouse cursor no longer stutters.', bold: true, code: false });
+  assert.deepEqual(blocks.slice(3, 5).map((b) => [b.kind, b.depth]), [['item', 1], ['item', 1]], 'two nested items');
+  // No stray blank lines: a newline between tags leaves no empty block or run.
+  for (const b of blocks) {
+    assert.ok(b.runs.length > 0, `${b.kind} has runs`);
+    for (const r of b.runs) {
+      assert.ok(!r.text.includes('\n'), JSON.stringify(r.text));
+      assert.ok(r.text.length > 0, 'no empty run');
+    }
+    assert.ok(b.runs.some((r) => r.text.trim()), `${b.kind} has text`);
+  }
+  // Headings arrive with their words, and only text: a link keeps "#185" and drops its href.
+  assert.deepEqual(blocks.filter((b) => b.kind === 'heading').map(firstText), ['Fixes', 'Improvements', 'Updating', 'Notes']);
+  const flat = JSON.stringify(blocks);
+  assert.ok(!flat.includes('http'), 'no URL survives');
+  assert.ok(!flat.includes('data-url'), 'no attribute survives');
+  assert.ok(flat.includes('#185'), 'link text is kept');
+});
+
+test('update notes: markup in a note is text only, never followed', () => {
+  const cases = [
+    ['<img src=x onerror=alert(1)>', []],
+    ['<script>alert(1)</script>', []],
+    ['<a href="javascript:alert(1)">x</a>', ['x']],
+    ['<p>a</p><script type="text/javascript">alert(1)</script><style>p{}</style><p>b</p>', ['a', 'b']],
+  ];
+  for (const [html, texts] of cases) {
+    const blocks = U.noteBlocks(html);
+    assert.deepEqual(blocks.map((b) => b.runs.map((r) => r.text).join(' ')), texts, html);
+    const flat = JSON.stringify(blocks);
+    assert.ok(!/script|onerror|javascript|style|href/i.test(flat), flat);
+  }
+});
+
+test('update notes: the array form heads each release, and the text is capped', () => {
+  const blocks = U.noteBlocks([
+    { version: '0.7.0', note: '<p>One</p>' },
+    { version: 'v0.6.0', note: '<h2>T</h2><ul><li>Two</li></ul>' },
+  ]);
+  assert.deepEqual(blocks.filter((b) => b.kind === 'heading').map(firstText), ['Version 0.7.0', 'Version 0.6.0', 'T']);
+  assert.equal(blocks[0].kind, 'heading', 'each release opens with its version');
+  assert.equal(blocks[0].level, 2);
+
+  const long = U.noteBlocks('<p>' + 'word '.repeat(2000) + '</p><p>After</p>');
+  const total = long.reduce((n, b) => n + b.runs.map((r) => r.text).join('').length, 0);
+  assert.ok(total <= U.MAX_NOTES, `${total} <= ${U.MAX_NOTES}`);
+  const last = long[long.length - 1].runs;
+  assert.ok(last[last.length - 1].text.endsWith('…'), 'the last run ends with an ellipsis');
+  assert.ok(!JSON.stringify(long).includes('After'), 'nothing is added once the cap is reached');
+
+  assert.deepEqual(U.noteBlocks(null), []);
+  assert.deepEqual(U.noteBlocks(''), []);
+  assert.deepEqual(U.noteBlocks('   '), []);
+  assert.deepEqual(U.noteBlocks([]), []);
+});
+
+test('update notes: the states carry the blocks next to the text', () => {
+  const a = U.available({ version: '0.7.0', releaseNotes: '<h2>Fixes</h2><ul><li>One</li></ul>' });
+  assert.equal(a.notes, 'Fixes\n- One');
+  assert.deepEqual(a.blocks.map((b) => b.kind), ['heading', 'item']);
+  const d = U.downloading(a);
+  assert.deepEqual(d.blocks, a.blocks, 'a download carries the notes over');
+  assert.equal(U.about(a).notes, a.notes, 'the About view keeps its plain text');
+  assert.deepEqual(U.about(a).blocks, a.blocks, 'and carries the blocks to Settings');
+  assert.deepEqual(U.about(U.initial(), { enabled: false }).blocks, [], 'nothing to show when updates are off');
 });
 
 test('update state: the tray item, per state', () => {
