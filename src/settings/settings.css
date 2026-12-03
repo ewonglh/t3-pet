@@ -83,9 +83,10 @@ mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: i
 /* The Updates row (#191) stacks: label, state line, notes, then the buttons under the notes, left
    aligned and in full width. Only this row; every other row stays side by side. */
 .row--stack { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: var(--space-2); }
-.row--stack .row__text { display: flex; flex-direction: column; gap: var(--space-2); }
+.row--stack .row__text { display: flex; flex-direction: column; gap: 2px; }
 .row--stack .row__hint { max-width: none; margin-top: 0; }
-.row--stack .update-notes { margin-top: 0; }
+.row--stack .update-notes { margin-top: var(--space-1); }
+.row--stack .row__hint:empty { display: none; }
 .row--stack .row__ctl { justify-content: flex-start; }
 .val { font-size: var(--text-sm); color: var(--muted-foreground); text-align: right; max-width: 30ch; }
 
