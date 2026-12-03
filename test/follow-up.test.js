@@ -154,3 +154,22 @@ test('the bar is wanted for a working live card, never for a waiting one, and Re
   }
   assert.equal(V.replyBarWanted({ front: null, ...on }), false);
 });
+
+test('settings: the thought toggle is on by default and survives a round trip (#195)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't3pet-thought-'));
+  const file = path.join(dir, 'settings.json');
+  try {
+    assert.equal(readSettings(file).showThought, true, 'no file: on');
+    assert.equal(DEFAULTS.showThought, true);
+    assert.equal(writeSettings(file, { showThought: false }), true);
+    assert.equal(readSettings(file).showThought, false, 'off is saved');
+    assert.equal(writeSettings(file, { showThought: true }), true);
+    assert.equal(readSettings(file).showThought, true);
+    assert.equal(writeSettings(file, {}), true);
+    assert.equal(readSettings(file).showThought, true, 'a file with no key means on, not missing');
+    fs.writeFileSync(file, JSON.stringify({ showThought: 'no' }));
+    assert.equal(readSettings(file).showThought, true, 'only false turns it off');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
