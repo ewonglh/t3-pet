@@ -444,6 +444,19 @@
       }
     }
 
+    // The pointer has not moved, but the main process has put the window back to click-through
+    // (the menu closed, the follow-up bar went), so the hover has to be told again even if it did
+    // not change (#196). The shell asks for this when it resyncs the click state, and takes the
+    // answer: true when the pointer is over the pet (or a press or a drag keeps it ours).
+    resendHover() {
+      if (!this.cursor.has) return this.hover;
+      const b = this.petBox();
+      const c = this.cursor;
+      const hover = this.mode === 'drag' || !!this.press || (c.x >= b.l && c.x <= b.r && c.y >= b.t && c.y <= b.b);
+      if (hover !== this.hover) { this.hover = hover; this.kick(); }
+      return hover;
+    }
+
     // Seconds a one-shot animation lasts. A pet plays the row it maps to once, so the time is that
     // row's own length (frames / fps), which differs per pet. hurt, dizzy and ouch all map to one
     // row, so dizzy adds nothing.
