@@ -50,6 +50,7 @@
       "allowToChangeInstallationDirectory": true,
       "perMachine": false,
       "deleteAppDataOnUninstall": false,
+      "createDesktopShortcut": false,
       "artifactName": "${productName}-Setup-${version}.${ext}"
     },
     "publish": { "provider": "github", "owner": "ewonglh", "repo": "t3-pet" }
