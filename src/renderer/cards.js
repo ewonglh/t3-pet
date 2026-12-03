@@ -204,7 +204,11 @@
       if (live) {
         // After a Queue or Steer the status word reads "Queued" or "Steered" for a moment (#125).
         const notice = t.thread ? this.notice.get(t.thread) : null;
-        const word = mk('span', 'is-live', notice ? notice.word : waiting ? 'Needs your input' : 'Working…');
+        // A working thread shows the agent's latest thought in place of "Working…" (#195) when there
+        // is one; a waiting thread, or one with no fresh thought, keeps its status word. A Queue or
+        // Steer notice always wins for its moment. Set with textContent (mk does that), never HTML.
+        const thinking = !notice && !waiting && typeof t.thought === 'string' && t.thought;
+        const word = mk('span', 'is-live', notice ? notice.word : waiting ? 'Needs your input' : thinking ? t.thought : 'Working…');
         if (notice) { word.classList.add('is-notice'); word.setAttribute('role', 'status'); } // spoken, unlike the plain status word
         else word.setAttribute('aria-hidden', 'true'); // the hidden span already says it
         line.append(word);

@@ -23,6 +23,8 @@ Checked against a real database on 25/11/2026.
 
 **`orchestration_v2_projection_messages`**: `run_id`, `role` (`assistant` or `user`), `streaming` (0 or 1), `created_at`, `payload_json`. There is no plain text column. The text is `$.text` inside `payload_json`, so the query uses `json_extract`. An index on `run_id` exists, so a lookup takes well under a millisecond.
 
+**`orchestration_v2_projection_turn_items`**: `thread_id`, `run_id`, `ordinal`, `type`, `status`, `updated_at`, `payload_json`. The live card's thought (#195) reads the newest `type = 'reasoning'` item of the live run; its text is `payload_json.$.text` (a `title` key exists but is a constant type label, not a summary). Each reasoning item is written when that step ends, not token by token, so the newest is always the last finished step. The lookup is scoped by `run_id` on the `(run_id, ordinal)` index, so it is a short range scan (p50 under 0.02 ms on the owner's ~3 GB database, checked with `EXPLAIN QUERY PLAN`), never a table scan. It reads only the first 200 characters, and the display cuts that to one line. See `docs/cards.md` and `src/shared/thought.js`.
+
 ## Answer snippet
 
 A run has many assistant messages (the agent narrates between tool calls). The snippet is the **last finished assistant message of the run** (`streaming = 0`, newest `created_at`), flattened to one line: code blocks removed, markdown marks removed, whitespace collapsed, cut at 160 characters with an ellipsis. A run with no assistant message gets an empty snippet. Snippets are cached per run, since a finished run's answer does not change.

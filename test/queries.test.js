@@ -15,6 +15,7 @@ function makeDb() {
     CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, title TEXT, archived_at TEXT, deleted_at TEXT);
     CREATE TABLE orchestration_v2_projection_runs (run_id TEXT, thread_id TEXT, status TEXT, requested_at TEXT, completed_at TEXT);
     CREATE TABLE orchestration_v2_projection_runtime_requests (thread_id TEXT, created_at TEXT, status TEXT);
+    CREATE TABLE orchestration_v2_projection_turn_items (turn_item_id TEXT PRIMARY KEY, thread_id TEXT, run_id TEXT, ordinal INTEGER, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT);
   `);
   db.prepare('INSERT INTO orchestration_v2_projection_threads (thread_id, title) VALUES (?, ?)').run('th-1', 'Fix login redirect');
   return db;
@@ -196,4 +197,77 @@ test('settled: latestTitle skips settled threads', () => {
   addSettledThread(db, 'th-1', 'Older active', {});
   addSettledThread(db, 'th-2', 'Newer but settled', { settledAgo: 1000 });
   assert.equal(latestTitle(db), 'Older active');
+});
+
+// ---- the live card's thought (#195) -------------------------------------------------------------
+// Synthetic turn items only: a reasoning row carries its text in payload_json.$.text, and updated_at
+// is when it was written. No real T3 row is read by any of this.
+let nextItem = 0;
+function reasoning(db, runId, ordinal, text, writtenAgo, threadId = 'th-1') {
+  db.prepare('INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+    `i${++nextItem}`, threadId, runId, ordinal, 'reasoning', 'completed', iso(writtenAgo), JSON.stringify({ text }));
+}
+const otherItem = (db, runId, ordinal, type, text, writtenAgo) =>
+  db.prepare('INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+    `i${++nextItem}`, 'th-1', runId, ordinal, type, 'completed', iso(writtenAgo), JSON.stringify({ text }));
+
+test('thought: a working run carries its newest reasoning step', () => {
+  const db = makeDb();
+  run(db, 'r1', 'running', 5000, null);
+  reasoning(db, 'r1', 1, 'First step.', 20000);
+  reasoning(db, 'r1', 3, 'The newest step.', 3000);
+  const s = computeStatus(db, NOW);
+  assert.equal(s.live.thought, 'The newest step.');
+  assert.equal(s.live.thoughtAt, NOW - 3000);
+});
+
+test('thought: only the last 200 characters are read, and non-reasoning items are ignored', () => {
+  const db = makeDb();
+  run(db, 'r1', 'running', 5000, null);
+  otherItem(db, 'r1', 1, 'assistant_message', 'Not a thought.', 4000);
+  reasoning(db, 'r1', 2, 'x'.repeat(500), 3000);
+  const s = computeStatus(db, NOW);
+  assert.equal(s.live.thought.length, 200);
+});
+
+test('thought: none when the newest reasoning row is older than 60 s', () => {
+  const db = makeDb();
+  run(db, 'r1', 'running', 5000, null);
+  reasoning(db, 'r1', 1, 'Stale step.', 61000);
+  const s = computeStatus(db, NOW);
+  assert.equal(s.live.thought, undefined);
+});
+
+test('thought: none when the run has no reasoning row yet, or another run has one', () => {
+  const db = makeDb();
+  run(db, 'r1', 'running', 5000, null);
+  reasoning(db, 'r0', 1, 'An earlier run.', 3000); // a previous run's step must not be shown
+  assert.equal(computeStatus(db, NOW).live.thought, undefined);
+});
+
+test('thought: never on a waiting card (the card keeps "Needs your input")', () => {
+  const db = makeDb();
+  run(db, 'r1', 'running', 5000, null);
+  db.prepare('INSERT INTO orchestration_v2_projection_runtime_requests VALUES (?, ?, ?)').run('th-1', iso(1000), 'pending');
+  reasoning(db, 'r1', 1, 'A fresh step.', 2000);
+  const s = computeStatus(db, NOW);
+  assert.equal(s.live.state, 'waiting');
+  assert.equal(s.live.thought, undefined);
+});
+
+test('thought: a parent working only for a subagent gets none, not its old run\'s', () => {
+  const db = withSubagent(makeDb());
+  run(db, 'r1', 'completed', 60000, 50000);
+  subRun(db, 'r2', 'running', 4000, null);
+  reasoning(db, 'r1', 1, 'The parent\'s last step.', 3000); // fresh in time, but a finished run
+  const s = computeStatus(db, NOW);
+  assert.equal(s.state, 'working');
+  assert.equal(s.live.thought, undefined);
+});
+
+test('thought: missing turn_items table is no thought, not an error', () => {
+  const db = makeDb();
+  db.exec('DROP TABLE orchestration_v2_projection_turn_items');
+  run(db, 'r1', 'running', 5000, null);
+  assert.equal(computeStatus(db, NOW).live.thought, undefined);
 });

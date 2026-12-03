@@ -6,7 +6,7 @@
   'use strict';
   const api = window.settingsAPI;
   const root = document.documentElement;
-  const state = { section: 'general', theme: 'auto', gravity: false, display: 'never', petFps: {}, update: null };
+  const state = { section: 'general', theme: 'auto', gravity: false, display: 'never', petFps: {}, update: null, showThought: true };
   let browse = null; // the Petdex Browse tab, built the first time it is opened (#163)
 
   const $ = (id) => document.getElementById(id);
@@ -208,6 +208,7 @@
       // is greyed with a short hint, and the saved follow value is left as it is.
       renderFollowEnabled(state.gravity);
     }
+    if ('showThought' in next) setThought(next.showThought !== false);
     if ('display' in next) renderDisplay(next.display);
     if ('followUp' in next) renderFollowUp(next.followUp);
     if ('pairing' in next) renderPairing(next.pairing);
@@ -297,6 +298,18 @@
   }
   $('follow').addEventListener('click', () => setFollow(!state.follow));
   // Enter and Space on a role="switch" go through click, so only the click handler is needed.
+
+  // The live card's thought (#195), in the Cards pane. On shows the agent's latest line in place of
+  // "Working…"; off keeps the plain status word. Applies at once (the main process resends the
+  // status), so there is nothing to restart.
+  function setThought(on) {
+    state.showThought = !!on;
+    $('thought').setAttribute('aria-checked', String(state.showThought));
+  }
+  $('thought').addEventListener('click', () => {
+    setThought(!state.showThought);
+    api.update({ showThought: state.showThought });
+  });
 
   // Gravity (#37), in the Pet pane. On walks and falls; off floats. Applies at once, and greys out
   // the Follow switch while it is off (#108).

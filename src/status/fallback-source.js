@@ -12,10 +12,25 @@ const { StatusSource } = require('./status-source');
 // A live status is used rather than the polled one when it exists and is not idle: a live "idle"
 // while the poller still sees a run is a gap in the socket's state, not the truth. The poller
 // reads the whole table each time, so it never has that gap.
+//
+// The live card's thought (#195) can only come from the database, so it rides along with the live
+// status rather than replacing it: when the live status wins and is working, the polled thought for
+// the same thread is copied onto it (the socket carries no reasoning and the poll is up to one
+// interval behind). A live status that is waiting, or another thread's, keeps none.
 function preferLive(liveStatus, polled) {
   if (!liveStatus) return polled;
   if (liveStatus.state === 'idle' && polled && polled.state !== 'idle') return polled;
-  return liveStatus;
+  return withThought(liveStatus, polled);
+}
+
+// Copy the polled thought onto a live status, but only for a working thread and only when both name
+// the same thread. Returns the live status itself when nothing applies.
+function withThought(liveStatus, polled) {
+  if (!liveStatus || liveStatus.state !== 'working') return liveStatus;
+  const l = liveStatus.live;
+  const p = polled && polled.live;
+  if (!l || !p || !p.thought || l.threadId !== p.threadId || l.state !== 'working') return liveStatus;
+  return { ...liveStatus, live: { ...l, thought: p.thought, thoughtAt: p.thoughtAt } };
 }
 
 class FallbackStatusSource extends StatusSource {

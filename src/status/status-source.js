@@ -16,6 +16,10 @@
 //     and subagent threads themselves are left out (of live, runs and the done flash) unless one is
 //     waiting on you. It ignores the
 //     done and error flashes, so it still names a running thread while the pet shows "done".
+//     A working live also carries thought (string) and thoughtAt (epoch ms) when the run has a
+//     reasoning step under 60 s old (#195). thought is the first 200 characters of the newest
+//     reasoning item's text, cut to one line for display by src/shared/thought.js; it is absent on
+//     a waiting live and when there is no fresh step, and the card then says "Working…".
 //
 //   onRunCompleted(handler)    handler({ runId, threadId, title, status, completedAt, snippet })
 //     Called once per finished run, oldest first. status is 'completed' or 'failed'; completedAt
