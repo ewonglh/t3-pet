@@ -95,7 +95,7 @@ The bell's badge counts cards that have not been opened. Dismissing a card also 
 
 - The stack holds the **20 most recent** threads. When a new one arrives and there are already 20, the oldest drops off. A run older than all 20 is not added.
 - At start-up the pet asks for runs from the last 24 hours, so work finished while it was closed still shows up.
-- Opened and dismissed marks are saved in `cards.json` in the app data folder (next to `settings.json`), so a restart does not bring dismissed cards back or reset the count. Marks older than 25 hours are dropped the next time the file is written, since those runs will never be reported again. Nothing is written under `~/.t3`.
+- Opened and dismissed marks are saved in `cards.json` in the app data folder (next to `settings.json`), so a restart does not bring dismissed cards back or reset the count. Marks older than 25 hours are dropped the next time the file is written, since those runs will never be reported again. A woken card is the exception: its marks are dated by the wake, and opening or dismissing it is kept for 30 days, because T3 Code reports the same wake at every start-up until you visit the thread. So a woken card you opened or dismissed stays answered after a restart. Nothing is written under `~/.t3`.
 
 ## Where the code is
 

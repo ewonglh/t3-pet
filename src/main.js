@@ -443,15 +443,15 @@ const isoToMs = (v) => { const t = Date.parse(String(v ?? '')); return Number.is
 function snoozeChanged(e) {
   if (!cards || !e || !e.threadId) return;
   if (e.asleep) { if (cards.hide(e.threadId)) sendCards(); return; }
-  visitedSnoozed(e); // any visit at or after a wake clears its chip, whether or not this thread woke
+  visitedSnoozed(e); // a visit to this thread at or after its wake clears its chip
   const wokeAt = isoToMs(e.wokeAt);
   if (wokeAt == null) return; // no longer snoozed: nothing to add or clear
   if (cards.wake(e.threadId, e.run, { wokeAt, seen: e.seen === true })) sendCards();
 }
-// A visit in T3 Code clears a Woke chip the user has already seen there.
+// A visit to the thread in T3 Code clears its Woke chip: the user has already seen it there.
 function visitedSnoozed(e) {
   const visited = isoToMs(e && e.lastVisitedAt);
-  if (visited != null && cards && cards.markVisited(visited)) sendCards();
+  if (visited != null && cards && cards.markVisited(e.threadId, visited)) sendCards();
 }
 // Stop the run on a thread (#25): the live card's Stop. The run to stop is whatever the shell says
 // is active for that thread; the live source refuses if the connection is down, so nothing is sent.
