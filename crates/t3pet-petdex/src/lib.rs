@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod catalogue;
+pub mod thumbnails;
 
 use std::collections::BTreeMap;
 use std::fmt;

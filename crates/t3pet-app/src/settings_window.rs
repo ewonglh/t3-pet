@@ -1,12 +1,14 @@
 //! The settings window's app side: its state, the changes it applies to the pet, and the two
 //! things only the app can do (deleting a pet folder, registering a login item).
 
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
-use rune::{AppHandle, Cx, El, Key, KeyEvent, OverlayHandle, Tx};
+use rune::{AppHandle, Cx, El, Key, KeyEvent, OverlayHandle, Pixels, Tx};
 use t3pet_core::pet_model::{self, ListedPet};
 use t3pet_core::settings::{self, Settings};
 use t3pet_petdex::catalogue::{self as petdex, CataloguePet};
+use t3pet_petdex::thumbnails::{self, Thumbnail};
 use t3pet_platform::open_url;
 use t3pet_ui::settings::{
     self as ui, PetSource, PetTab, PetTile, SEARCH_KEY, SettingsEvent, SettingsSnapshot, SettingsUi,
@@ -14,11 +16,20 @@ use t3pet_ui::settings::{
 
 use crate::pet::Pet;
 
+/// How many thumbnails download at once, so scrolling a page does not flood the network.
+const THUMB_ACTIVE: usize = 3;
+
 pub struct SettingsWindow {
     pub ui: SettingsUi,
     overlay: OverlayHandle<Pet>,
     settings_path: PathBuf,
     me: AppHandle<SettingsWindow>,
+    /// Slugs waiting for a thumbnail, and how many downloads are in flight.
+    thumb_queue: VecDeque<String>,
+    thumb_active: usize,
+    /// Slugs already queued this session, successful or not.
+    thumb_tried: HashSet<String>,
+    thumbs_dir: PathBuf,
 }
 
 impl SettingsWindow {
@@ -29,11 +40,19 @@ impl SettingsWindow {
         settings_path: PathBuf,
         me: AppHandle<SettingsWindow>,
     ) -> Self {
+        let thumbs_dir = settings_path.parent().map_or_else(
+            || PathBuf::from("petdex-thumbs"),
+            |dir| dir.join("petdex-thumbs"),
+        );
         Self {
             ui: SettingsUi::new(settings, system_dark),
             overlay,
             settings_path,
             me,
+            thumb_queue: VecDeque::new(),
+            thumb_active: 0,
+            thumb_tried: HashSet::new(),
+            thumbs_dir,
         }
     }
 
@@ -73,6 +92,7 @@ impl SettingsWindow {
                 self.ensure_catalogue(true);
             }
             SettingsEvent::InstallPet(slug) => self.install(slug),
+            SettingsEvent::ThumbsVisible(slugs) => self.thumbs_visible(slugs),
             SettingsEvent::OpenPetdex(slug) => {
                 if let Some(url) = petdex::pet_page_url(slug)
                     && let Err(error) = open_url(&url)
@@ -248,6 +268,55 @@ impl SettingsWindow {
                     Some(format!("Could not install that pet: {}", friendly(&error)));
             }
         }
+    }
+
+    /// Queues thumbnails for the rows that just scrolled into view. A slug is attempted once per
+    /// session, so a broken sheet is not retried on every scroll.
+    fn thumbs_visible(&mut self, slugs: &[String]) {
+        for slug in slugs {
+            if self.ui.browse.thumbs.contains_key(slug) || self.thumb_tried.contains(slug) {
+                continue;
+            }
+            self.thumb_tried.insert(slug.clone());
+            self.thumb_queue.push_back(slug.clone());
+        }
+        self.pump_thumbs();
+    }
+
+    /// Starts up to [`THUMB_ACTIVE`] thumbnail jobs; only the fetch and decode leave the UI thread.
+    fn pump_thumbs(&mut self) {
+        while self.thumb_active < THUMB_ACTIVE {
+            let Some(slug) = self.thumb_queue.pop_front() else {
+                break;
+            };
+            let Some(pet) = self.ui.browse.pet(&slug).cloned() else {
+                continue;
+            };
+            let dir = self.thumbs_dir.clone();
+            let me = self.me.clone();
+            let finished = slug.clone();
+            self.thumb_active += 1;
+            let spawned = rune::task::spawn("t3pet thumb", move || {
+                let result = thumbnails::thumbnail(&pet, &dir);
+                me.update(move |window, _| window.finish_thumb(finished, result));
+            });
+            if spawned.is_err() {
+                self.thumb_active -= 1;
+                eprintln!("t3-pet: could not start a thumbnail download");
+            }
+        }
+    }
+
+    fn finish_thumb(&mut self, slug: String, result: Result<Thumbnail, String>) {
+        self.thumb_active = self.thumb_active.saturating_sub(1);
+        if let Ok(thumb) = result {
+            self.ui.browse.thumbs.insert(
+                slug,
+                Pixels::from_rgba(thumb.width, thumb.height, thumb.rgba),
+            );
+        }
+        // A failed one keeps its placeholder and is not retried this session.
+        self.pump_thumbs();
     }
 
     /// Writes the settings file here as well, so a removal survives even if no mounted pet ever

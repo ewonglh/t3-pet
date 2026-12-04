@@ -373,7 +373,7 @@ fn now_nanos() -> u128 {
 }
 
 /// A capped GET. Every hop, including redirects, is checked against the two Petdex hosts.
-fn get(url: &str, cap: usize) -> Result<Vec<u8>, String> {
+pub(crate) fn get(url: &str, cap: usize) -> Result<Vec<u8>, String> {
     let mut current = url.to_owned();
     for _ in 0..=REDIRECT_MAX {
         allowed_url(&current).ok_or("url not allowed")?;

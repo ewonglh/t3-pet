@@ -5,9 +5,10 @@
 //! The Connection pane is left out: there is no live WebSocket source in the Rust build yet.
 
 use rune::{
-    Color, Cursor, Drag, El, Key, KeyEvent, Phase, ScrollSpec, TextEdit, TextStyle, Tx, col,
-    edit_access, el, icon, row, text, text_input,
+    Color, Cursor, Drag, El, Key, KeyEvent, Phase, Pixels, ScrollSpec, TextEdit, TextStyle, Tx,
+    col, edit_access, el, icon, row, text, text_input,
 };
+use std::collections::HashMap;
 use std::rc::Rc;
 use t3pet_core::settings::{
     self as core_settings, ACTIONS, DEFAULT_KEYS, DEFAULT_TEST_KEYS, DisplayMode, FPS_MAX, FPS_MIN,
@@ -45,8 +46,10 @@ const KEYCAP: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0).mono();
 const TRACK: f32 = 168.0;
 const TILE_W: f32 = 168.0;
 const TILE_H: f32 = 112.0;
-/// One row in the Browse list.
-const BROWSE_ROW_H: f32 = 40.0;
+/// One row in the Browse list, tall enough for a thumbnail.
+const BROWSE_ROW_H: f32 = 48.0;
+/// The Browse row thumbnail.
+const BROWSE_THUMB: f32 = 32.0;
 /// The Browse list's viewport; tall enough for eight rows without taking the whole pane.
 const BROWSE_LIST_H: f32 = 320.0;
 
@@ -202,6 +205,8 @@ pub struct BrowseState {
     /// The slug being downloaded, if any.
     pub installing: Option<String>,
     pub notice: Option<String>,
+    /// Decoded thumbnails, keyed by slug. A row draws a placeholder until its own arrives.
+    pub thumbs: HashMap<String, Pixels>,
 }
 
 impl Default for BrowseState {
@@ -216,6 +221,7 @@ impl Default for BrowseState {
             error: None,
             installing: None,
             notice: None,
+            thumbs: HashMap::new(),
         }
     }
 }
@@ -281,6 +287,8 @@ pub enum SettingsEvent {
     RefreshCatalogue,
     InstallPet(String),
     OpenPetdex(String),
+    /// The slugs in the Browse list's visible range; the app loads their thumbnails.
+    ThumbsVisible(Vec<String>),
     SetScale(f32),
     ResetScale,
     SetFps(u32),
@@ -476,7 +484,8 @@ impl SettingsUi {
             }
             SettingsEvent::RefreshCatalogue
             | SettingsEvent::InstallPet(_)
-            | SettingsEvent::OpenPetdex(_) => {}
+            | SettingsEvent::OpenPetdex(_)
+            | SettingsEvent::ThumbsVisible(_) => {}
             SettingsEvent::SetScale(scale) => {
                 let scale = PetScale::new(*scale);
                 changed = set(&mut self.settings.pet_scale, scale);
@@ -1366,6 +1375,9 @@ fn browse<S: 'static>(s: &SettingsUi, on: Sink<S>, edit: fn(&mut S) -> &mut Text
     let filtered = b.filtered.clone();
     let key_pets = pets.clone();
     let key_filtered = filtered.clone();
+    let seen_pets = pets.clone();
+    let seen_filtered = filtered.clone();
+    let thumbs = b.thumbs.clone();
     let theme = *t;
     let rows = col()
         .key("settings-browse-rows")
@@ -1378,16 +1390,33 @@ fn browse<S: 'static>(s: &SettingsUi, on: Sink<S>, edit: fn(&mut S) -> &mut Text
                 format!("settings-browse-{}", key_pets[key_filtered[index]].slug).into()
             },
             move |_: &S, index| {
+                let pet = &pets[filtered[index]];
                 browse_row(
                     &theme,
-                    &pets[filtered[index]],
+                    pet,
+                    thumbs.get(&pet.slug),
                     &installed,
                     chosen.as_deref(),
                     installing.as_deref(),
                     on,
                 )
             },
-        );
+        )
+        .on_visible_rows(move |state: &mut S, range: std::ops::Range<usize>| {
+            let mut slugs = Vec::new();
+            for index in range {
+                if let Some(pet) = seen_filtered
+                    .get(index)
+                    .and_then(|index| seen_pets.get(*index))
+                {
+                    slugs.push(pet.slug.clone());
+                }
+            }
+            if !slugs.is_empty() {
+                on(state, SettingsEvent::ThumbsVisible(slugs));
+            }
+            false
+        });
     let list = col()
         .key("settings-browse-list")
         .w_full()
@@ -1411,6 +1440,7 @@ fn browse<S: 'static>(s: &SettingsUi, on: Sink<S>, edit: fn(&mut S) -> &mut Text
 fn browse_row<S: 'static>(
     t: &ThemeTokens,
     pet: &CataloguePet,
+    thumb: Option<&Pixels>,
     installed: &[String],
     chosen: Option<&str>,
     installing: Option<&str>,
@@ -1419,6 +1449,17 @@ fn browse_row<S: 'static>(
     let is_installed = installed.iter().any(|key| key == &pet.slug);
     let is_chosen = chosen == Some(pet.slug.as_str());
     let slug = pet.slug.clone();
+    let image = match thumb {
+        Some(pixels) => el()
+            .size(BROWSE_THUMB, BROWSE_THUMB)
+            .radius(6.0)
+            .pixels(pixels)
+            .image_filter(rune::ImageFilter::Linear),
+        None => el()
+            .size(BROWSE_THUMB, BROWSE_THUMB)
+            .radius(6.0)
+            .fill(t.control_surface),
+    };
     let mut line = row()
         .key(format!("settings-browse-{}", pet.slug))
         .h(BROWSE_ROW_H)
@@ -1428,6 +1469,7 @@ fn browse_row<S: 'static>(
         .center_y()
         .radius(6.0)
         .hover_fill(t.control_surface_hover)
+        .child(image)
         .child(
             col()
                 .grow(1.0)
@@ -2251,6 +2293,16 @@ fn remove_dialog<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
         .child(panel)
 }
 
+/// A flat-colour 32 square, so the Browse snapshot proves the thumbnail slot without image files.
+fn solid_thumb(colour: [u8; 4]) -> Pixels {
+    let side = BROWSE_THUMB as usize;
+    let mut rgba = Vec::with_capacity(side * side * 4);
+    for _ in 0..side * side {
+        rgba.extend_from_slice(&colour);
+    }
+    Pixels::from_rgba(side as u32, side as u32, rgba)
+}
+
 /// The demo state two snapshots need: enough pets and a slider away from its default to show the
 /// controls working.
 pub fn demo_state(scene: &str, theme: ResolvedTheme) -> SettingsUi {
@@ -2305,6 +2357,15 @@ pub fn demo_state(scene: &str, theme: ResolvedTheme) -> SettingsUi {
                 json: "/pets/brass-lamp/pet.json".to_owned(),
             },
         ]);
+        for (slug, colour) in [
+            ("boba", [96, 116, 136, 255]),
+            ("bramble", [112, 96, 128, 255]),
+            ("brass-lamp", [136, 112, 80, 255]),
+        ] {
+            ui.browse
+                .thumbs
+                .insert(slug.to_owned(), solid_thumb(colour));
+        }
     }
     ui.pet_name = "Pip".to_owned();
     ui.fps_key = ":builtin".to_owned();

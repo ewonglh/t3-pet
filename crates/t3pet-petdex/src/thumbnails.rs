@@ -1,0 +1,140 @@
+//! Browse thumbnails: frame 0 of a catalogue pet's spritesheet, cut to a small square and kept
+//! next to the catalogue cache so scrolling back costs no network.
+
+use std::path::Path;
+
+use image::imageops::FilterType;
+use t3pet_core::pet_model::{FRAME_H, FRAME_W};
+
+use crate::catalogue::{self, CataloguePet};
+
+/// The square the Browse rows draw.
+pub const THUMB: u32 = 32;
+
+/// One decoded thumbnail, straight-alpha RGBA8, rows top first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Thumbnail {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// The cached thumbnail for `pet`, or frame 0 of its sheet cut and then cached. Reads and writes
+/// `<cache_dir>/<slug>.png`; a cache write failure is ignored, so the view still gets its image.
+pub fn thumbnail(pet: &CataloguePet, cache_dir: &Path) -> Result<Thumbnail, String> {
+    let slug = catalogue::safe_slug(&pet.slug).ok_or("that pet name is not allowed")?;
+    let path = cache_dir.join(format!("{slug}.png"));
+    if let Ok(bytes) = std::fs::read(&path)
+        && let Ok(thumb) = decode_rgba(&bytes)
+    {
+        return Ok(thumb);
+    }
+    let url = catalogue::asset_url(&pet.sheet).ok_or("bad pet address")?;
+    let sheet = catalogue::get(&url, catalogue::SHEET_MAX)?;
+    let thumb = decode_thumbnail(&sheet)?;
+    if std::fs::create_dir_all(cache_dir).is_ok()
+        && let Ok(png) = encode_png(&thumb)
+    {
+        let _ = std::fs::write(&path, png);
+    }
+    Ok(thumb)
+}
+
+/// The first 192 by 208 frame of a sheet, resized to [`THUMB`] square as RGBA8. A sheet smaller
+/// than one frame is rejected rather than cropped into a half-frame.
+pub fn decode_thumbnail(bytes: &[u8]) -> Result<Thumbnail, String> {
+    let image = image::load_from_memory(bytes).map_err(|_| "the spritesheet is not an image")?;
+    if image.width() < FRAME_W || image.height() < FRAME_H {
+        return Err("the spritesheet is too small".to_owned());
+    }
+    let frame = image.crop_imm(0, 0, FRAME_W, FRAME_H);
+    let small = frame
+        .resize_exact(THUMB, THUMB, FilterType::Triangle)
+        .to_rgba8();
+    Ok(Thumbnail {
+        width: THUMB,
+        height: THUMB,
+        rgba: small.into_raw(),
+    })
+}
+
+/// Any image as straight-alpha RGBA8, at its own size. Reads a cached thumbnail back.
+fn decode_rgba(bytes: &[u8]) -> Result<Thumbnail, String> {
+    let image = image::load_from_memory(bytes).map_err(|_| "the thumbnail is not an image")?;
+    let rgba = image.to_rgba8();
+    Ok(Thumbnail {
+        width: rgba.width(),
+        height: rgba.height(),
+        rgba: rgba.into_raw(),
+    })
+}
+
+fn encode_png(thumb: &Thumbnail) -> Result<Vec<u8>, String> {
+    let image = image::RgbaImage::from_raw(thumb.width, thumb.height, thumb.rgba.clone())
+        .ok_or("bad thumbnail")?;
+    let mut bytes = Vec::new();
+    image
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sheet_png() -> Vec<u8> {
+        let image = image::RgbaImage::from_pixel(FRAME_W, FRAME_H, image::Rgba([12, 34, 56, 255]));
+        let mut bytes = Vec::new();
+        image
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        bytes
+    }
+
+    #[test]
+    fn a_sheet_becomes_a_square_thumbnail() {
+        let thumb = decode_thumbnail(&sheet_png()).unwrap();
+        assert_eq!((thumb.width, thumb.height), (THUMB, THUMB));
+        assert_eq!(thumb.rgba.len(), (THUMB * THUMB * 4) as usize);
+        assert_eq!(&thumb.rgba[..4], &[12, 34, 56, 255]);
+    }
+
+    #[test]
+    fn a_broken_or_small_sheet_fails_cleanly() {
+        assert!(decode_thumbnail(b"not an image").is_err());
+        let small = image::RgbaImage::from_pixel(16, 16, image::Rgba([1, 2, 3, 255]));
+        let mut bytes = Vec::new();
+        small
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        assert!(decode_thumbnail(&bytes).is_err());
+    }
+
+    #[test]
+    fn a_cached_thumbnail_is_read_before_any_address_is_used() {
+        let dir = std::env::temp_dir().join(format!("t3pet-thumb-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let thumb = decode_thumbnail(&sheet_png()).unwrap();
+        std::fs::write(dir.join("boba.png"), encode_png(&thumb).unwrap()).unwrap();
+        let pet = CataloguePet {
+            slug: "boba".to_owned(),
+            name: "Boba".to_owned(),
+            kind: "character".to_owned(),
+            by: String::new(),
+            sheet: "not an address".to_owned(),
+            json: "not an address".to_owned(),
+        };
+        assert_eq!(thumbnail(&pet, &dir).unwrap(), thumb);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
