@@ -83,7 +83,7 @@ function createLiveService({ userDataPath, safeStorage, log = console.log, pollM
   let phase = 'off';
   let source = null; // the FallbackStatusSource the app uses
   let live = null;
-  const handlers = { activity: new Set(), runCompleted: new Set(), mode: new Set(), pairing: new Set(), source: new Set() };
+  const handlers = { activity: new Set(), runCompleted: new Set(), mode: new Set(), pairing: new Set(), source: new Set(), snooze: new Set() };
 
   function currentToken() {
     if (viaEnv) return envAccess;
@@ -126,6 +126,7 @@ function createLiveService({ userDataPath, safeStorage, log = console.log, pollM
     source.onActivityChange((s) => { for (const h of handlers.activity) h(s); });
     source.onRunCompleted((r) => { for (const h of handlers.runCompleted) h(r); });
     source.onModeChange((m) => { for (const h of handlers.mode) h(m); });
+    source.onSnoozeChange((e) => { for (const h of handlers.snooze) h(e); });
     source.onSourceChange((s) => {
       phase = s.connected ? 'connected' : s.paired ? (s.phase === 'failed' ? 'failed' : 'connecting') : 'off';
       for (const h of handlers.source) h(s);
@@ -148,6 +149,8 @@ function createLiveService({ userDataPath, safeStorage, log = console.log, pollM
     onActivityChange(h) { handlers.activity.add(h); return () => handlers.activity.delete(h); },
     onRunCompleted(h) { handlers.runCompleted.add(h); return () => handlers.runCompleted.delete(h); },
     onModeChange(h) { handlers.mode.add(h); return () => handlers.mode.delete(h); },
+    // Snooze (#111): a thread went to sleep or woke, from whichever source is current.
+    onSnoozeChange(h) { handlers.snooze.add(h); return () => handlers.snooze.delete(h); },
     onSourceChange(h) { handlers.source.add(h); return () => handlers.source.delete(h); },
     onPairingChange(h) { handlers.pairing.add(h); return () => handlers.pairing.delete(h); },
 

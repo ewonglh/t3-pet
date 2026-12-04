@@ -95,8 +95,14 @@ A `ThreadShell` carries the live state directly, so the pet can build its status
 without reading the database:
 `status` (`"idle"` or a run status), `activityRunStatus` (`preparing | starting | running | waiting`
 or null), `activeRunId`, `latestRunId`, `latestRunCompletedAt`, `pendingRuntimeRequest`,
-`latestRunStopRequested`, `pendingBackgroundTasks`, `settledOverride`, `settledAt`, `unsettledAt`,
-`archivedAt`, `deletedAt`, `title`, `pinnedAt`, `snoozedUntil`, and more.
+`latestRunStopRequested`, `pendingBackgroundTasks`, `pendingGuestMessageCount`, `settledOverride`,
+`settledAt`, `unsettledAt`, `snoozedUntil`, `snoozedAt`, `lastVisitedAt`, `archivedAt`, `deletedAt`,
+`title`, `pinnedAt`, and more.
+
+`pendingRuntimeRequest` is a summary: `{ id, kind, createdAt, blocking?, userOnly? }`. Its `kind` is a
+provider request kind or `dynamic_tool_call | user_input | auth_refresh`; `user_input` is a question,
+and anything else that is pending is an approval or other request. A snoozed thread's rules read it
+straight from this field (`docs/cards.md` has the full mapping from T3's client fields to this shell).
 
 **`orchestration.dispatchCommand`** (request/response) — the one mutating call.
 
@@ -307,3 +313,24 @@ thread-detail subscription per live thread.
 
 Not used: `queued-run.cancel`, `queued-run.edit`, `queued-run.reorder` and
 `queued-message.promote-to-steer` (the user manages the queue in T3 Code).
+
+## As built: snoozed threads (#111)
+
+T3 Code's client hides a snoozed thread behind the same rules both status paths now use
+(`packages/client-runtime/src/state/threadSettled.ts`, ported in `src/shared/snooze.js`). The pet
+reads the fields above and treats an asleep thread like a settled one: no card, not unread, never the
+live card; a hand-raise wakes it, and a woken thread shows its latest card with a "Woke" chip
+(`docs/cards.md` has the rules and the field mapping).
+
+- **Live path.** The shell carries `snoozedUntil`, `snoozedAt` and `lastVisitedAt`. The model keeps
+  each snoozed thread's facts and re-reads them at the current time when it is asked, so a timer
+  that passes with no frame still wakes the thread. `LiveStatusSource` emits a `snooze` event per
+  thread that goes to sleep, wakes or stops being snoozed, and sets one timer for the earliest
+  future `snoozedUntil` (`nextWakeIn`), so the wake is noticed without waiting for the shell.
+- **Poller path.** The same keys live in `payload_json` (`$.snoozedUntil`, `$.snoozedAt`,
+  `$.lastVisitedAt`), the same place as `settledAt`. `snoozeState` reads the snoozed threads (a
+  single query, returning nothing when none are snoozed) and filters them out of `computeStatus`
+  and `finishedRuns`, with the run failure, the request kind and the guest count mapped from the
+  projection tables. The poller emits the same `snooze` events.
+- **No subagent signal.** The wire shell has no `pendingSubagentRequest`, and the pet treats a
+  listed thread as a top-level one; a subagent waiting on you still shows through its own thread.

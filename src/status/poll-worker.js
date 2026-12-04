@@ -6,12 +6,12 @@
 // The main thread drives it, one read at a time, so two reads never overlap:
 //   main -> worker   { read: true }   run the three queries once and reply
 //   main -> worker   { stop: true }   close the DB and let the thread end
-//   worker -> main   { ok: true, status, runs, latestTitle }   plain data, safe to structured-clone
+//   worker -> main   { ok: true, status, runs, snoozes, latestTitle }   plain data, safe to structured-clone
 //   worker -> main   { ok: false, error }                     the read failed; the DB is reopened next time
 //   worker -> main   { ok: false, fatal: true, error }        node:sqlite is missing; main reads in-thread
 'use strict';
 const { parentPort, workerData } = require('node:worker_threads');
-const { computeStatus, finishedRuns, latestTitle } = require('./queries');
+const { computeStatus, finishedRuns, latestTitle, snoozeState } = require('./queries');
 
 const { dbPath } = workerData || {};
 
@@ -39,9 +39,11 @@ function closeDb() {
 function read() {
   try {
     if (!db) db = openDb();
-    const status = computeStatus(db);
-    const runs = finishedRuns(db);
-    parentPort.postMessage({ ok: true, status, runs, latestTitle: latestTitle(db) });
+    const now = Date.now();
+    const snoozes = snoozeState(db, now); // #111: asleep and woken threads
+    const status = computeStatus(db, now);
+    const runs = finishedRuns(db, now);
+    parentPort.postMessage({ ok: true, status, runs, snoozes, latestTitle: latestTitle(db) });
   } catch (e) {
     closeDb();
     parentPort.postMessage({ ok: false, error: String((e && e.message) || e) });

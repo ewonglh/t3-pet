@@ -50,9 +50,12 @@ class FallbackStatusSource extends StatusSource {
     poller.onActivityChange((s) => { this.pollActivity = s; this.publishActivity(); });
     poller.onRunCompleted((run) => this.emit('run-completed', run));
     poller.onModeChange(() => this.publishMode());
+    // Snooze (#111): both sources report the same events; a wake seen by either is a wake.
+    poller.onSnoozeChange((e) => this.emit('snooze', e));
     if (live) {
       live.onActivityChange((s) => { this.liveActivity = s; this.publishActivity(); });
       live.onRunCompleted((run) => this.emit('run-completed', run));
+      live.onSnoozeChange((e) => this.emit('snooze', e));
       live.onModeChange((m) => {
         this.connected = m === 'live';
         this.livePhase = m === 'live' ? 'connected' : m === 'error' ? 'failed' : 'connecting';

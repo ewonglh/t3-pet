@@ -261,6 +261,154 @@ test('replyBarWanted: only while the front completed card has its bar open, the 
   assert.equal(replyBarWanted({}), false);
 });
 
+// Snooze (#111): a thread that goes to sleep loses its card; a wake brings its latest card back at
+// the front and unread, with its "Woke" chip, even if it was dismissed. Opening, dismissing or a
+// visit in T3 Code clears the chip.
+test('cards: a thread that goes asleep hides its card, and a wake brings it back with a chip', () => {
+  const s = createCardStore({ now: () => NOW });
+  s.add(run(1));
+  s.add(run(2)); // thread-2's card, finished 2 minutes ago
+  assert.deepEqual(s.view().map((c) => c.id), ['run-1', 'run-2']);
+
+  assert.equal(s.hide('thread-2'), true);
+  assert.deepEqual(s.view().map((c) => c.id), ['run-1']);
+  assert.equal(s.hide('thread-2'), false); // already gone
+
+  // It wakes by a hand-raise: the card comes back, at the front, unread, with the wake time.
+  const wokeAt = NOW + 60_000;
+  const wokeRun = { runId: 'run-2', threadId: 'thread-2', title: 'Thread 2', status: 'completed', completedAt: NOW - 120_000 };
+  assert.equal(s.wake('thread-2', wokeRun, { wokeAt }), true);
+  const v = s.view();
+  assert.deepEqual(v.map((c) => c.id), ['run-2', 'run-1']);
+  assert.equal(v[0].wokeAt, wokeAt);
+  assert.equal(v[0].read, false);
+  assert.equal(s.unread(), 2);
+});
+
+test('cards: a wake brings back a dismissed card, unread', () => {
+  const s = createCardStore({ now: () => NOW });
+  s.add(run(1));
+  s.markRead('run-1');
+  s.dismiss('run-1');
+  assert.equal(s.view().length, 0);
+  assert.equal(s.unread(), 0);
+  const wokeRun = { runId: 'run-1', threadId: 'thread-1', title: 'Thread 1', status: 'completed', completedAt: NOW - 60_000 };
+  assert.equal(s.wake('thread-1', wokeRun, { wokeAt: NOW + 1000 }), true);
+  assert.deepEqual(s.view().map((c) => [c.id, c.read, c.wokeAt]), [['run-1', false, NOW + 1000]]);
+});
+
+test('cards: the chip clears on open, dismiss, mark all read, or a visit in T3 Code', () => {
+  const wokeRun = (n) => ({ runId: `run-${n}`, threadId: `thread-${n}`, title: `Thread ${n}`, status: 'completed', completedAt: NOW - n * 60_000 });
+  // open
+  let s = createCardStore({ now: () => NOW });
+  s.add(run(1));
+  s.wake('thread-1', wokeRun(1), { wokeAt: NOW + 1000 });
+  assert.equal(s.view()[0].wokeAt, NOW + 1000);
+  s.markRead('run-1');
+  assert.equal(s.view()[0].wokeAt, null);
+  // dismiss
+  s = createCardStore({ now: () => NOW });
+  s.add(run(1));
+  s.wake('thread-1', wokeRun(1), { wokeAt: NOW + 1000 });
+  s.dismiss('run-1');
+  assert.equal(s.view().length, 0);
+  // mark all read
+  s = createCardStore({ now: () => NOW });
+  s.add(run(1));
+  s.wake('thread-1', wokeRun(1), { wokeAt: NOW + 1000 });
+  s.markAllRead();
+  assert.equal(s.view()[0].wokeAt, null);
+  // a visit after the wake
+  s = createCardStore({ now: () => NOW });
+  s.add(run(1));
+  s.wake('thread-1', wokeRun(1), { wokeAt: NOW + 1000 });
+  assert.equal(s.markVisited('thread-1', NOW + 500), false); // visited before the wake: the chip stays
+  assert.equal(s.view()[0].wokeAt, NOW + 1000);
+  assert.equal(s.markVisited('thread-1', NOW + 1000), true); // at the wake time: cleared
+  assert.equal(s.view()[0].wokeAt, null);
+});
+
+test('cards: a visit to one thread leaves another thread\'s chip alone', () => {
+  const wokeRun = (n) => ({ runId: `run-${n}`, threadId: `thread-${n}`, title: `Thread ${n}`, status: 'completed', completedAt: NOW - n * 60_000 });
+  const s = createCardStore({ now: () => NOW });
+  s.wake('thread-1', wokeRun(1), { wokeAt: NOW + 1000 });
+  s.wake('thread-2', wokeRun(2), { wokeAt: NOW + 1000 });
+  assert.equal(s.markVisited('thread-2', NOW + 5000), true);
+  assert.deepEqual(s.view().map((c) => [c.id, c.wokeAt]).sort(), [['run-1', NOW + 1000], ['run-2', null]]);
+});
+
+test('cards: an opened or dismissed wake stays answered after a restart, even for an old turn', () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 't3pet-cards-'));
+  const file = path.join(d, 'cards.json');
+  // turns finished 3 days before the wake, far outside the replay window
+  const wokeRun = (n) => ({ runId: `run-${n}`, threadId: `thread-${n}`, title: `Thread ${n}`, status: 'completed', completedAt: NOW - 72 * H - n });
+  const wokeAt = NOW - H;
+  try {
+    let s = createCardStore({ file, now: () => NOW });
+    s.wake('thread-1', wokeRun(1), { wokeAt });
+    s.wake('thread-2', wokeRun(2), { wokeAt });
+    s.markRead('run-1');
+    s.dismiss('run-2');
+    // a restart: the source replays the same, unvisited wakes
+    s = createCardStore({ file, now: () => NOW + 2 * H });
+    assert.equal(s.wake('thread-2', wokeRun(2), { wokeAt }), false); // dismissed: stays gone
+    assert.equal(s.wake('thread-1', wokeRun(1), { wokeAt }), true); // opened: back, read, no chip
+    assert.deepEqual(s.view().map((c) => [c.id, c.read, c.wokeAt]), [['run-1', true, null]]);
+    assert.equal(s.unread(), 0);
+    // a later wake of the same turn is news again
+    assert.equal(s.wake('thread-2', wokeRun(2), { wokeAt: NOW + H }), true);
+    assert.equal(s.view().find((c) => c.id === 'run-2').wokeAt, NOW + H);
+  } finally {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('cards: a wake T3 already saw comes back with no chip and keeps its marks', () => {
+  const s = createCardStore({ now: () => NOW });
+  s.add(run(1));
+  s.markRead('run-1');
+  s.dismiss('run-1');
+  const wokeRun = { runId: 'run-1', threadId: 'thread-1', title: 'Thread 1', status: 'completed', completedAt: NOW - 60_000 };
+  // visited in T3 at or after the wake: it stays dismissed (nothing new to show)
+  assert.equal(s.wake('thread-1', wokeRun, { wokeAt: NOW + 1000, seen: true }), false);
+  assert.equal(s.view().length, 0);
+  // read but not dismissed: it returns, no chip, still read
+  const t = createCardStore({ now: () => NOW });
+  t.add(run(1));
+  t.markRead('run-1');
+  assert.equal(t.wake('thread-1', wokeRun, { wokeAt: NOW + 1000, seen: true }), true);
+  assert.deepEqual(t.view().map((c) => [c.id, c.read, c.wokeAt]), [['run-1', true, null]]);
+});
+
+test('cards: a new turn on a woken thread ends the wake, so the fresh card has no chip', () => {
+  const s = createCardStore({ now: () => NOW });
+  s.add(run(1));
+  s.wake('thread-1', { runId: 'run-1', threadId: 'thread-1', title: 'Thread 1', status: 'completed', completedAt: NOW - 60_000 }, { wokeAt: NOW + 1000 });
+  assert.equal(s.view()[0].wokeAt, NOW + 1000);
+  s.add({ runId: 'run-1b', threadId: 'thread-1', title: 'Thread 1', status: 'completed', completedAt: NOW + 2000, snippet: 'new' });
+  assert.deepEqual(s.view().map((c) => [c.id, c.wokeAt]), [['run-1b', null]]);
+});
+
+test('cards: a wake with no turn to show changes nothing', () => {
+  const s = createCardStore({ now: () => NOW });
+  s.add(run(1));
+  assert.equal(s.wake('thread-1', null, { wokeAt: NOW + 1000 }), false);
+  assert.equal(s.wake('thread-1', { runId: 'r', threadId: 'thread-1', completedAt: 0 }, { wokeAt: NOW + 1000 }), false);
+  assert.deepEqual(s.view().map((c) => c.id), ['run-1']);
+});
+
+// #111: a woken card opens the stack like a newly finished run, but only for a wake seen while the
+// pet runs; a wake restored at start-up has a time before the watch and does not.
+test('newCardId: a fresh wake is news, a restored one (before the watch) is not', () => {
+  const { newCardId } = require('../src/shared/overlay-shell');
+  const since = NOW;
+  const seen = new Set(['run-1']);
+  const restored = [{ id: 'run-2', completedAt: NOW - 60_000, wokeAt: NOW - 1000 }];
+  assert.equal(newCardId(seen, restored, since), null);
+  const fresh = [{ id: 'run-2', completedAt: NOW - 60_000, wokeAt: NOW + 1000 }];
+  assert.equal(newCardId(seen, fresh, since), 'run-2');
+});
+
 test('view: the live card carries the thought when there is one (#195)', () => {
   const list = [{ id: 'r1', thread: 't2' }];
   const deck = withLive(list, { state: 'working', title: 'Fix it', thread: 't2', thought: 'Reading the config' });

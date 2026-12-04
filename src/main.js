@@ -540,6 +540,24 @@ function openCard(runId) {
 function dismissCard(runId) {
   if (cards && cards.dismiss(runId)) sendCards();
 }
+// Snooze (#111), from the status source: a thread went to sleep, woke, or stopped being snoozed.
+// Asleep: its card comes off the stack. A wake: its latest card returns to the front, unread, with
+// a "Woke" chip, unless T3 Code was already visited at or after the wake (then it returns quietly
+// or stays dismissed). A visit in T3 Code clears the chip of any card woken at or before it.
+const isoToMs = (v) => { const t = Date.parse(String(v ?? '')); return Number.isFinite(t) ? t : null; };
+function snoozeChanged(e) {
+  if (!cards || !e || !e.threadId) return;
+  if (e.asleep) { if (cards.hide(e.threadId)) sendCards(); return; }
+  visitedSnoozed(e); // a visit to this thread at or after its wake clears its chip
+  const wokeAt = isoToMs(e.wokeAt);
+  if (wokeAt == null) return; // no longer snoozed: nothing to add or clear
+  if (cards.wake(e.threadId, e.run, { wokeAt, seen: e.seen === true })) sendCards();
+}
+// A visit to the thread in T3 Code clears its Woke chip: the user has already seen it there.
+function visitedSnoozed(e) {
+  const visited = isoToMs(e && e.lastVisitedAt);
+  if (visited != null && cards && cards.markVisited(e.threadId, visited)) sendCards();
+}
 // Stop the run on a thread (#25): the live card's Stop. The run to stop is whatever the shell says
 // is active for that thread; the live source refuses if the connection is down, so nothing is sent.
 // The result echoes the opaque token back, so the renderer knows which card it belongs to.
@@ -1243,6 +1261,7 @@ app.whenReady().then(() => {
   t3 = createLiveService({ userDataPath: app.getPath('userData'), safeStorage, log: (m) => console.log(m), pollMs: settings.pollMs });
   t3.onActivityChange((s) => { live = s && s.state !== 'idle' ? s : null; pushStatus(); });
   t3.onRunCompleted((run) => { if (cards.add(run)) sendCards(); });
+  t3.onSnoozeChange((e) => snoozeChanged(e));
   t3.onModeChange(() => { updateTray(); if (!canCommand()) releaseReplyFocus(); });
   // The pairing state (#23): the socket connecting, connected or failed. The settings window shows
   // it; the overlay needs it too, because Stop and the follow-up field exist only while connected

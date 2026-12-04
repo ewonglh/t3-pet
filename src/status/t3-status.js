@@ -10,7 +10,8 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { Worker } = require('node:worker_threads');
 const { StatusSource } = require('./status-source');
-const { computeStatus, finishedRuns, latestTitle } = require('./queries');
+const { computeStatus, finishedRuns, latestTitle, snoozeState } = require('./queries');
+const S = require('../shared/snooze');
 const { unpackedPath } = require('./unpacked');
 
 const DEMO_RECHECK_MS = 5000; // how often demo mode and a running Worker are checked for the file
@@ -52,6 +53,7 @@ class PollingStatusSource extends StatusSource {
     this.inFlight = false; // a read is out with the Worker; no second one is asked for until it replies
     this.lastActivity = undefined; // JSON of the last activity we emitted
     this.knownRuns = null; // run ids seen on the last poll; null until the first poll
+    this.snooze = S.createSnoozeWatcher(); // #111: what was asleep or woken on the last poll
   }
 
   get readerLabel() {
@@ -192,6 +194,7 @@ class PollingStatusSource extends StatusSource {
       this.lastError = '';
       if (msg.latestTitle) this.latestTitle = msg.latestTitle;
       this.setMode('live');
+      this.publishSnooze(msg.snoozes || [], Date.now());
       this.publishRuns(msg.runs || []);
       this.publishActivity(msg.status);
       this.schedule(this.intervalMs);
@@ -238,8 +241,12 @@ class PollingStatusSource extends StatusSource {
         // A 64 MB page cache cut a poll on a large database from ~73 ms to ~15 ms (#177).
         try { this.db.exec('PRAGMA cache_size=-65536'); } catch {}
       }
-      const status = computeStatus(this.db);
-      const runs = finishedRuns(this.db);
+      const now = Date.now();
+      // Snooze first (#111): an asleep thread is not a card or the live thread, and both reads
+      // filter it out; a wake makes its card come back.
+      this.publishSnooze(snoozeState(this.db, now), now);
+      const status = computeStatus(this.db, now);
+      const runs = finishedRuns(this.db, now);
       this.latestTitle = latestTitle(this.db) || this.latestTitle;
       this.lastError = '';
       this.setMode('live');
@@ -253,6 +260,14 @@ class PollingStatusSource extends StatusSource {
       this.publishActivity(null);
       this.schedule(3000);
     }
+  }
+
+  // The snoozed threads, and what changed since the last poll (#111): one 'snooze' event per thread
+  // that went to sleep, woke, or stopped being snoozed. The DB poller is the fallback source, so a
+  // wake seen here is still a wake.
+  publishSnooze(threads, now = Date.now()) {
+    const events = this.snooze.observe(threads, { now });
+    for (const e of events) this.emit('snooze', e);
   }
 
   closeDb() {
@@ -299,6 +314,7 @@ class PollingStatusSource extends StatusSource {
       this.lastError = '';
       if (msg.latestTitle) this.latestTitle = msg.latestTitle;
       this.setMode('live');
+      this.publishSnooze(msg.snoozes || [], Date.now());
       this.publishRuns(msg.runs || []);
       this.publishActivity(msg.status);
     } else {
