@@ -7,8 +7,10 @@ t3-pet is a desktop pet for [T3 Code](https://github.com/pingdotgg/t3code). It s
 windows, walks after your pointer if you ask it to, and turns your finished agent threads into a
 stack of frosted-glass cards you can open, swipe away or read at a glance.
 
-This is a fork of [kausthubh-coder/t3-pet](https://github.com/kausthubh-coder/t3-pet) (MIT), rebuilt
-around the cards, settings, theme and pets in this repository.
+This is the Rust and [Rune](https://github.com/anomalyco/rune) rewrite of
+[kausthubh-coder/t3-pet](https://github.com/kausthubh-coder/t3-pet) (MIT), the Electron original. It
+is the same pet, card stack and settings window, drawn by Rune as one native Windows binary instead
+of Electron and Node.
 
 ![Pip, the pill and an open stack of cards](assets/overlay.png)
 
@@ -16,11 +18,10 @@ around the cards, settings, theme and pets in this repository.
 
 ## Install
 
-Download `t3-pet Setup <version>.exe` from the [releases page](https://github.com/ewonglh/t3-pet/releases)
-and run it. It installs for the current user, so Windows does not ask for an administrator password,
-and it needs no Node, no build step and no account. It then updates itself: it checks once after
-start-up and again from Settings → About, shows what is new, downloads only when you ask, and
-installs when you quit. See [docs/release.md](docs/release.md#updates).
+Download `t3pet-app_<version>_x64-setup.exe` from the
+[releases page](https://github.com/ewonglh/t3-pet/releases) and run it. It installs for the current
+user in `%LOCALAPPDATA%\t3-pet`, so Windows does not ask for an administrator password, and it needs
+no Node, no build step and no account.
 
 The installer is not code-signed yet, so SmartScreen shows an "unknown publisher" warning on the
 first run. Choose **More info**, then **Run anyway**, and only trust a file that came from this
@@ -33,21 +34,66 @@ To uninstall, open **Settings > Apps > Installed apps**, find **t3-pet** and cho
 Your settings and card marks live in `%APPDATA%\t3-pet`; delete that folder as well if you want them
 gone. The app never writes to T3 Code's own data.
 
+### Updates
+
+An installed copy updates itself; a copy started with `cargo run` or built by hand does not (see
+[Environment flags](#environment-flags)). Open **Settings > About** and choose **Check for
+updates**: it reads the latest published release from GitHub, shows what is new, and downloads only
+when you choose **Update**. Once it has, **Restart now** quits the pet and starts the new copy. There
+is no timer, so an idle pet makes no requests.
+
+Updates come from the release's `t3pet-app-x86_64-pc-windows-msvc.zip`, which holds
+`t3pet-app.exe` at its root. That name has to keep the full target triple: the updater picks the
+asset whose name contains it. See [docs/release.md](docs/release.md#updates).
+
 ### Run from source
 
-Node 24 or later (the app uses the built-in `node:sqlite`):
+You need:
+
+- Windows 11 (x64). The app is Windows-only: Win32 windows, the tray, DX12 and the MSVC target.
+- A Rust toolchain through [rustup](https://rustup.rs). `rust-toolchain.toml` pins
+  `stable-x86_64-pc-windows-msvc`, so `rustup` installs it on the first build.
+- The Visual Studio C++ build tools ("Desktop development with C++"): wgpu's DX12 backend and the
+  bundled SQLite in `rusqlite` build through them.
+
+There is no Node, npm or bundler. From a checkout:
 
 ```
 git clone https://github.com/ewonglh/t3-pet
 cd t3-pet
-npm install
-npm start
+cargo run -p t3pet-app
 ```
 
-It is an Electron app in plain JavaScript with no build step. `npm test` runs the tests. To look at
-Pip's animations without the overlay, serve the folder over http (for example `npx http-server .`)
-and open `preview.html`, the playground that made `assets/demo.gif`. To build the installer yourself,
-see `docs/release.md`.
+A debug build keeps its console for the log lines; a release build is a desktop pet with no console
+window behind it.
+
+Checks, the same ones CI runs:
+
+```
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+pwsh -File scripts/snap-scenes.ps1
+```
+
+The last one (or `powershell -File scripts/snap-scenes.ps1` without PowerShell 7) renders every
+headless scene in dark and light into `target/snaps`, without a desktop, and exits non-zero if a
+scene fails to draw. CI (`.github/workflows/ci.yml`) runs all four on `windows-latest` and keeps the
+snapshots as a workflow artifact.
+
+### The installer
+
+`cargo-packager` builds the per-user NSIS installer from `[package.metadata.packager]` in
+`crates/t3pet-app/Cargo.toml`:
+
+```
+cargo install cargo-packager --locked --version 0.11.8
+cargo packager -p t3pet-app --release
+```
+
+The result is `dist\t3pet-app_<version>_x64-setup.exe`, which installs into
+`%LOCALAPPDATA%\t3-pet`. `build.rs` draws `build\icon.ico` from Pip's spritesheet on the way and
+embeds it in the exe. See [docs/release.md](docs/release.md).
 
 ## What the pet does
 
@@ -81,21 +127,23 @@ not settle the thread in T3 Code (see [Limits](#limits)).
 
 ### The right-click menu
 
-Right-click the pet or the pill for Open T3 Code, Mark all read, Pet it, Pause or Resume following,
-Switch pet, Settings… and Quit. It works from the keyboard with Up, Down, Enter and Escape, and
-Switch pet opens a submenu of Pip and every pet you have installed.
+Right-click the pet or the pill for Open T3 Code, Mark all read, Pet it, Pause or Resume following
+(while gravity is on), Turn gravity on or off, Switch pet, Settings… and Quit. It works from the
+keyboard with Up, Down, Enter and Escape, and Switch pet opens a submenu of Pip and every pet you
+have installed.
 
 ### Hover keys
 
 While the pointer is over the open stack, Up and Down step through the cards and stop at the ends,
 Enter opens the front card and Delete dismisses it, exactly like clicking. The keys exist only while
 the pointer is over the pet, pill or cards, so every other app keeps them. The edge chips and their
-n / total count take an accent outline while they are live. All four are rebindable in Settings > Keyboard.
+n / total count take an accent outline while they are live. All four are rebindable in Settings >
+Keyboard.
 
 ### Gaze
 
 A pet with gaze frames looks at your pointer while it stands still, inside a hover radius (220 px by
-default, 80 to 400 in Settings > Pets). Walking, asleep or in the air, it looks where it is going
+default, adjustable in Settings > Pets). Walking, asleep or in the air, it looks where it is going
 instead. Pip has gaze frames, and so does a Petdex v2 pet (a sheet with 11 rows), which turns in 16
 directions; most other Petdex pets do not (see [Pets](#pets)).
 
@@ -104,42 +152,46 @@ directions; most other Petdex pets do not (see [Pets](#pets)).
 Off by default, the pet floats in the middle of the screen, drifting and bobbing, never landing, so
 it never falls or gets hurt, and it keeps looking at your pointer while it drifts.
 
-With gravity on, the pet stands on the bottom edge of the screen, walks after the pointer (if
-Follow cursor is on) and falls when dropped. Throw it hard into an edge, or drop it from high up,
-and it is hurt and plays its failed row; five quick clicks knock it out.
+With gravity on, the pet stands on the bottom edge of the screen, walks after the pointer (if Follow
+cursor is on) and falls when dropped. Throw it hard into an edge, or drop it from high up, and it is
+hurt and plays its failed row; five quick clicks knock it out.
 
 ### Display following
 
-The pet lives on one screen at a time, always whole. Settings > General > Display, or the tray's
-Display submenu, picks which: never move until you drag it (the default), the screen your pointer is on, or
-the screen of the active window. The active-window option asks Windows for the foreground
-window, so it is Windows only.
+The pet lives on one screen at a time, always whole. Settings > Pets > Display, or the tray's
+Display submenu, picks which: stay on one display until you drag it (the default), the screen your
+pointer is on, or the screen of the active window. The active-window option asks Windows for the
+foreground window, so it is Windows only.
 
 ## Settings
 
-Open Settings from the gear in the pill, the right-click menu or the tray.
+Open Settings from the gear in the pill, the right-click menu or the tray. The sidebar search finds
+a setting by name, and `/` jumps to the search field.
 
-- **General:** follow the pointer; display; how often to check T3 for finished runs (1 s, 5 s or
-  30 s); launch at login; and a read-only note that cards open in the T3 Code desktop app.
-- **Pets:** choose a pet; the hover radius for gaze, with a live preview; gravity.
-- **Cards:** card options are not wired up yet, so the switches for failed runs, provider and
-  project, and stack size are shown disabled.
+- **General:** launch at login; and the theme (Match system, Light or Dark), applied at once to the
+  pill, cards, menu and the settings window itself.
+- **Pets:** the Installed and Browse tabs (see [Pets](#pets)); head and eyes follow the pointer; the
+  display; gravity; the pet's size; its frame rate; how long an idle animation holds still; and the
+  hover radius for gaze.
+- **Cards:** how often to check T3 for finished runs (1 s, 5 s or 30 s), and whether the live card
+  shows the agent's latest thought in place of the status word.
 - **Keyboard:** the four card keys, rebindable in a capture field that refuses clashes; and the
   opt-in test commands that force a status, off by default because they are global shortcuts.
-- **Appearance:** Match system, Light or Dark, applied at once to the pill, cards, menu and the
-  settings window itself.
-- **About:** version, pet format and the icon licence.
+- **About:** version, pet format, icon credits, and the updater.
 
 ## Pets
 
 The default pet is Pip, a small robot with a screen for a face. Pip is original work for this
 repository, MIT-licensed like the code, and lives in `assets/pets/pip/` as a Petdex-format pet. It
-is used when you have not chosen one, and when the chosen pet cannot be loaded.
+is compiled into the app and used when you have not chosen one, and when the chosen pet cannot be
+loaded.
 
-To use another pet, install it with the Petdex CLI (or copy a Codex pet folder you already have into
-`~/.petdex/pets` or `~/.codex/pets`) and pick it in Settings > Pets or the tray's Pet menu. The
-choice is remembered. Pets are read from `~/.petdex/pets` and `~/.codex/pets`, one folder each with
-a `pet.json` and a spritesheet; community pets keep their creators' own terms and are not included
+To use another pet, open Settings > Pets > Browse, search the Petdex catalogue and choose
+**Install**; the pet is downloaded into `~/.petdex/pets` and becomes selectable in the Installed
+tab at once. You can also install a pet with the Petdex CLI, or copy a Codex pet folder you already
+have into `~/.petdex/pets` or `~/.codex/pets`, then pick it in Settings > Pets or the tray's Pet
+menu. The choice is remembered. Pets are read from those two folders, one folder each with a
+`pet.json` and a spritesheet; community pets keep their creators' own terms and are not included
 here.
 
 Gaze frames are a t3-pet extension: the Petdex format has no looking around, so a pet may name an
@@ -147,6 +199,30 @@ optional `gazePath` in `pet.json`, a 3 by 3 image of 192 by 208 px frames (576 b
 that differ from idle only in where the head and eyes point. Pip ships with one. A Petdex v2 sheet
 needs no `gazePath`: its rows 9 and 10 are 16 look directions, used as the gaze, and `gazePath` wins
 if both are present. See `docs/pets.md`.
+
+## Environment flags
+
+Set these before starting the app. The pet also reads and writes `%APPDATA%\t3-pet\settings.json`;
+the flags below never change what is saved.
+
+| Flag | What it does |
+| --- | --- |
+| `T3PET_PET` | A pet folder name from `~/.petdex/pets` or `~/.codex/pets`, or a full folder path, used instead of the saved choice for this run. An invalid one falls back to Pip. |
+| `T3PET_SCENE` | The headless scene to render with `--snap`, for example `settings-about`. |
+| `T3PET_THEME` | `dark` (the snapshot default) or `light`, for the headless scene. |
+| `T3PET_OPEN_SETTINGS` | `1` opens the settings window at start-up, for checking it without the tray. |
+| `T3PET_SCHEME` | The URL scheme for thread links: `t3code` (default) or `t3code-dev` for a T3 Code dev build. |
+| `T3PET_TEST_KEYS` | `1` turns on the six `Control+Alt+0` to `5` shortcuts that force a status, without saving the setting. |
+| `T3PET_NO_UPDATE` | `1` turns the updater off for this run. |
+| `T3PET_PETDEX_DIR` | Reads pets from this folder instead of `~/.petdex/pets`; for tests, never saved. |
+
+For one snapshot:
+
+```
+New-Item -ItemType Directory -Force target\snaps | Out-Null
+$env:T3PET_SCENE='settings-about'; $env:T3PET_THEME='light'
+cargo run -p t3pet-app -- --snap target\snaps\about.png
+```
 
 ## Limits
 
@@ -162,13 +238,38 @@ if both are present. See `docs/pets.md`.
 - **Windows only, tested.** Everything was built and checked on Windows 11. macOS and Linux are
   untried. The active-window display option and opening a thread both lean on Windows behaviour.
 
+## Layout
+
+- `crates/t3pet-app/`: the binary. The overlay window, the tray, the settings window, the updater
+  and the status poll loop are wired together here.
+- `crates/t3pet-core/`: the logic with no window and no OS call: the card stack and its marks, the
+  settings, the pet model, the physics and the thread links. Most tests live here.
+- `crates/t3pet-status/`: reads T3's SQLite state. Every table and column T3 uses stays in this
+  crate, behind one interface, so a T3 update breaks it in one place.
+- `crates/t3pet-petdex/`: the Petdex catalogue, the safe download and the pet thumbnails.
+- `crates/t3pet-platform/`: the Win32 and platform glue: the tray, the cursor, the displays, the
+  single-instance lock and the theme.
+- `crates/t3pet-ui/`: the Rune views for the overlay and the settings window, the icons, the sprite
+  drawing and the theme tokens.
+- `assets/pets/pip/`: Pip, the built-in pet (a Petdex-format folder, compiled into the exe).
+- `design/`: design tokens and mockups. `design/tokens.css` is the source of truth for colours,
+  radii, blur and spacing; `crates/t3pet-ui/src/tokens.rs` mirrors it and a test keeps them equal.
+- `scripts/`: `snap-scenes.ps1` (the headless snapshots) plus the measurement and spritesheet tools.
+- `docs/`: spec, decisions, data sources, animations, pets, cards, displays, keyboard, performance,
+  theme and release notes.
+
+The pre-rewrite Electron sources (`src/`, `test/`, `package.json`, `preview.html`,
+`build/installer.nsh`) are still in the tree for reference while the Rust build is checked.
+`cargo run` does not use them, and they go once the owner signs off on the rewrite.
+
 ## Credits
 
 - [kausthubh-coder/t3-pet](https://github.com/kausthubh-coder/t3-pet), the original project, MIT.
+- [Rune](https://github.com/anomalyco/rune), the UI toolkit this rewrite draws with.
 - [Lucide](https://lucide.dev) icons, ISC licence.
-- The Petdex mark (`public/brand/petdex-mark.svg`), from [crafter-station/petdex](https://github.com/crafter-station/petdex), MIT, © 2026 Crafter Station, unaltered. It marks pets that come from Petdex.
-- The OpenAI logo, from [OpenAI's brand page](https://openai.com/brand/), unaltered, in black or white. It marks pets from Codex's folder. OpenAI, Codex and the OpenAI logo are OpenAI's; this project is not affiliated with OpenAI or Petdex.
 - Pip, the built-in pet, original work for this repository, MIT.
+- Pets you install from Petdex belong to their creators. Petdex and Codex are their owners'
+  projects; this one is not affiliated with either.
 
 ## License
 

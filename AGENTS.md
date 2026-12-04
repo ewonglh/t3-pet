@@ -4,26 +4,35 @@ Conventions for anyone (human or agent) working in this repo. Read this and the 
 
 ## What this is
 
-A desktop pet for T3 Code on Windows, forked from [kausthubh-coder/t3-pet](https://github.com/kausthubh-coder/t3-pet) (MIT). Direction: show completed T3 threads as stacked frosted-glass cards under the pet, open a thread on click, load Petdex/Codex-format pets, and track the cursor with the pet's head. Plan: `docs/SPEC.md`. Visual design: `design/`.
+A desktop pet for T3 Code on Windows, forked from [kausthubh-coder/t3-pet](https://github.com/kausthubh-coder/t3-pet) (MIT) and rewritten in Rust on [Rune](https://github.com/anomalyco/rune). It shows completed T3 threads as stacked frosted-glass cards under the pet, opens a thread on click, loads Petdex/Codex-format pets, and tracks the cursor with the pet's head. Plan: `docs/SPEC.md`. Visual design: `design/`.
+
+The pre-rewrite Electron tree (`src/`, `test/`, `package.json`, `preview.html`, `build/installer.nsh`) is legacy. It sits in the tree for reference only and is removed once the owner has verified the Rust build. Do not add features to it; every fix and feature lands in the Rust crates.
 
 ## Run it
 
-- Node 24 or later (uses the built-in `node:sqlite`).
-- `npm install`, then `npm start`. There is no build step. Keep it that way unless an issue says otherwise.
-- Packaging: `npm run dist` builds the Windows installer with electron-builder (see `docs/release.md`); `npm run dist:dir` builds the unpacked app in `dist/win-unpacked` for a check. `npm run icon` regenerates `build/icon.ico` from Pip's sheet.
-- Force states without a live T3: tray menu State submenu. The global hotkeys `Control+Alt+0` to `5` (live, idle, working, waiting, done, error) are off by default because they clash with other tools; set `T3PET_TEST_KEYS=1` to turn them on. `preview.html` previews animations.
-- Choose a pet: install one with the Petdex CLI, then pick it in the tray menu under Pet (the choice is remembered in `settings.json` in the app data folder, along with the tray's Follow cursor setting, which is off by default). `T3PET_PET` (a folder name from `~/.petdex/pets` or `~/.codex/pets`, or a full folder path) overrides the saved choice at start-up, for example `$env:T3PET_PET='boba'; npm start`. With no pet, or an invalid one, Pip (`assets/pets/pip/`, our own pet) is used.
+- Windows 11 (x64) only, with the MSVC Rust toolchain (`rust-toolchain.toml` pins `stable-x86_64-pc-windows-msvc`) and the Visual Studio C++ build tools. No Node or npm is involved.
+- `cargo run -p t3pet-app`. A debug build keeps its console for the log lines; a release build has none.
+- `cargo test --workspace`, `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` are the checks; `powershell -File scripts/snap-scenes.ps1` (or `pwsh -File`) renders every headless scene in dark and light into `target/snaps`.
+- Packaging: `cargo packager -p t3pet-app --release` builds the per-user NSIS installer into `dist/` (after `cargo install cargo-packager --locked --version 0.11.8`); configuration is `[package.metadata.packager]` in `crates/t3pet-app/Cargo.toml`. `build.rs` regenerates `build/icon.ico` from Pip's sheet. See `docs/release.md`.
+- Force states without a live T3: tray menu State submenu. The global hotkeys `Control+Alt+0` to `5` (live, idle, working, waiting, done, error) are off by default and not saved; set `T3PET_TEST_KEYS=1` to turn them on. For a headless look, `T3PET_SCENE` and `T3PET_THEME` with `cargo run -p t3pet-app -- --snap target/snaps/idle.png`. `T3PET_OPEN_SETTINGS=1` opens Settings at start-up.
+- Choose a pet: Settings > Pets (the Browse tab installs from Petdex, or install one with the Petdex CLI), or the tray menu under Pet. `T3PET_PET` (a folder name from `~/.petdex/pets` or `~/.codex/pets`, or an absolute folder path) overrides the saved choice at start-up, for example `$env:T3PET_PET='boba'; cargo run -p t3pet-app`. With no pet, or an invalid one, Pip (`assets/pets/pip/`, our own pet) is used.
 
 ## Layout
 
-- `src/main.js`: Electron main process (overlay window, tray, hotkeys, cursor polling).
-- `src/renderer/`: overlay UI and pet behaviour (`pet.js`); the pill and card stack (`shell.js`, `shell.css`, `cards.js`; states and placement in `src/shared/overlay-shell.js`). The overlay loads `design/tokens.css` and `design/pet.css` directly.
-- `src/status/`: reads T3 state (polling). All knowledge of T3 internals stays here. Import only `src/status/index.js` (`createStatusSource`); the interface (`onActivityChange`, `onRunCompleted`, `onModeChange`) is documented in `status-source.js`.
-- `src/shared/`: animation timelines (`anims.js`); Petdex sheet layout (`sheet-grid.js`), which row an animation plays (`pet-rows.js`), and the optional gaze frames (`gaze.js`).
-- `assets/pets/pip/`: Pip, the built-in pet (a Petdex-format folder, loaded like any other pet).
-- `src/main/pets.js`: lists, loads and validates pet folders, and loads Pip. `src/main/settings.js`: the remembered settings (pet choice, follow cursor). `src/main/cards.js`: completed-thread cards and their read and dismissed marks. `src/renderer/spritesheet.js`: draws its frames.
-- `design/`: design tokens and mockups. `design/tokens.css` is the source of truth for colours, radii, blur and spacing.
-- `docs/`: spec, decisions, data-source notes, animations, pets (where to get them, licensing), cards (what shows, caps, read marks), release (tagging and the installer).
+- `crates/t3pet-app/`: the binary. The overlay window, the tray, the settings window, the updater and the status poll loop, wired together in `main.rs` (`pet.rs` holds the pet's behaviour, `settings_window.rs` the settings state, `update.rs` the updater).
+- `crates/t3pet-core/`: the logic with no window and no OS call — the card stack and its marks, the settings, the pet model, the physics, the shell state and thread links. Most tests live here.
+- `crates/t3pet-status/`: reads T3 state (polling). All knowledge of T3 internals stays here. Every table, column and file name lives in this crate, behind one interface, so a T3 update is a one-place fix.
+- `crates/t3pet-petdex/`: the Petdex catalogue, the safe download, the install and the pet thumbnails.
+- `crates/t3pet-platform/`: the Win32 and platform glue — the tray, the cursor, the displays, the single-instance lock and the system theme.
+- `crates/t3pet-ui/`: the Rune views for the overlay (`overlay.rs`) and the settings window (`settings.rs`), the icons, the sprite drawing and the theme tokens.
+- `assets/pets/pip/`: Pip, the built-in pet (a Petdex-format folder, compiled into the exe with `include_bytes!`).
+- `design/`: design tokens and mockups. `design/tokens.css` is the source of truth for colours, radii, blur and spacing; `crates/t3pet-ui/src/tokens.rs` mirrors it and a test keeps the two equal.
+- `scripts/`: `snap-scenes.ps1` and the measurement and spritesheet tools that remain useful to the Rust build.
+- `docs/`: spec, decisions, data-source notes, animations, displays, keyboard, performance, pets (where to get them, licensing), cards (what shows, caps, read marks), release (tagging and the installer).
+
+## Rune
+
+`Cargo.toml` pins Rune to a dev revision (`rev = "d28ca19d..."`) and repeats that revision for every crate in Rune's own `[patch.crates-io]` block — nine of them today. Cargo does not inherit patches from a dependency, so they must stay here, all at the same rev, or Cargo builds an unpatched second copy. When bumping Rune, read Rune's root `Cargo.toml`, update `rune` and every patch together, and keep the list in step with Rune's. `dev` is never rewritten.
 
 ## Tracker
 
@@ -62,31 +71,32 @@ When a milestone closes, tag the release commit `vX.Y.Z` and create a GitHub rel
 
 - Branch from `main`: `<type>/<issue-number>-<short-slug>`, for example `feat/2-click-to-open`.
 - One issue per pull request. The body says `Closes #<number>` and what you ran to check it.
-- Commit messages follow Conventional Commits: `feat(main): open thread on click (#2)`. Types: `feat`, `fix`, `chore`, `docs`, `refactor`, `design`. Scopes match the area labels.
+- Commit messages follow Conventional Commits: `feat(main): open thread on click (#2)`. Types: `feat`, `fix`, `chore`, `docs`, `refactor`, `design`, `ci`. Scopes match the area labels.
 - Squash merge. The owner merges.
 - Do not add `Co-Authored-By` lines or any "generated with" attribution to commits, pull requests or comments.
 - Repo bootstrap (this file, labels, milestones) was committed straight to `main`. Everything after goes through a branch and a pull request.
 
 ## Code rules
 
-- Follow the existing style. Plain JavaScript, no framework, no bundler. Adding a dependency needs a comment on the issue that says why.
-- **T3 data is read-only.** Open the database with `readOnly: true`. Never write to anything under `~/.t3`.
+- Follow the existing style. Plain Rust, no framework, no bundler, no new crate without a comment on the issue that says why.
+- Keep the crates as they are: pure logic in `t3pet-core`, T3 in `t3pet-status`, OS calls in `t3pet-platform`, views in `t3pet-ui`, wiring in `t3pet-app`. The UI never touches SQL or Win32 directly.
+- **T3 data is read-only.** Open the database with `rusqlite`'s `SQLITE_OPEN_READ_ONLY`. Never write to anything under `~/.t3`.
 - Read only the specific T3 files an issue names: `~/.t3/userdata/statev2.sqlite` and `~/.t3/userdata/environment-id`. Never read, list or log anything else in `~/.t3/userdata`, especially the `secrets` folder.
-- T3 storage is private and can change in any update. Keep every table, column and file name in `src/status/`, behind the `StatusSource` interface, so a break is a one-file fix. Do not scatter them through the renderer.
-- Thread links use `t3code://threads/<environmentId>/<threadId>` (`t3code-dev://` for dev builds), URL-encoded, opened with `shell.openExternal`. Never use `https://` links; they open a browser page.
+- T3 storage is private and can change in any update. Keep every table, column and file name in `crates/t3pet-status/`, so a break is a one-file fix.
+- Thread links use `t3code://threads/<environmentId>/<threadId>` (`t3code-dev://` for dev builds), URL-encoded, opened through `ShellExecuteW` in `t3pet-platform`. Never use `https://` links; they open a browser page.
 - Never commit third-party pet art. Petdex pets belong to their creators. `design/assets/`, `pets/`, pet spritesheet images and screenshots that show a pet are git-ignored. The one exception is Pip (`assets/pets/pip/`), the built-in pet, which is original work for this repo under MIT and has a `.gitignore` exception. See `docs/pets.md`.
 - Do not hard-code personal paths, IDs or account names. Resolve paths from the home directory.
 
 ## Design
 
-- Use `design/tokens.css` for every colour, radius, blur and spacing value. Do not hard-code them in components.
+- Use `design/tokens.css` for every colour, radius, blur and spacing value. Do not hard-code them in components; `t3pet-ui/src/tokens.rs` mirrors the CSS and its test fails if they drift.
 - Light and dark must both work. Respect `prefers-reduced-motion`.
 - Icons are Lucide (ISC licence), inline SVG. See `design/icons.md`.
 - The mockups show Pip, read from `assets/pets/pip/spritesheet.png`.
 
 ## Checking your work
 
-Run `npm test` (Node's built-in test runner, tests in `test/`). Logic that can run without Electron (queries, link building, mapping tables) should have a test there; the query tests use a throwaway in-memory database, never real T3 data. Then run the app on Windows 11, exercise the change (use the tray State submenu, or the test hotkeys), and say in the pull request what you tried and what you did not.
+Run `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`. Logic that can run without a desktop (queries, card marks, link building, mapping tables, settings) should have a test in its crate; the query tests use a throwaway in-memory database, never real T3 data. Then run `powershell -File scripts/snap-scenes.ps1` and check the images it writes, and run the app on Windows 11 to exercise the change (use the tray State submenu, or `T3PET_TEST_KEYS=1`). Say in the pull request what you tried and what you did not.
 
 ## Writing
 
