@@ -38,7 +38,7 @@ use t3pet_status::{default_state_db, read_environment_id};
 use t3pet_ui::overlay::{self, OverlayEvent, OverlayViewState, compute_overlay_box};
 
 use backend::{BackendIn, KeyMsg};
-use pet::{Pet, apply_fps, load_chosen};
+use pet::{Pet, apply_fps, load_chosen, work_area_placement};
 
 const PIP_SHEET: &[u8] = include_bytes!("../../../assets/pets/pip/spritesheet.png");
 
@@ -198,6 +198,9 @@ fn windowed() {
             })
         })
         .unwrap_or(0);
+    // The window is the work area from the first frame and stays that size, so no card toggle,
+    // drag or fall ever resizes it and tears down the swapchain mid-interaction.
+    let (work_x, work_y, work_width, work_height) = work_area_placement(&displays[display]);
 
     let env_pet = std::env::var("T3PET_PET")
         .ok()
@@ -242,7 +245,6 @@ fn windowed() {
         wake_at.clone(),
         menu_open.clone(),
     );
-    let initial_box = pet.box_now();
     let initial_tray = pet.tray_state();
 
     let mut app = App::new(AppSpec::<Host>::new(
@@ -253,17 +255,12 @@ fn windowed() {
     ));
     let monitor_id = displays[display].id;
     let overlay = app.overlay(
-        OverlaySpec::new(
-            "t3-pet",
-            (initial_box.width.max(1.0), initial_box.height.max(1.0)),
-            pet_view,
-        )
-        .options(OverlayOptions {
+        OverlaySpec::new("t3-pet", (work_width, work_height), pet_view).options(OverlayOptions {
             placement: Some(OverlayPlacement::Rect {
-                x: initial_box.x,
-                y: initial_box.y,
-                width: initial_box.width,
-                height: initial_box.height,
+                x: work_x,
+                y: work_y,
+                width: work_width,
+                height: work_height,
             }),
             display: DisplayTarget::Native(NativeDisplayId::Windows(monitor_id)),
             level: OverlayLevel::AboveOverlays,

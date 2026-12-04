@@ -20,7 +20,7 @@ use t3pet_platform::{
     MonitorInfo, TrayCommand, TrayState, foreground_rect, lend_foreground, open_protocol_app,
     open_url,
 };
-use t3pet_status::{SourceMode, StatusEvent};
+use t3pet_status::{SourceMode, StatusEvent, read_environment_id};
 use t3pet_ui::overlay::{self, MenuState, OverlayEvent, OverlayViewState};
 use t3pet_ui::sprite::LoadedSprite;
 
@@ -39,6 +39,19 @@ pub fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+/// The overlay window's display-local logical rect for a monitor's work area. Rune offsets a
+/// `Rect` placement from the monitor's full bounds, not its work area, so a left or top taskbar
+/// is part of the rect.
+pub(crate) fn work_area_placement(m: &MonitorInfo) -> (f32, f32, f32, f32) {
+    let scale = if m.scale > 0.0 { m.scale as f32 } else { 1.0 };
+    (
+        (m.work_area.x - m.bounds.x) / scale,
+        (m.work_area.y - m.bounds.y) / scale,
+        (m.work_area.width / scale).max(1.0),
+        (m.work_area.height / scale).max(1.0),
+    )
 }
 
 pub struct Pet {
@@ -78,11 +91,10 @@ pub struct Pet {
     wake_at: Arc<std::sync::atomic::AtomicU64>,
     /// The menu's open state, which the cursor thread checks for outside clicks.
     menu_open: Arc<AtomicBool>,
-    last_box: Option<physics::ViewportBox>,
-    /// The next box origin, published a frame later: Rune applies a placement request at the
-    /// start of the next turn, so moving the viewport now would shift the pet for one frame.
-    pending_origin: Option<(f32, f32)>,
+    /// The monitor and work area the overlay window is already sized and placed for. `main`
+    /// places it there at start-up, so only a real display or taskbar change moves it.
     last_display: Option<usize>,
+    last_work: Option<DisplayRect>,
     announced_test: bool,
     quit: bool,
 }
@@ -163,9 +175,8 @@ impl Pet {
             phase,
             wake_at,
             menu_open,
-            last_box: None,
-            pending_origin: None,
-            last_display: None,
+            last_display: Some(display),
+            last_work: Some(work),
             announced_test: false,
             quit: false,
         };
@@ -178,10 +189,6 @@ impl Pet {
     pub fn attach(&mut self, overlay: OverlayHandle<Pet>, app: AppHandle<Host>) {
         self.overlay = Some(overlay);
         self.app = Some(app);
-    }
-
-    pub fn box_now(&self) -> physics::ViewportBox {
-        overlay::compute_overlay_box(&self.vs, self.vs.work.0, self.vs.work.1)
     }
 
     /// One frame's worth of simulation and layout. `dt_ms` is measured by the cursor thread.
@@ -217,7 +224,7 @@ impl Pet {
         self.refresh_cards();
         self.apply_status(now);
         self.prepare();
-        self.sync_box();
+        self.sync_window_area();
         self.update_phase();
         // When the pet's next frame is due: a long pause while resting, a frame interval while
         // animating. The cursor thread waits for it instead of drawing at 30 Hz all the time.
@@ -274,55 +281,30 @@ impl Pet {
         self.vs.front = self.front;
     }
 
-    fn sync_box(&mut self) {
-        let b = overlay::compute_overlay_box(&self.vs, self.vs.work.0, self.vs.work.1);
-        // Rune applies `set_placement` at the start of the next turn and draws after it, so the
-        // origin follows one frame later: a frame drawn now still sits in the old window.
-        if let Some(origin) = self.pending_origin.take() {
-            self.vs.viewport_origin = origin;
-        }
+    /// Keeps the window covering the whole work area, so its size never changes while the pet,
+    /// the cards or the menu move inside it. A resize would tear down and remake the swapchain
+    /// between two separate window positions and flicker; this only moves when the pet crosses to
+    /// another monitor or the taskbar changes the work area.
+    fn sync_window_area(&mut self) {
         let Some(overlay) = &self.overlay else {
-            self.vs.viewport_origin = (b.x, b.y);
             return;
         };
-        if self.last_display != Some(self.display)
-            && let Some(m) = self.monitors.get(self.display)
-        {
-            overlay.set_display(DisplayTarget::Native(NativeDisplayId::Windows(m.id)));
-            self.last_display = Some(self.display);
-        }
-        let first = self.last_box.is_none();
-        let changed = self
-            .last_box
-            .is_none_or(|old| !physics::rect_matches(old, b));
-        if !changed {
+        let Some(m) = self.monitors.get(self.display) else {
+            return;
+        };
+        if self.last_display == Some(self.display) && self.last_work == Some(m.work_area) {
             return;
         }
-        self.last_box = Some(b);
-        let origin = (b.x, b.y);
-        if first {
-            self.vs.viewport_origin = origin;
-        } else {
-            self.pending_origin = Some(origin);
-        }
-        // `Rect` carries both the position and the size, so Rune resizes and moves the window in
-        // one placement; a separate `resize` would only repeat it.
+        self.last_display = Some(self.display);
+        self.last_work = Some(m.work_area);
+        let (x, y, width, height) = work_area_placement(m);
+        overlay.set_display(DisplayTarget::Native(NativeDisplayId::Windows(m.id)));
         overlay.set_placement(Some(OverlayPlacement::Rect {
-            x: b.x,
-            y: b.y,
-            width: b.width,
-            height: b.height,
+            x,
+            y,
+            width,
+            height,
         }));
-        // Rune applies that placement at the start of the next turn: move the viewport with it,
-        // in that same turn, so no frame is drawn with the pet shifted against the window.
-        let overlay = overlay.clone();
-        overlay.update(move |pet, _| pet.publish_origin(origin));
-    }
-
-    /// Puts the viewport at the origin the placement just applied, in the same turn it moved.
-    fn publish_origin(&mut self, origin: (f32, f32)) {
-        self.pending_origin = None;
-        self.vs.viewport_origin = origin;
     }
 
     // ---- display following ------------------------------------------------------------------
@@ -431,7 +413,7 @@ impl Pet {
     /// later.
     fn send_tick(&mut self) {
         self.prepare();
-        self.sync_box();
+        self.sync_window_area();
         self.update_phase();
         let _ = self.tick.try_send(());
     }
@@ -715,16 +697,17 @@ impl Pet {
     // ---- actions ---------------------------------------------------------------------------
 
     fn open_app(&self) {
-        // ShellExecuteW resolves the protocol handler and can block for a second; the overlay
-        // frame must not wait on it.
+        // The foreground hand-off must happen on the UI thread, while it still owns the focus
+        // state; the shell call it enables can block for a second and belongs on its own thread.
+        lend_foreground(0);
         let scheme = scheme();
-        spawn_open(move || {
-            lend_foreground(0);
-            open_protocol_app(&scheme)
-        });
+        spawn_open(move || open_protocol_app(&scheme));
     }
 
-    fn open_thread(&self, thread: &str) -> bool {
+    fn open_thread(&mut self, thread: &str) -> bool {
+        if self.env_id.is_none() {
+            self.env_id = read_environment_id();
+        }
         let Some(environment) = self.env_id.as_deref() else {
             eprintln!("t3-pet: no environment id, so no thread link");
             return false;
@@ -733,10 +716,8 @@ impl Pet {
             eprintln!("t3-pet: no usable thread link for {thread}");
             return false;
         };
-        spawn_open(move || {
-            lend_foreground(0);
-            open_url(&link)
-        });
+        lend_foreground(0);
+        spawn_open(move || open_url(&link));
         true
     }
 
@@ -752,11 +733,9 @@ impl Pet {
         }
     }
 
-    fn open_live(&self) {
-        if let Some(live) = &self.live
-            && let Some(thread) = &live.thread_id
-        {
-            self.open_thread(thread);
+    fn open_live(&mut self) {
+        if let Some(thread) = self.live.as_ref().and_then(|live| live.thread_id.clone()) {
+            self.open_thread(&thread);
         }
     }
 
@@ -1231,6 +1210,51 @@ mod tests {
             "a press must not move the pet"
         );
         assert_eq!((sim.cursor.x, sim.cursor.y), (px, py), "the real pointer");
+    }
+
+    fn monitor(bounds: DisplayRect, work_area: DisplayRect, scale: f64) -> MonitorInfo {
+        MonitorInfo {
+            id: 1,
+            bounds,
+            work_area,
+            scale,
+        }
+    }
+
+    #[test]
+    fn the_overlay_covers_the_work_area_in_logical_points() {
+        let at_100 = monitor(
+            DisplayRect::new(0, 0.0, 0.0, 1920.0, 1080.0),
+            DisplayRect::new(0, 0.0, 0.0, 1920.0, 1040.0),
+            1.0,
+        );
+        assert_eq!(work_area_placement(&at_100), (0.0, 0.0, 1920.0, 1040.0));
+
+        let at_125 = monitor(
+            DisplayRect::new(0, 0.0, 0.0, 2560.0, 1440.0),
+            DisplayRect::new(0, 0.0, 0.0, 2560.0, 1400.0),
+            1.25,
+        );
+        let (x, y, w, h) = work_area_placement(&at_125);
+        assert!((x, y, w) == (0.0, 0.0, 2048.0));
+        assert!((h - 1120.0).abs() < 0.01, "{h}");
+
+        let at_150 = monitor(
+            DisplayRect::new(0, 0.0, 0.0, 3840.0, 2160.0),
+            DisplayRect::new(0, 0.0, 0.0, 3840.0, 2120.0),
+            1.5,
+        );
+        let (_, _, w, h) = work_area_placement(&at_150);
+        assert!((w - 2560.0).abs() < 0.01 && (h - 1413.3333).abs() < 0.01);
+
+        // A monitor left of the primary with a left and top taskbar: the rect is measured from
+        // that display's own origin, not from the desktop's or the work area's.
+        let offset = monitor(
+            DisplayRect::new(1, -1920.0, 0.0, 1920.0, 1080.0),
+            DisplayRect::new(1, -1872.0, 40.0, 1872.0, 1040.0),
+            1.0,
+        );
+        assert_eq!(work_area_placement(&offset), (48.0, 40.0, 1872.0, 1040.0));
     }
 
     #[test]
