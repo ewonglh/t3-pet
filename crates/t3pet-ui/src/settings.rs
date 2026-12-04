@@ -2322,10 +2322,12 @@ pub fn demo_state(scene: &str, theme: ResolvedTheme) -> SettingsUi {
     };
     settings.pet_fps.insert(":builtin".to_owned(), 12);
     let mut ui = SettingsUi::new(settings, system_dark);
-    ui.pane = if scene == "settings-pets" || scene == "settings-browse" {
-        Pane::Pets
-    } else {
-        Pane::General
+    ui.pane = match scene {
+        "settings-pets" | "settings-browse" => Pane::Pets,
+        "settings-cards" => Pane::Cards,
+        "settings-keyboard" => Pane::Keyboard,
+        "settings-about" => Pane::About,
+        _ => Pane::General,
     };
     if scene == "settings-browse" {
         ui.pet_tab = PetTab::Browse;
@@ -2562,6 +2564,39 @@ mod tests {
             rt.frame(0.0);
             assert_eq!(rt.state.ui.pane, pane);
             assert!(rt.find(PANES_KEY).is_some(), "{}", pane.label());
+        }
+    }
+
+    #[test]
+    fn every_settings_scene_builds_its_pane() {
+        // Scene, pane, and a key that only that pane draws.
+        let scenes = [
+            ("settings-general", Pane::General, ROW_LOGIN),
+            ("settings-pets", Pane::Pets, ROW_FOLLOW),
+            ("settings-browse", Pane::Pets, "settings-browse-boba"),
+            ("settings-cards", Pane::Cards, ROW_POLL),
+            (
+                "settings-keyboard",
+                Pane::Keyboard,
+                "settings-key-card-prev",
+            ),
+            ("settings-about", Pane::About, ROW_VERSION),
+        ];
+        for (scene, pane, distinctive) in scenes {
+            let ui = demo_state(scene, ResolvedTheme::Dark);
+            assert_eq!(ui.pane, pane, "{scene}");
+            let mut rt = Runtime::new(Demo { ui }, demo_view, SETTINGS_SIZE, Env::new(true, 1.0));
+            rt.frame(0.0);
+            assert_eq!(rt.state.ui.pane, pane, "{scene}");
+            assert!(
+                rt.find(&format!("settings-nav-{}", pane.key())).is_some(),
+                "{scene} shows the {} nav item",
+                pane.label()
+            );
+            assert!(
+                rt.find(distinctive).is_some(),
+                "{scene} shows {distinctive}"
+            );
         }
     }
 
