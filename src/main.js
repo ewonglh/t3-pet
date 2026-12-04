@@ -12,7 +12,7 @@ const theme = require('./shared/theme');
 const { readEnvironmentId } = require('./status/environment');
 const { trayImage } = require('./main/icon');
 const { buildThreadLink } = require('./main/thread-link');
-const { resolvePet, listPets, loadDefaultPet, removePet } = require('./main/pets');
+const { resolvePet, listPets, loadDefaultPet, removePet, petRoots } = require('./main/pets');
 const petChoice = require('./shared/pet-choice');
 const petRemove = require('./shared/pet-remove');
 const { readSettings, writeSettings, SECTIONS, POLL_CHOICES, GAZE_MIN, GAZE_MAX, BUILTIN_FPS_KEY, FPS_MIN, FPS_MAX, fpsKeyFor, readPetFps, petFpsFor, migratePetFps, IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, readIdleDelay, PET_SCALE_MIN, PET_SCALE_MAX, PET_SCALE_STEP, readPetScale, FOLLOW_UP_CHOICES, readFollowUp, readBrowseKind } = require('./main/settings');
@@ -681,26 +681,28 @@ function choosePet(key) {
   if (settingsWin) settingsWin.sendState(); // the picker and frame-rate slider follow the new pet
 }
 
-// Remove an installed Petdex pet (#164). The window names the pet key; the folder is found again in
-// ~/.petdex/pets and checked there (removePet), never taken as a path from the renderer. The chosen
-// pet goes back to Pip first, so the overlay is never left drawing a folder that no longer exists,
-// then its saved frame rate is cleared unless another installed pet shares the name (#130), and the
-// lists rescan. Returns { ok, key, pets, pet } or { ok: false, reason }, so the row can say what
-// happened.
+// Remove an installed pet (#164, #165). The window names the pet key; the folder is found again in
+// the source folder the app listed it from and checked there (removePet), never taken as a source or
+// a path from the renderer. For a Codex pet that folder is ~/.codex/pets, which Codex uses too, so
+// the pet leaves Codex as well; the dialog says so. The chosen pet goes back to Pip first, so the
+// overlay is never left drawing a folder that no longer exists, then its saved frame rate is cleared
+// unless another installed pet shares the name (#130), and the lists rescan. Returns
+// { ok, key, pets, pet } or { ok: false, reason }, so the row can say what happened.
 function removeInstalledPet(key) {
   if (typeof key !== 'string') return { ok: false, reason: 'No pet chosen.' };
-  // Only a Petdex pet may go (#164): a Codex pet is Codex's folder. The list is the record of where
-  // each pet came from, and a pet that does not load is not listed, so it is refused too. A folder
-  // added since the last rescan is picked up with one rescan rather than refused.
+  // Both Petdex and Codex pets may go (#165). The list is the record of where each pet came from, and
+  // its `source` is what picks the folder; a pet that does not load is not listed, so it is refused
+  // too. A folder added since the last rescan is picked up with one rescan rather than refused.
   let doomed = installedPets.find((p) => p.key === key) || null;
   if (!doomed) { installedPets = listPets(); doomed = installedPets.find((p) => p.key === key) || null; }
-  if (!doomed || doomed.source !== 'petdex') return { ok: false, reason: 'Only pets in the Petdex folder can be removed.' };
+  if (!doomed) return { ok: false, reason: 'That pet is not installed.' };
+  if (doomed.source !== 'petdex' && doomed.source !== 'codex') return { ok: false, reason: 'That pet has no known folder.' };
   // Plan before deleting: whose name it was, and whether it was in use.
   const fpsKey = fpsKeyFor(doomed.name);
   const otherFpsKeys = installedPets.filter((p) => p.key !== key).map((p) => fpsKeyFor(p.name));
   const plan = petRemove.planRemoval({ current: chosenKey, key, fpsKey, otherFpsKeys, petFps: settings.petFps });
   if (plan.switchToPip) choosePet(null); // Pip, the built-in pet, before the folder goes
-  const res = removePet(key);
+  const res = removePet(key, petRoots(), { source: doomed.source });
   if (!res.ok) {
     if (plan.switchToPip) choosePet(key); // the folder is still there: put the pet back
     return { ok: false, reason: res.reason };
@@ -948,8 +950,9 @@ function updateSettings(patch) {
 
 // A pet tile's picture: Pip, and installed pets for their spritesheet frame, read through the same
 // loader the overlay uses. Failure gives no picture, and the tile falls back to a plain block.
-// `removable` (#164): only a pet in ~/.petdex/pets shows Remove; a Codex pet belongs to Codex, and
-// Pip is built in.
+// `removable` (#164, #165): a Petdex or Codex pet shows Remove, and the dialog says which folder goes
+// (a Codex pet is also removed from Codex, which uses ~/.codex/pets). Pip is built in, so it never
+// shows Remove.
 function petTiles() {
   const pip = loadDefaultPet();
   const pipFps = Math.max(FPS_MIN, Math.min(FPS_MAX, Math.round((pip && pip.ok && pip.fps && pip.fps[0]) || DEFAULT_FPS)));
@@ -958,7 +961,7 @@ function petTiles() {
     const loaded = resolvePet(p.key);
     const defaultFps = Math.max(FPS_MIN, Math.min(FPS_MAX, Math.round((loaded && loaded.ok && loaded.fps && loaded.fps[0]) || DEFAULT_FPS)));
     tiles.push({ key: p.key, name: p.name, dataUrl: petPicture(loaded), defaultFps, fpsKey: fpsKeyFor(p.name),
-      source: p.source, removable: p.source === 'petdex' });
+      source: p.source, removable: (p.source === 'petdex' || p.source === 'codex') });
   }
   return tiles;
 }

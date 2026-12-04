@@ -113,8 +113,8 @@ const MAX_LISTED = 100;
 // Pets installed in the Petdex and Codex folders, for a menu. Reads only pet.json and the first
 // bytes of each sheet. key is the folder name (what resolvePet looks up); a pet in an earlier root
 // hides one with the same key in a later root, as resolvePet would. Broken folders are skipped.
-// `source` is 'petdex' for the first root and 'codex' for the rest: only a Petdex pet may be
-// removed from Settings (#164), since Codex owns its own folder.
+// `source` is 'petdex' for the first root and 'codex' for the rest, and it is what removePet uses to
+// pick the folder back out (#165): a pet is listed from one folder, so it is removed from that one.
 function listPets(roots = petRoots()) {
   const out = [];
   const seen = new Set();
@@ -134,16 +134,28 @@ function listPets(roots = petRoots()) {
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-// Remove one installed Petdex pet (#164). The caller names the folder (the pet key); the folder is
-// found again here, and only ever deleted when its real path sits directly inside the real Petdex
-// root, so a symlink or junction that points elsewhere is refused rather than followed. The root
-// itself is never deleted. `roots` is petRoots() by default; T3PET_PETDEX_DIR points the first one
-// at a throwaway folder for a test, exactly as listPets and Browse read it.
+// Which root a source means: 'petdex' is the first root, 'codex' the second. Anything else is not a
+// source this app knows, and is refused rather than guessed, so a bug in a caller cannot delete from
+// the wrong folder. The second root carries Codex's pets (#165), which Codex itself also uses.
+function rootForSource(roots, source) {
+  if (source === 'petdex') return roots[0];
+  if (source === 'codex') return roots[1];
+  return null;
+}
+
+// Remove one installed pet (#164, #165). The caller names the folder (the pet key) and where it was
+// listed from (its source); the folder is found again here, and only ever deleted when its real path
+// sits directly inside the real root for that source, so a symlink or junction that points elsewhere
+// is refused rather than followed. The root itself is never deleted. `roots` is petRoots() by
+// default; T3PET_PETDEX_DIR points the first one at a throwaway folder for a test, exactly as
+// listPets and Browse read it.
 // Returns { ok: true, key, name } or { ok: false, reason }. Never throws.
-function removePet(key, roots = petRoots()) {
+function removePet(key, roots = petRoots(), { source } = {}) {
   if (typeof key !== 'string' || !PET_KEY.test(key)) return fail('that is not a pet folder name');
   if (key === '.' || key === '..') return fail('that is not a pet folder name');
-  const root = roots[0];
+  if (source !== 'petdex' && source !== 'codex') return fail('that pet has no known source folder');
+  const root = rootForSource(roots, source);
+  if (!root) return fail(`there is no ${source} pets folder`);
   const dir = path.join(root, key);
   // lstat first, so the name must be a real folder and not a link to one: a junction inside the pets
   // folder that points at another pet would otherwise resolve to a direct child and delete that pet.

@@ -156,7 +156,7 @@ mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: i
 .pet-tile:hover { background: var(--control-surface-hover); }
 .pet-tile[aria-checked="true"] { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); background: var(--chip-active); }
 .pet-tile:focus-visible { box-shadow: var(--focus-ring); }
-/* Remove one installed Petdex pet (#164): a small cross in the tile's top-right corner. It is a
+/* Remove one installed pet (#164, #165): a small cross in the tile's top-right corner. It is a
    sibling of the tile, not inside it, because the tile is a radio button and may hold no button. */
 .pet-remove { all: unset; position: absolute; top: 4px; right: 4px; display: grid; place-items: center;
   width: 22px; height: 22px; border-radius: var(--radius-sm); color: var(--muted-foreground); cursor: pointer; }
@@ -177,6 +177,13 @@ mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: i
 :root[data-motion="reduce"] .dialog[open] { animation: none; }
 .dialog__title { margin: 0 0 var(--space-2); font-size: var(--text-lg); font-weight: var(--weight-semibold); }
 .dialog__body { margin: 0 0 var(--space-2); font-size: var(--text-sm); color: var(--muted-foreground); line-height: 1.5; }
+/* A Codex pet's removal also takes it out of Codex (#165), so that case is marked as a warning: the
+   same amber as the live card's "needs your input", on the chip tint, so it reads as a warning
+   without becoming a second error or a colour-only cue (the words carry the meaning). */
+.dialog__warn[hidden] { display: none; }
+.dialog__warn { margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-3); border-left: 2px solid var(--waiting-foreground);
+  border-radius: var(--radius-sm); background: color-mix(in srgb, var(--waiting-foreground) 10%, transparent);
+  font-size: var(--text-sm); color: var(--foreground); line-height: 1.5; }
 .dialog__error[hidden] { display: none; }
 .dialog__error { margin: 0 0 var(--space-2); font-size: var(--text-sm); color: var(--error-foreground); }
 .dialog__actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }

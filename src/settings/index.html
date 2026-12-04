@@ -107,7 +107,7 @@
           <div class="pets" role="radiogroup" aria-label="Choose your pet" id="pet-picker"></div>
           <p class="note" id="pets-nomatch" role="status" hidden><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>No pets match.</span></p>
           <p class="note" id="pets-empty" hidden><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>No pets found. Add one to <code>~/.petdex/pets</code>.</span></p>
-          <p class="note"><svg class="icon"><use href="#i-info"/></svg><span><svg class="icon pet-src pet-src--petdex" aria-hidden="true"><use href="#i-petdex"/></svg> Petdex pets live in <code>~/.petdex/pets</code>, <svg class="icon pet-src pet-src--codex" aria-hidden="true"><use href="#i-openai"/></svg> Codex pets in <code>~/.codex/pets</code>. Pip is built in. Only Petdex pets can be removed here.</span></p>
+          <p class="note"><svg class="icon"><use href="#i-info"/></svg><span><svg class="icon pet-src pet-src--petdex" aria-hidden="true"><use href="#i-petdex"/></svg> Petdex pets live in <code>~/.petdex/pets</code>, <svg class="icon pet-src pet-src--codex" aria-hidden="true"><use href="#i-openai"/></svg> Codex pets in <code>~/.codex/pets</code>. Petdex and Codex pets can be removed here; Pip is built in.</span></p>
         </div>
         </div><!-- /ps-installed -->
 
@@ -334,9 +334,10 @@
 <script src="../shared/keymap.js"></script>
 <script src="../shared/pet-filter.js"></script>
 <script src="../shared/petdex.js"></script>
-<dialog class="dialog" id="pet-remove-dialog" aria-labelledby="prd-title" aria-describedby="prd-body">
+<dialog class="dialog" id="pet-remove-dialog" aria-labelledby="prd-title" aria-describedby="prd-body prd-warn">
   <h2 class="dialog__title" id="prd-title"></h2>
   <p class="dialog__body" id="prd-body"></p>
+  <p class="dialog__warn" id="prd-warn" hidden></p>
   <p class="dialog__error" id="prd-error" role="alert" hidden></p>
   <div class="dialog__actions">
     <button type="button" class="btn" id="prd-cancel">Cancel</button>
