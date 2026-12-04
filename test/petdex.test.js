@@ -603,7 +603,7 @@ test('a download over its size cap is refused by content-length', async () => {
   } finally { rm(cacheDir); rm(petsDir); }
 });
 
-test('getSheet returns a data URL with the type the bytes have, and the renderer asks by slug only', async () => {
+test('getSheet returns the sheet bytes and the type they have, not a data URL, and asks by slug only', async () => {
   const cacheDir = mktmp('t3pet-cache-');
   const petsDir = mktmp('t3pet-pets-');
   try {
@@ -616,8 +616,14 @@ test('getSheet returns a data URL with the type the bytes have, and the renderer
     const pd = createPetdex({ fetchImpl, cacheDir, petsDir });
     const sheet = await pd.getSheet('boba');
     assert.equal(sheet.ok, true, sheet.reason);
-    assert.equal(sheet.mime, 'image/png'); // the fake PNGl bytes
-    assert.match(sheet.dataUrl, /^data:image\/png;base64,/);
+    assert.equal(sheet.mime, 'image/png'); // the fake PNG bytes
+    // The bytes travel as they are (a Buffer here, a Uint8Array after Electron's structured clone):
+    // the renderer wraps them in a Blob, with no base64 string in between.
+    assert.ok(Buffer.isBuffer(sheet.bytes) || sheet.bytes instanceof Uint8Array, 'bytes are a Buffer or Uint8Array');
+    assert.deepEqual(Buffer.from(sheet.bytes), base.good.sheet);
+    assert.equal(sheet.width, 1536);
+    assert.equal(sheet.height, 1872);
+    assert.equal(sheet.dataUrl, undefined, 'no base64 data URL is built');
     const ghost = await pd.getSheet('nope');
     assert.equal(ghost.ok, false);
     assert.equal(ghost.reason, 'unknown pet');

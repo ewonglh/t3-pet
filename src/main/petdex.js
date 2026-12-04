@@ -249,7 +249,9 @@ function createPetdex(options) {
 
   // ---- one sheet, for the animated preview (held in memory only, never written here) ----------
   // The renderer asks by slug; we look the entry up in our own parsed catalogue, take the sheet path
-  // from it (never from the renderer), and return the bytes as a data URL to animate.
+  // from it (never from the renderer), and return the raw bytes to animate. A Buffer crosses IPC as a
+  // Uint8Array (structured clone), so the renderer wraps it in a Blob. No base64 step: a 2 MB sheet
+  // used to be a 2.7 MB string on the wire and had to be decoded again in the renderer.
   async function getSheet(slug) {
     if (!catalogue) { const r = await getCatalogue(); if (!r.ok) return { ok: false, reason: r.reason }; }
     const entry = catalogue.find((p) => p.slug === slug);
@@ -266,7 +268,7 @@ function createPetdex(options) {
       // in a single step rather than the whole sheet and then a copy (that copy is the Grid miss).
       const size = readImageSize(buf);
       return {
-        ok: true, dataUrl: 'data:' + mime + ';base64,' + buf.toString('base64'), mime,
+        ok: true, bytes: buf, mime,
         width: size ? size.width : 0, height: size ? size.height : 0,
       };
     } catch (e) { return { ok: false, reason: e.message === 'offline' ? 'offline' : e.message }; }
