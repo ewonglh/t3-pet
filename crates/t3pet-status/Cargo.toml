@@ -1,0 +1,16 @@
+[package]
+name = "t3pet-status"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Reads T3's state, read-only, behind one interface."
+
+[dependencies]
+t3pet-core = { workspace = true }
+serde = { workspace = true }
+rusqlite = { workspace = true }
+# The poll loop runs on a multi-threaded runtime; the query work stays off the render thread.
+tokio = { workspace = true }
+
+[lints]
+workspace = true

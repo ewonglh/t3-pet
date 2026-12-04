@@ -1,0 +1,17 @@
+[package]
+name = "t3pet-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Windows platform glue: cursor, tray and native windows."
+
+[dependencies]
+t3pet-core = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }
+tray-icon = { workspace = true }
+muda = { workspace = true }
+
+[lints]
+workspace = true

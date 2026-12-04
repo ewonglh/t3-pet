@@ -1,0 +1,24 @@
+[package]
+name = "t3pet-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The t3-pet desktop overlay."
+default-run = "t3pet-app"
+
+[[bin]]
+name = "t3pet-app"
+path = "src/main.rs"
+
+[dependencies]
+# Every crate is wired in here so the workspace builds as one binary crate graph. Later phases
+# put the status source, pet loader, Win32 glue and the card stack to work.
+t3pet-core = { workspace = true }
+t3pet-petdex = { workspace = true }
+t3pet-platform = { workspace = true }
+t3pet-status = { workspace = true }
+t3pet-ui = { workspace = true }
+rune = { workspace = true }
+
+[lints]
+workspace = true

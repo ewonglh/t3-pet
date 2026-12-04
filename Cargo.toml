@@ -1,0 +1,84 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/t3pet-core",
+    "crates/t3pet-status",
+    "crates/t3pet-petdex",
+    "crates/t3pet-platform",
+    "crates/t3pet-ui",
+    "crates/t3pet-app",
+]
+
+[workspace.package]
+version = "0.7.0-alpha.1"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+# Our crates.
+t3pet-core = { path = "crates/t3pet-core" }
+t3pet-petdex = { path = "crates/t3pet-petdex" }
+t3pet-platform = { path = "crates/t3pet-platform" }
+t3pet-status = { path = "crates/t3pet-status" }
+t3pet-ui = { path = "crates/t3pet-ui" }
+
+# Rune, pinned to a dev revision. `dev` is never rewritten; when bumping, read Rune's root
+# Cargo.toml and keep these and the [patch.crates-io] block below on the same rev.
+rune = { git = "https://github.com/anomalyco/rune", rev = "d28ca19dbe18a68c59c07209147791554e4b8064", features = ["windows-system-material"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "d28ca19dbe18a68c59c07209147791554e4b8064" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net"] }
+rusqlite = { version = "0.35", features = ["bundled"] }
+image = { version = "0.25", default-features = false, features = ["png", "webp"] }
+tray-icon = "0.28"
+muda = "0.22"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_System_Threading",
+    "Win32_Security_Cryptography",
+    "Win32_Graphics_Gdi",
+] }
+
+# Cargo does not inherit [patch.crates-io] from a dependency, so every patch Rune's root
+# Cargo.toml lists lives here too, at the same URL and rev. Patched crates are plain crates.io
+# releases plus Rune's own patch, and Cargo resolves them from the Rune repository itself.
+# Keep all nine: dropping one makes Cargo build a second, unpatched copy or warn that a patch
+# was not used.
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "d28ca19dbe18a68c59c07209147791554e4b8064" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "d28ca19dbe18a68c59c07209147791554e4b8064" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "d28ca19dbe18a68c59c07209147791554e4b8064" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "d28ca19dbe18a68c59c07209147791554e4b8064" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "d28ca19dbe18a68c59c07209147791554e4b8064" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "d28ca19dbe18a68c59c07209147791554e4b8064" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "d28ca19dbe18a68c59c07209147791554e4b8064" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "d28ca19dbe18a68c59c07209147791554e4b8064" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "d28ca19dbe18a68c59c07209147791554e4b8064" }
+
+# Phase 0 pins the crates later phases need: `tokio` for the status poll loop, `rusqlite` for T3's
+# database, `image` for pet sheets, `tray-icon` and `muda` for the tray menu, `windows-sys` for
+# Win32, and the shared crates under the binary. Cargo's newer `unused_dependencies` lint reports
+# each one until it is wired, so it is allowed here; drop the allowance as the phases land, and
+# remove any crate that turns out not to be needed.
+[workspace.lints.cargo]
+unused_dependencies = "allow"
+
+# Rune's profiles: full debug info made a single test build use 18-23 GB of RAM, so dev keeps
+# line tables only and dependencies carry no debug info; tests build optimised because
+# layout-heavy suites ran 10-20x slower unoptimised. `opt-level = 2`, not 1: rustc 1.99.1
+# miscompiles a safe `#[derive(PartialEq)]` at 1.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.test]
+opt-level = 2
+
+[profile.test.package."*"]
+opt-level = 2
