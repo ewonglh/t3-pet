@@ -108,10 +108,10 @@ impl Pet {
             return Err(PetError::MissingFile { path: spritesheet });
         }
         let gaze = manifest.gaze_path.as_ref().map(|name| dir.join(name));
-        if let Some(path) = &gaze {
-            if !path.is_file() {
-                return Err(PetError::MissingFile { path: path.clone() });
-            }
+        if let Some(path) = &gaze
+            && !path.is_file()
+        {
+            return Err(PetError::MissingFile { path: path.clone() });
         }
 
         Ok(Pet {
@@ -156,10 +156,10 @@ fn validate(manifest: &PetManifest) -> Result<(), PetError> {
             "must be relative to the pet folder",
         ));
     }
-    if let Some(gaze) = &manifest.gaze_path {
-        if Path::new(gaze).is_absolute() {
-            return Err(invalid("gazePath", "must be relative to the pet folder"));
-        }
+    if let Some(gaze) = &manifest.gaze_path
+        && Path::new(gaze).is_absolute()
+    {
+        return Err(invalid("gazePath", "must be relative to the pet folder"));
     }
     Ok(())
 }

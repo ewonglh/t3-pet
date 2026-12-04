@@ -162,7 +162,7 @@ fn write_marks(file: &Path, read: &mut Marks, dismissed: &mut Marks, now: u64) -
 pub struct CardStore {
     file: Option<PathBuf>,
     cap: usize,
-    now: Box<dyn FnMut() -> u64>,
+    now: Box<dyn FnMut() -> u64 + Send>,
     read: Marks,
     dismissed: Marks,
     cards: Vec<Card>,
@@ -185,7 +185,7 @@ impl CardStore {
     pub fn with_clock(
         file: Option<PathBuf>,
         cap: usize,
-        now: impl FnMut() -> u64 + 'static,
+        now: impl FnMut() -> u64 + Send + 'static,
     ) -> Self {
         let (read, dismissed) = match &file {
             Some(path) => read_marks_from(path),

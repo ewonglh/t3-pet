@@ -1,125 +1,359 @@
-//! t3-pet, rewritten on Rune.
+//! t3-pet on Rune: the pet lives in a transparent, non-activating overlay; a hidden windowless app
+//! owns the tray, the status poller, the cursor poll and the hover-scoped keys.
 //!
-//! Phase 0 smoke app: one frosted-glass card in a transparent, non-activating overlay. The card is
-//! a hit region, so the overlay takes the pointer exactly where the card is and passes clicks
-//! everywhere else through to whatever is behind it.
-//!
-//! Headless tooling works from the same binary, so a change can be checked without a desktop:
+//! Headless tooling renders the same overlay view without a desktop:
 //!
 //! ```sh
-//! cargo run -p t3pet-app -- --snap target/smoke.png --tree target/smoke.json
+//! cargo run -p t3pet-app -- --snap target/snaps/idle.png --tree target/snaps/idle.json
 //! ```
 //!
-//! Headless runs draw windows rather than overlays, so the capture shows the card inside the
-//! app's own window. A windowed run shows the same card in a Windows 11 overlay.
+//! `T3PET_SCENE` picks the scene (`idle`, `working`, `waiting`, `expanded-stack`, `context-menu`)
+//! and `T3PET_THEME` picks `dark` (default) or `light`.
 
 #![forbid(unsafe_code)]
+// A debug build keeps its console for the log lines; a release build is a desktop pet with no
+// console window behind it.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod backend;
+mod pet;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU8};
+use std::sync::mpsc;
 
 use rune::{
-    App, AppSpec, Color, Cx, El, KeyPolicy, OverlayInput, OverlayOptions, OverlayPlacement,
-    OverlaySpec, TextStyle, col, el, text, tok,
+    App, AppHandle, AppSpec, Cx, DisplayTarget, El, NativeDisplayId, OverlayHandle, OverlayInput,
+    OverlayLevel, OverlayOptions, OverlayPlacement, OverlaySpec, Shortcut, ShortcutId, Tx, el,
 };
+use t3pet_core::Keymap;
+use t3pet_core::cards::{CAP, CardStore};
+use t3pet_core::pet_model::{list_pets, pet_roots};
+use t3pet_core::settings::{self, ResolvedTheme};
+use t3pet_platform::{
+    SingleInstance, TrayHandle, cursor_pos, monitors, set_app_user_model_id, tray_icon_from_sheet,
+};
+use t3pet_status::{default_state_db, read_environment_id};
+use t3pet_ui::overlay::{self, OverlayEvent, OverlayViewState, compute_overlay_box};
 
-use t3pet_core::PetState;
+use backend::{BackendIn, KeyMsg};
+use pet::{Pet, apply_fps, load_chosen};
 
-/// The overlay's size in points.
-const OVERLAY_SIZE: (f32, f32) = (280.0, 104.0);
+const PIP_SHEET: &[u8] = include_bytes!("../../../assets/pets/pip/spritesheet.png");
 
-/// Where the overlay sits, in points from the primary display's top-left.
-const OVERLAY_AT: (f32, f32) = (120.0, 120.0);
-
-/// The label on the card, shown while the smoke app has nothing else to say.
-const LABEL: &str = "Pip ready";
-
-/// What the smoke app remembers between frames.
-struct Smoke {
-    state: PetState,
-    presses: u32,
+/// The windowless app's state: only what the global-key handlers need.
+pub struct Host {
+    pub overlay: Option<OverlayHandle<Pet>>,
+    app: Option<AppHandle<Host>>,
+    cards: Keymap,
+    test: Keymap,
+    stack_keys: Vec<ShortcutId>,
+    menu_keys: Vec<ShortcutId>,
+    test_keys: Vec<ShortcutId>,
 }
 
-fn init() -> Smoke {
-    Smoke {
-        state: PetState::Idle,
-        presses: 0,
+impl Host {
+    /// Bind or release one key scope. Runs on the app thread, where Rune registers at once.
+    pub fn apply_keys(&mut self, message: KeyMsg) {
+        let Some(app) = self.app.clone() else {
+            return;
+        };
+        match message {
+            KeyMsg::Stack(on) => {
+                release(&app, &mut self.stack_keys);
+                if on {
+                    for (action, accelerator) in self.cards.entries() {
+                        bind(&app, accelerator, action, &mut self.stack_keys);
+                    }
+                }
+            }
+            KeyMsg::Menu(on) => {
+                release(&app, &mut self.menu_keys);
+                if on {
+                    for (action, accelerator) in backend::MENU_KEYS {
+                        bind(&app, accelerator, action, &mut self.menu_keys);
+                    }
+                }
+            }
+            KeyMsg::Test(on) => {
+                release(&app, &mut self.test_keys);
+                if on {
+                    for (command, accelerator) in self.test.entries() {
+                        bind(
+                            &app,
+                            accelerator,
+                            &format!("test:{command}"),
+                            &mut self.test_keys,
+                        );
+                    }
+                }
+            }
+            KeyMsg::Stop => {}
+        }
     }
 }
 
-/// The card: a glass material, and a hit region so the overlay's regional input reaches it.
-fn card(s: &Smoke) -> El {
-    let count = match s.presses {
-        0 => String::new(),
-        1 => "1 press".to_owned(),
-        n => format!("{n} presses"),
+fn bind(app: &AppHandle<Host>, accelerator: &str, action: &str, ids: &mut Vec<ShortcutId>) {
+    let Ok(shortcut) = accelerator.parse::<Shortcut>() else {
+        eprintln!("t3-pet: could not use {accelerator} for {action}");
+        return;
     };
-    let subtitle = if count.is_empty() {
-        s.state.label().to_owned()
-    } else {
-        format!("{} · {count}", s.state.label())
+    let label = action.to_owned();
+    let handler = move |host: &mut Host, _: &mut Tx| {
+        let action = label.clone();
+        if let Some(overlay) = &host.overlay {
+            overlay.update(move |pet, _| pet.key_action(&action));
+        }
     };
-    t3pet_ui::tokens::glass_surface(
-        col().key("pip-card").px(18.0).py(14.0).gap(3.0),
-        &t3pet_ui::tokens::ThemeTokens::dark(),
-        18.0,
-        false,
-    )
-    .hit()
-    .on_press(|s: &mut Smoke| s.presses += 1)
-    .child(
-        text(LABEL)
-            .font(TextStyle::new(14.0, 600.0))
-            .color(Color::WHITE),
-    )
-    .child(
-        text(subtitle)
-            .font(TextStyle::new(12.0, 450.0))
-            .color(Color::WHITE.alpha(0.7)),
-    )
+    match app.register_shortcut(shortcut, handler) {
+        Ok(id) => ids.push(id),
+        Err(error) => eprintln!("t3-pet: could not register {accelerator} for {action} ({error})"),
+    }
 }
 
-/// The overlay's view. Its root draws no fill, so everything the card leaves clear stays
-/// transparent, and only the card takes the pointer.
-fn overlay_view(s: &Smoke, _: &mut Cx<Smoke>) -> El {
-    el().key("overlay-root")
-        .w_full()
-        .h_full()
-        .child(card(s).w_full().h_full())
+fn release(app: &AppHandle<Host>, ids: &mut Vec<ShortcutId>) {
+    for id in ids.drain(..) {
+        let _ = app.unregister_shortcut(id);
+    }
 }
 
-/// The app's own window, which headless `--snap` and `--tree` capture. A windowed run shows it as
-/// well, so a person can see something without T3 running.
-fn window_view(s: &Smoke, _: &mut Cx<Smoke>) -> El {
-    el().key("root")
-        .w_full()
-        .h_full()
-        .center()
-        .fill(tok::theme(true).bg)
-        .child(card(s).size(OVERLAY_SIZE.0 - 40.0, OVERLAY_SIZE.1 - 40.0))
+fn empty_host() -> Host {
+    Host {
+        overlay: None,
+        app: None,
+        cards: Keymap::default(),
+        test: Keymap::test_defaults(),
+        stack_keys: Vec::new(),
+        menu_keys: Vec::new(),
+        test_keys: Vec::new(),
+    }
 }
 
-fn spec() -> AppSpec<Smoke> {
-    AppSpec::new("t3-pet", OVERLAY_SIZE, init, window_view)
+fn host_view(_: &Host, _: &mut Cx<Host>) -> El {
+    el().key("root").w_full().h_full()
 }
+
+/// One headless scene.
+struct Snap {
+    vs: OverlayViewState,
+}
+
+fn snap_init() -> Snap {
+    Snap {
+        vs: overlay::demo_state("expanded-stack"),
+    }
+}
+
+fn snap_view(snap: &Snap, _: &mut Cx<Snap>) -> El {
+    overlay::view(&snap.vs, snap_sink)
+}
+
+fn snap_sink(_: &mut Snap, _: OverlayEvent) {}
 
 fn main() {
-    let mut app = App::new(spec());
-    // Headless tooling draws windows, not overlays, and an overlay needs a native window to sit
-    // above, so it is only registered for a windowed run.
-    if !rune::is_headless() {
-        let hit = app.overlay(
-            OverlaySpec::new("pip-overlay", OVERLAY_SIZE, overlay_view).options(OverlayOptions {
-                placement: Some(OverlayPlacement::Rect {
-                    x: OVERLAY_AT.0,
-                    y: OVERLAY_AT.1,
-                    width: OVERLAY_SIZE.0,
-                    height: OVERLAY_SIZE.1,
-                }),
-                input: OverlayInput::Regions,
-                keys: KeyPolicy::None,
-                ..Default::default()
-            }),
-            init(),
-        );
-        hit.show();
+    if rune::is_headless() {
+        headless();
+        return;
     }
+    windowed();
+}
+
+fn headless() {
+    let scene = std::env::var("T3PET_SCENE").unwrap_or_else(|_| "expanded-stack".to_owned());
+    let theme = match std::env::var("T3PET_THEME").as_deref() {
+        Ok("light") => ResolvedTheme::Light,
+        _ => ResolvedTheme::Dark,
+    };
+    let mut vs = overlay::demo_state_with_theme(&scene, theme);
+    let b = compute_overlay_box(&vs, vs.work.0, vs.work.1);
+    vs.viewport_origin = (b.x, b.y);
+    let size = (b.width.max(1.0), b.height.max(1.0));
+    let spec = AppSpec::new("t3-pet", size, snap_init, snap_view);
+    App::new(spec).init(move || Snap { vs }).run();
+}
+
+fn windowed() {
+    set_app_user_model_id("dev.t3.pet");
+
+    let data_dir = data_dir();
+    let _ = std::fs::create_dir_all(&data_dir);
+    let settings_path = data_dir.join("settings.json");
+    let cards_path = data_dir.join("cards.json");
+    let settings = settings::read_settings(&settings_path);
+
+    let displays = monitors();
+    if displays.is_empty() {
+        eprintln!("t3-pet: Windows reported no displays");
+        std::process::exit(1);
+    }
+    let display = cursor_pos()
+        .and_then(|(x, y)| {
+            displays.iter().position(|m| {
+                let b = m.bounds;
+                (x as f32) >= b.x
+                    && (y as f32) >= b.y
+                    && (x as f32) < b.x + b.width
+                    && (y as f32) < b.y + b.height
+            })
+        })
+        .unwrap_or(0);
+
+    let env_pet = std::env::var("T3PET_PET")
+        .ok()
+        .filter(|spec| !spec.is_empty());
+    let mut chosen = load_chosen(env_pet.as_deref().or(settings.pet.as_deref()));
+    apply_fps(&mut chosen.sprite, &chosen.name, chosen.builtin, &settings);
+    let chosen_key = chosen.key.take();
+    let pet_name = chosen.name;
+    let sprite = chosen.sprite;
+
+    let cards = CardStore::with_clock(Some(cards_path.clone()), CAP, || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+    });
+    let installed = list_pets(&pet_roots());
+    let env_id = read_environment_id();
+
+    let (backend_tx, backend_rx) = mpsc::channel::<BackendIn>();
+    let (key_tx, key_rx) = mpsc::channel::<KeyMsg>();
+    let (tick_tx, tick_rx) = mpsc::sync_channel::<()>(1);
+    let phase = Arc::new(AtomicU8::new(1));
+    let wake_at = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let stop = Arc::new(AtomicBool::new(false));
+    let pet = Pet::new(
+        sprite,
+        settings.clone(),
+        chosen_key,
+        pet_name,
+        cards,
+        settings_path,
+        installed,
+        env_id,
+        displays.clone(),
+        display,
+        backend_tx.clone(),
+        key_tx.clone(),
+        tick_tx.clone(),
+        phase.clone(),
+        wake_at.clone(),
+    );
+    let initial_box = pet.box_now();
+    let initial_tray = pet.tray_state();
+
+    let mut app = App::new(AppSpec::<Host>::new(
+        "t3-pet",
+        (1.0, 1.0),
+        empty_host,
+        host_view,
+    ));
+    let monitor_id = displays[display].id;
+    let overlay = app.overlay(
+        OverlaySpec::new(
+            "t3-pet",
+            (initial_box.width.max(1.0), initial_box.height.max(1.0)),
+            pet_view,
+        )
+        .options(OverlayOptions {
+            placement: Some(OverlayPlacement::Rect {
+                x: initial_box.x,
+                y: initial_box.y,
+                width: initial_box.width,
+                height: initial_box.height,
+            }),
+            display: DisplayTarget::Native(NativeDisplayId::Windows(monitor_id)),
+            level: OverlayLevel::AboveOverlays,
+            input: OverlayInput::Regions,
+            keys: rune::KeyPolicy::None,
+            ..Default::default()
+        }),
+        pet,
+    );
+
+    let host_handle = app.handle();
+    let app_for_pet = app.handle();
+    let pet_handle = overlay.clone();
+    overlay.update(move |pet, _| pet.attach(pet_handle.clone(), app_for_pet.clone()));
+
+    // A later launch pets the pet rather than starting a second copy.
+    let pet_it = overlay.clone();
+    let guard = SingleInstance::acquire(move || {
+        pet_it.update(|pet, _| pet.petit());
+    });
+    if guard.is_none() {
+        eprintln!("t3-pet: already running");
+        std::process::exit(0);
+    }
+
+    let (tray_tx, tray_rx) = mpsc::channel();
+    let tray = tray_icon_from_sheet(PIP_SHEET)
+        .and_then(|icon| TrayHandle::spawn(icon, initial_tray.clone(), tray_tx))
+        .map_err(|error| eprintln!("t3-pet: tray unavailable: {error}"))
+        .ok();
+
+    let tray_relay = backend::spawn_tray_relay(tray_rx, backend_tx.clone());
+    let backend = backend::spawn_backend(
+        overlay.clone(),
+        tray,
+        initial_tray,
+        default_state_db(),
+        settings.poll_ms as u64,
+        backend_rx,
+    );
+    let keys = backend::spawn_keys(host_handle, key_rx);
+    let cursor = backend::spawn_cursor(overlay.clone(), tick_rx, phase, wake_at, stop.clone());
+
+    overlay.show();
+    let host_app = app.handle();
+    app = app
+        .init(move || Host {
+            overlay: Some(overlay),
+            app: Some(host_app),
+            cards: settings.keys.clone(),
+            test: settings.test.clone(),
+            stack_keys: Vec::new(),
+            menu_keys: Vec::new(),
+            test_keys: Vec::new(),
+        })
+        .windowless()
+        .allow_unmodified_shortcuts();
     app.run();
+
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = tick_tx.try_send(());
+    let _ = key_tx.send(KeyMsg::Stop);
+    let _ = backend_tx.send(BackendIn::Stop);
+    let _ = keys.join();
+    let _ = cursor.join();
+    let _ = backend.join();
+    let _ = tray_relay.join();
+    drop(guard);
+}
+
+fn pet_view(pet: &Pet, _: &mut Cx<Pet>) -> El {
+    overlay::view(&pet.vs, on_event)
+}
+
+fn on_event(pet: &mut Pet, event: OverlayEvent) {
+    pet.on_event(event);
+}
+
+fn data_dir() -> PathBuf {
+    let home = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))
+        .unwrap_or_default();
+    home.join("t3-pet")
+}
+
+/// The test container imports the pure helpers without starting a pet.
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_data_folder_is_named_for_the_app() {
+        let dir = super::data_dir();
+        assert_eq!(dir.file_name().and_then(|n| n.to_str()), Some("t3-pet"));
+    }
 }

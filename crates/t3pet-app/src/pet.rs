@@ -1,0 +1,1090 @@
+//! The pet's whole run: simulation, shell state, cards, the right-click menu and the actions the
+//! tray, the menu and the global keys share. It lives in the overlay's runtime, so every change
+//! drawn is one sent to the overlay; the threads in `backend` only feed it.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::mpsc::{Sender, SyncSender};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rune::{AppHandle, DisplayTarget, NativeDisplayId, OverlayHandle, OverlayPlacement};
+use t3pet_core::cards::{self, CardStore, LiveCard, LiveState};
+use t3pet_core::pet_model::{self, ListedPet};
+use t3pet_core::physics::{self, ChangeReason, DisplayRect};
+use t3pet_core::settings::{self, DisplayMode, Settings};
+use t3pet_core::shell::{self, MenuAction, PetChoice, ShellEvent, ShellState, ShellView};
+use t3pet_core::thread_link::build_thread_link;
+use t3pet_core::{PetState, Point};
+use t3pet_platform::{
+    MonitorInfo, TrayCommand, TrayState, foreground_rect, lend_foreground, open_protocol_app,
+    open_url,
+};
+use t3pet_status::{SourceMode, StatusEvent};
+use t3pet_ui::overlay::{self, MenuState, OverlayEvent, OverlayViewState};
+use t3pet_ui::sprite::LoadedSprite;
+
+use crate::Host;
+use crate::backend::{BackendIn, KeyMsg};
+
+/// Forced done/error behave like the real thing for this long, then go idle.
+const FORCED_FLASH_MS: u64 = 6_000;
+/// The grace period that lets the pointer cross the gap between the pet and the pill.
+const LEAVE_MS: u64 = 350;
+/// How often the foreground window is read in Window display mode.
+const FOREGROUND_POLL_MS: u64 = 700;
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub struct Pet {
+    pub vs: OverlayViewState,
+    pub settings: Settings,
+    cards: CardStore,
+    live: Option<LiveCard>,
+    forced: Option<PetState>,
+    forced_until: Option<u64>,
+    source: SourceMode,
+    title: String,
+    env_id: Option<String>,
+    /// The display's index in `monitors`.
+    display: usize,
+    /// That display's work area in physical desktop pixels.
+    work: DisplayRect,
+    monitors: Vec<MonitorInfo>,
+    last_foreground_ms: u64,
+    settings_path: PathBuf,
+    chosen_key: Option<String>,
+    pet_name: String,
+    installed: Vec<ListedPet>,
+    front: usize,
+    swiping: bool,
+    over_pet: bool,
+    over_shell: bool,
+    leave_at: Option<u64>,
+    keys_on: bool,
+    cards_since: u64,
+    status_seen: bool,
+    app: Option<AppHandle<Host>>,
+    overlay: Option<OverlayHandle<Pet>>,
+    backend: Sender<BackendIn>,
+    keys: Sender<KeyMsg>,
+    tick: SyncSender<()>,
+    phase: Arc<AtomicU8>,
+    wake_at: Arc<std::sync::atomic::AtomicU64>,
+    last_box: Option<physics::ViewportBox>,
+    last_display: Option<usize>,
+    announced_test: bool,
+    quit: bool,
+}
+
+impl Pet {
+    #[allow(clippy::too_many_arguments)] // one start-up is one call's worth of context
+    pub fn new(
+        sprite: LoadedSprite,
+        settings: Settings,
+        chosen_key: Option<String>,
+        pet_name: String,
+        cards: CardStore,
+        settings_path: PathBuf,
+        installed: Vec<ListedPet>,
+        env_id: Option<String>,
+        monitors: Vec<MonitorInfo>,
+        display: usize,
+        backend: Sender<BackendIn>,
+        keys: Sender<KeyMsg>,
+        tick: SyncSender<()>,
+        phase: Arc<AtomicU8>,
+        wake_at: Arc<std::sync::atomic::AtomicU64>,
+    ) -> Self {
+        let now = now_ms();
+        let mut vs = OverlayViewState::new(sprite);
+        vs.sim.set_scale(settings.pet_scale.value());
+        vs.sim.set_gaze_radius(settings.gaze_radius as f32);
+        vs.sim.set_idle_delay(settings.idle_delay_ms);
+        vs.sim.set_gravity(settings.gravity, now as f64);
+        vs.sim.set_paused(!(settings.follow && settings.gravity));
+        vs.theme = t3pet_ui::tokens::ThemeTokens::for_theme(t3pet_core::settings::resolve_theme(
+            settings.theme,
+            t3pet_platform::system_uses_dark_theme(),
+        ));
+
+        let work = monitors
+            .get(display)
+            .map_or(DisplayRect::new(0, 0.0, 0.0, 1.0, 1.0), |m| m.work_area);
+        let scale = monitors.get(display).map_or(1.0, |m| m.scale) as f32;
+        let (w, h) = (work.width / scale, work.height / scale);
+        vs.work = (w, h);
+        vs.sim.set_bounds(w, h, ChangeReason::Switch, now as f64);
+        vs.sim.x = w * 0.72;
+        vs.sim.alt = (h * 0.55).min(420.0);
+
+        let mut pet = Self {
+            vs,
+            settings,
+            cards,
+            live: None,
+            forced: None,
+            forced_until: None,
+            source: SourceMode::Demo,
+            title: String::new(),
+            env_id,
+            display,
+            work,
+            monitors,
+            last_foreground_ms: 0,
+            settings_path,
+            chosen_key,
+            pet_name,
+            installed,
+            front: 0,
+            swiping: false,
+            over_pet: false,
+            over_shell: false,
+            leave_at: None,
+            keys_on: false,
+            cards_since: now,
+            status_seen: false,
+            app: None,
+            overlay: None,
+            backend,
+            keys,
+            tick,
+            phase,
+            wake_at,
+            last_box: None,
+            last_display: None,
+            announced_test: false,
+            quit: false,
+        };
+        pet.refresh_cards();
+        pet.prepare();
+        pet
+    }
+
+    /// Set once the overlay exists; the same handle is used to move and resize it.
+    pub fn attach(&mut self, overlay: OverlayHandle<Pet>, app: AppHandle<Host>) {
+        self.overlay = Some(overlay);
+        self.app = Some(app);
+    }
+
+    pub fn box_now(&self) -> physics::ViewportBox {
+        overlay::compute_overlay_box(&self.vs, self.vs.work.0, self.vs.work.1)
+    }
+
+    /// One frame's worth of simulation and layout. `dt_ms` is measured by the cursor thread.
+    pub fn tick(
+        &mut self,
+        now: u64,
+        dt_ms: f64,
+        cursor: Option<(i32, i32)>,
+        monitors: Vec<MonitorInfo>,
+    ) {
+        // The first frame runs in the live event loop, the first moment a shortcut can be bound.
+        if !self.announced_test {
+            self.announced_test = true;
+            if self.test_keys_on() {
+                let _ = self.keys.send(KeyMsg::Test(true));
+            }
+        }
+        self.monitors = monitors;
+        self.sync_display(cursor, now);
+        if let Some((x, y)) = cursor {
+            let (lx, ly) = self.local_point(x, y);
+            self.vs.sim.pointer_move(lx, ly, now as f64);
+        }
+        if let Some(until) = self.forced_until
+            && now >= until
+        {
+            self.forced = None;
+            self.forced_until = None;
+            self.send_tray();
+        }
+        self.vs.sim.step(dt_ms.clamp(0.0, 50.0), now as f64);
+        self.refresh_shell(now);
+        self.refresh_cards();
+        self.apply_status(now);
+        self.prepare();
+        self.sync_box();
+        let resting = self.vs.sim.is_resting() && self.vs.live.is_none() && !self.vs.menu.open;
+        let phase = if self.vs.sim.held {
+            2
+        } else if resting {
+            0
+        } else {
+            1
+        };
+        self.phase.store(phase, Ordering::Relaxed);
+        // When the pet's next frame is due: a long pause while resting, a frame interval while
+        // animating. The cursor thread waits for it instead of drawing at 30 Hz all the time.
+        let next = self.vs.sim.next_wake_ms().ceil().max(1.0) as u64;
+        self.wake_at.store(now + next, Ordering::Relaxed);
+    }
+
+    fn prepare(&mut self) {
+        self.vs.now_ms = now_ms();
+        self.vs.view = shell::shell_view(self.vs.shell, self.vs.sim.held);
+        self.vs.rest_dot = shell::rest_dot(
+            self.vs.live.as_ref().map(|l| l.state.as_str()),
+            self.vs.unread,
+        );
+        self.vs.prepare();
+    }
+
+    fn refresh_cards(&mut self) {
+        let old: Vec<String> = self.vs.deck().iter().map(|c| c.id().to_owned()).collect();
+        self.vs.live = match self.forced {
+            Some(PetState::Working) => Some(LiveCard {
+                state: LiveState::Working,
+                ..LiveCard::default()
+            }),
+            Some(PetState::Waiting) => Some(LiveCard {
+                state: LiveState::Waiting,
+                ..LiveCard::default()
+            }),
+            Some(_) => None,
+            None => self.live.clone(),
+        };
+        self.vs.cards = self.cards.view();
+        self.vs.unread = self.cards.unread_count();
+        let deck = self.vs.deck();
+        let new: Vec<String> = deck.iter().map(|c| c.id().to_owned()).collect();
+        self.front = cards::keep_front(&old, &new, self.front);
+        self.vs.front = self.front;
+    }
+
+    fn sync_box(&mut self) {
+        let b = overlay::compute_overlay_box(&self.vs, self.vs.work.0, self.vs.work.1);
+        self.vs.viewport_origin = (b.x, b.y);
+        let Some(overlay) = &self.overlay else {
+            return;
+        };
+        if self.last_display != Some(self.display)
+            && let Some(m) = self.monitors.get(self.display)
+        {
+            overlay.set_display(DisplayTarget::Native(NativeDisplayId::Windows(m.id)));
+            self.last_display = Some(self.display);
+        }
+        let changed = self
+            .last_box
+            .is_none_or(|old| !physics::rect_matches(old, b));
+        if !changed {
+            return;
+        }
+        let resized = self.last_box.is_none_or(|old| {
+            (old.width - b.width).abs() > 0.5 || (old.height - b.height).abs() > 0.5
+        });
+        self.last_box = Some(b);
+        overlay.set_placement(Some(OverlayPlacement::Rect {
+            x: b.x,
+            y: b.y,
+            width: b.width,
+            height: b.height,
+        }));
+        if resized {
+            overlay.resize((b.width, b.height));
+        }
+    }
+
+    // ---- display following ------------------------------------------------------------------
+
+    fn local_point(&self, x: i32, y: i32) -> (f32, f32) {
+        let scale = self.monitors.get(self.display).map_or(1.0, |m| m.scale) as f32;
+        (
+            (x as f32 - self.work.x) / scale,
+            (y as f32 - self.work.y) / scale,
+        )
+    }
+
+    fn display_rects(&self) -> Vec<DisplayRect> {
+        self.monitors
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                DisplayRect::new(
+                    i as u32,
+                    m.bounds.x,
+                    m.bounds.y,
+                    m.bounds.width,
+                    m.bounds.height,
+                )
+            })
+            .collect()
+    }
+
+    fn monitor_at(&self, x: f32, y: f32) -> Option<usize> {
+        physics::display_for_point(&self.display_rects(), Point::new(x, y)).map(|d| d.id as usize)
+    }
+
+    fn sync_display(&mut self, cursor: Option<(i32, i32)>, now: u64) {
+        if self.monitors.is_empty() {
+            return;
+        }
+        let held = self.vs.sim.held;
+        let target = if held {
+            cursor.and_then(|(x, y)| self.monitor_at(x as f32, y as f32))
+        } else {
+            match self.settings.display {
+                DisplayMode::Never => {
+                    // The display the pet is on; if it is gone, the pointer's display is the
+                    // nearest thing to where it was.
+                    (self.display < self.monitors.len())
+                        .then_some(self.display)
+                        .or_else(|| cursor.and_then(|(x, y)| self.monitor_at(x as f32, y as f32)))
+                }
+                DisplayMode::Cursor => {
+                    cursor.and_then(|(x, y)| self.monitor_at(x as f32, y as f32))
+                }
+                DisplayMode::Window => {
+                    if self.monitors.len() <= 1 || self.vs.sim.asleep {
+                        Some(self.display)
+                    } else if now.saturating_sub(self.last_foreground_ms) >= FOREGROUND_POLL_MS {
+                        self.last_foreground_ms = now;
+                        foreground_rect()
+                            .and_then(|rect| {
+                                physics::pick_display(&self.display_rects(), rect.bounds())
+                                    .map(|d| d.id as usize)
+                            })
+                            .or(Some(self.display))
+                    } else {
+                        None
+                    }
+                }
+            }
+        };
+        let Some(target) = target else { return };
+        if target >= self.monitors.len() {
+            return;
+        }
+        let Some(m) = self.monitors.get(target) else {
+            return;
+        };
+        if target == self.display && m.work_area == self.work {
+            return;
+        }
+        self.display = target;
+        self.work = m.work_area;
+        let scale = m.scale as f32;
+        let (w, h) = (m.work_area.width / scale, m.work_area.height / scale);
+        self.vs.work = (w, h);
+        let reason = if held {
+            ChangeReason::Carry
+        } else {
+            ChangeReason::Switch
+        };
+        self.vs.sim.set_bounds(w, h, reason, now as f64);
+        // A switched pet is dropped in near the pointer; a carried one keeps following it.
+        if let Some((x, y)) = cursor {
+            let (lx, ly) = self.local_point(x, y);
+            if reason == ChangeReason::Carry {
+                self.vs.sim.pointer_move(lx, ly, now as f64);
+            } else {
+                self.vs.sim.place_cursor(lx, ly);
+            }
+        }
+        self.send_tick();
+    }
+
+    // ---- the shell -------------------------------------------------------------------------
+
+    fn send_tick(&self) {
+        let _ = self.tick.try_send(());
+        self.phase.store(1, Ordering::Relaxed);
+    }
+
+    fn wake(&mut self) {
+        self.vs.shell = shell::next_state(self.vs.shell, ShellEvent::Wake);
+        self.send_tick();
+        self.sync_keys();
+    }
+
+    fn refresh_shell(&mut self, now: u64) {
+        if self.vs.sim.held {
+            self.leave_at = None;
+        } else if self.over_pet || self.over_shell {
+            self.leave_at = None;
+            if self.vs.shell == ShellState::Idle {
+                self.vs.shell = shell::next_state(self.vs.shell, ShellEvent::Enter);
+            }
+        } else if self.vs.shell == ShellState::Hovered {
+            let at = *self.leave_at.get_or_insert(now + LEAVE_MS);
+            if now >= at {
+                self.vs.shell = shell::next_state(self.vs.shell, ShellEvent::Leave);
+                self.leave_at = None;
+            }
+        }
+        self.sync_keys();
+    }
+
+    fn toggle_stack(&mut self) {
+        self.vs.shell = shell::next_state(self.vs.shell, ShellEvent::Toggle);
+        self.send_tick();
+        self.sync_keys();
+    }
+
+    fn sync_keys(&mut self) {
+        let on = self.vs.view == ShellView::Deck
+            && (self.over_pet || self.over_shell)
+            && !self.vs.sim.held
+            && !self.vs.menu.open;
+        if on == self.keys_on {
+            return;
+        }
+        self.keys_on = on;
+        self.vs.keys_active = on;
+        let _ = self.keys.send(KeyMsg::Stack(on));
+    }
+
+    // ---- status and tray -------------------------------------------------------------------
+
+    pub fn on_status(&mut self, event: StatusEvent) {
+        match event {
+            StatusEvent::Mode(mode) => {
+                self.source = mode;
+                self.send_tray();
+            }
+            StatusEvent::Activity(activity) => {
+                let previous = self.live.clone();
+                match activity {
+                    Some(activity) => {
+                        if !activity.title.is_empty() {
+                            self.title = activity.title.clone();
+                        }
+                        self.live = activity.live.clone();
+                    }
+                    None => self.live = None,
+                }
+                let fresh = self.status_seen
+                    && shell::live_started_waiting(previous.as_ref(), self.live.as_ref());
+                self.status_seen = true;
+                self.send_tray();
+                self.send_tick();
+                if fresh {
+                    self.front = 0;
+                    self.wake();
+                }
+            }
+            StatusEvent::RunCompleted(run) => {
+                if self.cards.add(&run) {
+                    let fresh = run.completed_at_ms > self.cards_since;
+                    self.refresh_cards();
+                    self.send_tray();
+                    if fresh {
+                        self.front = self
+                            .vs
+                            .deck()
+                            .iter()
+                            .position(|card| card.id() == run.run_id)
+                            .unwrap_or(0);
+                        self.wake();
+                    }
+                    self.send_tick();
+                }
+            }
+        }
+    }
+
+    pub fn on_tray(&mut self, command: TrayCommand) {
+        let now = now_ms();
+        match command {
+            TrayCommand::OpenSettings => open_settings(),
+            TrayCommand::ToggleFollow(on) => self.set_follow(on),
+            TrayCommand::ToggleGravity(on) => self.set_gravity(on, now),
+            TrayCommand::SetDisplay(mode) => {
+                self.settings.display = mode;
+                self.save_settings();
+                self.last_foreground_ms = 0;
+                self.send_tray();
+                self.send_tick();
+            }
+            TrayCommand::PetIt => {
+                self.vs.sim.pet_it(now as f64);
+                self.send_tick();
+            }
+            TrayCommand::MarkAllRead => self.mark_all_read(),
+            TrayCommand::GoToSleep => {
+                self.vs.sim.go_to_sleep(now as f64);
+                self.send_tick();
+            }
+            TrayCommand::ChoosePet(key) => self.choose_pet(key, now),
+            TrayCommand::ForceState(state) => {
+                self.forced = state.as_deref().and_then(parse_state);
+                self.forced_until = self
+                    .forced
+                    .filter(|s| matches!(s, PetState::Done | PetState::Error))
+                    .map(|_| now + FORCED_FLASH_MS);
+                self.send_tray();
+                self.send_tick();
+            }
+            TrayCommand::MenuOpening => {
+                self.installed = pet_model::list_pets(&pet_model::pet_roots());
+                self.send_tray();
+            }
+            TrayCommand::Quit => self.quit(),
+        }
+    }
+
+    /// The tray's whole readable state. The backend skips a rebuild when it is unchanged.
+    pub fn tray_state(&self) -> TrayState {
+        let state = self.effective_state();
+        let head = head_line(state, &self.title);
+        let source = if self.forced.is_some() {
+            if self.test_keys_on() {
+                "Forced state (Ctrl+Alt+0 for live)".to_owned()
+            } else {
+                "Forced state (choose Live T3 status to undo)".to_owned()
+            }
+        } else {
+            match self.source {
+                SourceMode::Live => "Live: reading T3 Code state".to_owned(),
+                SourceMode::Demo => "Demo mode: no T3 database found".to_owned(),
+                SourceMode::Error => "T3 database unreadable, retrying".to_owned(),
+            }
+        };
+        TrayState {
+            head,
+            source,
+            gravity: self.settings.gravity,
+            following: self.settings.follow,
+            display: self.settings.display,
+            unread_count: self.cards.unread_count() as u32,
+            installed_pets: self
+                .installed
+                .iter()
+                .map(|pet| (pet.key.clone(), pet.name.clone()))
+                .collect(),
+            chosen_pet_key: self.chosen_key.clone(),
+            forced_state: self.forced.map(|s| s.key().to_owned()),
+            test_keys_on: self.test_keys_on(),
+            test_key_labels: std::array::from_fn(|i| {
+                let (command, _) = settings::TEST_COMMANDS[i];
+                (
+                    command.to_owned(),
+                    settings::accelerator_label(self.settings.test.get(command).unwrap_or("")),
+                )
+            }),
+        }
+    }
+
+    fn test_keys_on(&self) -> bool {
+        self.settings.test_keys || std::env::var("T3PET_TEST_KEYS").is_ok_and(|v| v == "1")
+    }
+
+    fn effective_state(&self) -> PetState {
+        if let Some(forced) = self.forced {
+            return forced;
+        }
+        match self.live.as_ref().map(|l| l.state) {
+            Some(LiveState::Waiting) => PetState::Waiting,
+            Some(LiveState::Working) => PetState::Working,
+            None => PetState::Idle,
+        }
+    }
+
+    fn apply_status(&mut self, now: u64) {
+        let state = self.effective_state();
+        self.vs.sim.set_status(
+            state,
+            if self.title.is_empty() {
+                ""
+            } else {
+                &self.title
+            },
+            now as f64,
+        );
+        if state != PetState::Idle {
+            self.phase.store(1, Ordering::Relaxed);
+        }
+    }
+
+    fn send_tray(&self) {
+        let _ = self
+            .backend
+            .send(BackendIn::TrayState(Box::new(self.tray_state())));
+    }
+
+    // ---- settings and pets -----------------------------------------------------------------
+
+    fn save_settings(&self) {
+        if !settings::write_settings(&self.settings_path, &self.settings) {
+            eprintln!("t3-pet: could not save settings; the choice lasts until quit");
+        }
+    }
+
+    fn set_follow(&mut self, on: bool) {
+        self.settings.follow = on;
+        self.vs.sim.set_paused(!(on && self.settings.gravity));
+        self.save_settings();
+        self.send_tray();
+        self.send_tick();
+    }
+
+    fn set_gravity(&mut self, on: bool, now: u64) {
+        self.settings.gravity = on;
+        self.vs.sim.set_gravity(on, now as f64);
+        self.vs.sim.set_paused(!(self.settings.follow && on));
+        self.save_settings();
+        if self.vs.menu.open {
+            let (rows, sub) = self.menu_rows();
+            let selected = self.vs.menu.selected;
+            self.vs.menu =
+                MenuState::open_at(self.vs.menu.anchor.0, self.vs.menu.anchor.1, rows, sub);
+            self.vs.menu.selected = selected;
+        }
+        self.send_tray();
+        self.send_tick();
+    }
+
+    fn choose_pet(&mut self, key: Option<String>, now: u64) {
+        let chosen = load_chosen(key.as_deref());
+        if chosen.key == self.chosen_key && chosen.name == self.pet_name {
+            self.send_tray();
+            return;
+        }
+        self.vs.sprite = chosen.sprite;
+        apply_fps(
+            &mut self.vs.sprite,
+            &chosen.name,
+            chosen.builtin,
+            &self.settings,
+        );
+        self.vs.sim.set_sheet(Some(self.vs.sprite.metrics.clone()));
+        self.chosen_key = chosen.key;
+        self.pet_name = chosen.name;
+        self.settings.pet = self.chosen_key.clone();
+        self.save_settings();
+        self.vs.sim.pet_it(now as f64);
+        self.send_tray();
+        self.send_tick();
+    }
+
+    fn mark_all_read(&mut self) {
+        if self.cards.mark_all_read() {
+            self.refresh_cards();
+            self.send_tray();
+            self.send_tick();
+        }
+    }
+
+    pub fn petit(&mut self) {
+        self.vs.sim.pet_it(now_ms() as f64);
+        self.send_tick();
+    }
+
+    // ---- actions ---------------------------------------------------------------------------
+
+    fn open_app(&self) {
+        lend_foreground(0);
+        if let Err(error) = open_protocol_app(&scheme()) {
+            eprintln!("t3-pet: {error}");
+        }
+    }
+
+    fn open_thread(&self, thread: &str) -> bool {
+        let Some(environment) = self.env_id.as_deref() else {
+            eprintln!("t3-pet: no environment id, so no thread link");
+            return false;
+        };
+        let Some(link) = build_thread_link(&scheme(), environment, thread) else {
+            eprintln!("t3-pet: no usable thread link for {thread}");
+            return false;
+        };
+        lend_foreground(0);
+        if let Err(error) = open_url(&link) {
+            eprintln!("t3-pet: could not open the thread: {error}");
+            return false;
+        }
+        true
+    }
+
+    fn open_card(&mut self, run_id: &str) {
+        let Some(card) = self.cards.get(run_id) else {
+            return;
+        };
+        let thread = card.thread_id.clone();
+        if self.open_thread(&thread) && self.cards.mark_read(run_id) {
+            self.refresh_cards();
+            self.send_tray();
+            self.send_tick();
+        }
+    }
+
+    fn open_live(&self) {
+        if let Some(live) = &self.live
+            && let Some(thread) = &live.thread_id
+        {
+            self.open_thread(thread);
+        }
+    }
+
+    fn dismiss_card(&mut self, run_id: &str) {
+        if self.cards.dismiss(run_id) {
+            self.refresh_cards();
+            self.send_tray();
+            self.send_tick();
+        }
+    }
+
+    fn step_card(&mut self, delta: i32) {
+        self.front = cards::step_index(self.front, delta, self.vs.deck().len());
+        self.send_tick();
+    }
+
+    fn quit(&mut self) {
+        if self.quit {
+            return;
+        }
+        self.quit = true;
+        let _ = self.backend.send(BackendIn::Stop);
+        if let Some(app) = &self.app {
+            app.quit();
+        }
+    }
+
+    // ---- the menu --------------------------------------------------------------------------
+
+    fn menu_rows(&self) -> (Vec<shell::MenuRow>, Vec<shell::MenuRow>) {
+        let pets: Vec<PetChoice> = self
+            .installed
+            .iter()
+            .map(|pet| PetChoice {
+                key: Some(pet.key.clone()),
+                name: pet.name.clone(),
+            })
+            .collect();
+        MenuState::build(
+            self.settings.follow,
+            self.settings.gravity,
+            self.cards.unread_count() as u32,
+            &pets,
+            self.chosen_key.as_deref(),
+        )
+    }
+
+    fn open_menu(&mut self, x: f32, y: f32) {
+        let (rows, sub) = self.menu_rows();
+        self.vs.menu = MenuState::open_at(x, y, rows, sub);
+        let _ = self.keys.send(KeyMsg::Stack(false));
+        self.keys_on = false;
+        self.vs.keys_active = false;
+        let _ = self.keys.send(KeyMsg::Menu(true));
+        self.send_tick();
+    }
+
+    fn close_menu(&mut self) {
+        self.vs.menu.open = false;
+        let _ = self.keys.send(KeyMsg::Menu(false));
+        self.send_tick();
+        self.sync_keys();
+    }
+
+    /// Menu keyboard navigation, from the shortcuts bound only while the menu is open.
+    pub fn menu_key(&mut self, key: &str) {
+        if !self.vs.menu.open {
+            return;
+        }
+        match key {
+            "escape" => {
+                if self.vs.menu.submenu {
+                    self.vs.menu.submenu = false;
+                } else {
+                    self.close_menu();
+                }
+            }
+            "enter" => {
+                let (rows, selected) = if self.vs.menu.submenu {
+                    (&self.vs.menu.sub_rows, self.vs.menu.sub_selected)
+                } else {
+                    (&self.vs.menu.rows, self.vs.menu.selected)
+                };
+                let Some(row) = rows.get(selected.max(0) as usize).cloned() else {
+                    return;
+                };
+                if row.sep {
+                    return;
+                }
+                if row.id.as_deref() == Some("pet-menu") {
+                    self.vs.menu.submenu = true;
+                    return;
+                }
+                if let Some(action) = shell::menu_action(&row) {
+                    self.close_menu();
+                    self.run_menu_action(&action);
+                }
+            }
+            "up" | "down" => {
+                let up = key == "up";
+                if self.vs.menu.submenu && !self.vs.menu.sub_rows.is_empty() {
+                    let count = self.vs.menu.sub_rows.len() as isize;
+                    self.vs.menu.sub_selected =
+                        (self.vs.menu.sub_selected + if up { -1 } else { 1 }).rem_euclid(count);
+                } else {
+                    let count = self.vs.menu.rows.len() as isize;
+                    if count > 0 {
+                        self.vs.menu.selected =
+                            (self.vs.menu.selected + if up { -1 } else { 1 }).rem_euclid(count);
+                    }
+                }
+            }
+            _ => {}
+        }
+        self.send_tick();
+    }
+
+    fn run_menu_action(&mut self, action: &MenuAction) {
+        match action.id.as_str() {
+            "open-app" => self.open_app(),
+            "mark-all-read" => self.mark_all_read(),
+            "pet" => self.petit(),
+            "follow" => self.set_follow(!self.settings.follow),
+            "gravity" => self.set_gravity(!self.settings.gravity, now_ms()),
+            "settings" => open_settings(),
+            "quit" => self.quit(),
+            id if id.starts_with("pet:") => self.choose_pet(action.pet_key.clone(), now_ms()),
+            _ => {}
+        }
+    }
+
+    // ---- the global keys -------------------------------------------------------------------
+
+    /// One action from the hover-scoped card keys, the menu's keys or the test keys.
+    pub fn key_action(&mut self, action: &str) {
+        if let Some(menu) = action.strip_prefix("menu:") {
+            self.menu_key(menu);
+            return;
+        }
+        if let Some(test) = action.strip_prefix("test:") {
+            self.on_tray(TrayCommand::ForceState(
+                (test != "live").then(|| test.to_owned()),
+            ));
+            return;
+        }
+        if !self.keys_on {
+            return;
+        }
+        match action {
+            "prev" => self.step_card(-1),
+            "next" => self.step_card(1),
+            _ => {
+                let front = self.vs.deck().get(self.front).cloned();
+                match cards::key_effect(action, front.as_ref()) {
+                    Some(cards::KeyEffect::Live) => self.open_live(),
+                    Some(cards::KeyEffect::Open) => {
+                        if let Some(card) = front.as_ref().map(|c| c.id().to_owned()) {
+                            self.open_card(&card);
+                        }
+                    }
+                    Some(cards::KeyEffect::Settle) => {
+                        if let Some(card) = front.as_ref().map(|c| c.id().to_owned()) {
+                            self.dismiss_card(&card);
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+    }
+
+    // ---- the overlay's events ---------------------------------------------------------------
+
+    pub fn on_event(&mut self, event: OverlayEvent) {
+        let now = now_ms();
+        match event {
+            OverlayEvent::PetPointerDown => {
+                // Rune's press carries no point; the pet is what was pressed, so put the cursor on
+                // it before asking whether the press landed (a click within one 4 Hz asleep tick).
+                let b = self.vs.sim.pet_box(true);
+                self.vs
+                    .sim
+                    .pointer_move((b.l + b.r) / 2.0, (b.t + b.b) / 2.0, now as f64);
+                self.vs.sim.pointer_down(now as f64);
+                self.send_tick();
+            }
+            OverlayEvent::PetPointerMove(x, y) => {
+                self.vs.sim.pointer_move(x, y, now as f64);
+                self.send_tick();
+            }
+            OverlayEvent::PetPointerUp => {
+                self.vs.sim.pointer_up(now as f64);
+                self.send_tick();
+            }
+            OverlayEvent::PetRightClick(x, y) => self.open_menu(x, y),
+            OverlayEvent::PetHover(on) => {
+                self.over_pet = on;
+                self.refresh_shell(now);
+                self.send_tick();
+            }
+            OverlayEvent::ShellHover(on) => {
+                self.over_shell = on;
+                self.refresh_shell(now);
+                self.send_tick();
+            }
+            OverlayEvent::OpenT3App => self.open_app(),
+            OverlayEvent::ToggleStack => self.toggle_stack(),
+            OverlayEvent::OpenSettings => open_settings(),
+            OverlayEvent::OpenCard(id) => self.open_card(&id),
+            OverlayEvent::OpenLive => self.open_live(),
+            OverlayEvent::DismissCard(id) => self.dismiss_card(&id),
+            OverlayEvent::StepCard(delta) => self.step_card(delta),
+            OverlayEvent::BringCardToFront(index) => {
+                self.front = index;
+                self.send_tick();
+            }
+            OverlayEvent::SwipeStart => {
+                self.swiping = true;
+                self.vs.swipe_x = 0.0;
+            }
+            OverlayEvent::SwipeMove(dx) => {
+                if self.swiping {
+                    self.vs.swipe_x = dx;
+                    self.send_tick();
+                }
+            }
+            OverlayEvent::SwipeEnd(dx) => {
+                self.swiping = false;
+                if dx.abs() >= cards::SWIPE_DISMISS_PX
+                    && let Some(card) = self.vs.deck().get(self.front).map(|c| c.id().to_owned())
+                    && !card.is_empty()
+                    && card != cards::LIVE_ID
+                {
+                    self.dismiss_card(&card);
+                }
+                self.vs.swipe_x = 0.0;
+                self.send_tick();
+            }
+            OverlayEvent::MenuPick(action) => {
+                self.close_menu();
+                self.run_menu_action(&action);
+            }
+            OverlayEvent::MenuHover(index) => {
+                if index >= self.vs.menu.rows.len() {
+                    self.vs.menu.sub_selected = (index - self.vs.menu.rows.len()) as isize;
+                } else {
+                    self.vs.menu.selected = index as isize;
+                    self.vs.menu.submenu = self.vs.menu.rows[index]
+                        .id
+                        .as_deref()
+                        .is_some_and(|id| id == "pet-menu");
+                }
+                self.send_tick();
+            }
+            OverlayEvent::MenuSubmenu(open) => {
+                self.vs.menu.submenu = open;
+                self.send_tick();
+            }
+            OverlayEvent::MenuClose => self.close_menu(),
+        }
+    }
+}
+
+fn head_line(state: PetState, title: &str) -> String {
+    let label = if state == PetState::Waiting {
+        "Waiting on you"
+    } else {
+        state.label()
+    };
+    let mut head = format!("T3: {label}");
+    if !title.is_empty() && state != PetState::Idle {
+        head.push_str(&format!(" — {title}"));
+    }
+    head
+}
+
+fn parse_state(key: &str) -> Option<PetState> {
+    Some(match key {
+        "idle" => PetState::Idle,
+        "working" => PetState::Working,
+        "waiting" => PetState::Waiting,
+        "done" => PetState::Done,
+        "error" => PetState::Error,
+        _ => return None,
+    })
+}
+
+fn scheme() -> String {
+    std::env::var("T3PET_SCHEME").unwrap_or_else(|_| "t3code".to_owned())
+}
+
+fn open_settings() {
+    // shortcut: Settings window lands in Phase 4; currently logs and keeps running.
+    eprintln!("t3-pet: Settings window lands in Phase 4; keeping the pet running");
+}
+
+/// One pet load's result: the sprite, the menu key (None for Pip or a folder path) and its name.
+pub struct Chosen {
+    pub sprite: LoadedSprite,
+    pub key: Option<String>,
+    pub name: String,
+    pub builtin: bool,
+}
+
+pub fn load_chosen(spec: Option<&str>) -> Chosen {
+    if let Some(spec) = spec {
+        match pet_model::resolve_pet(spec, &pet_model::pet_roots()) {
+            Ok(pet) => {
+                let sheet = pet.bytes.as_deref().unwrap_or_default();
+                let gaze = pet.gaze.as_ref().and_then(|g| g.bytes.as_deref());
+                match LoadedSprite::load(sheet, gaze, b"{}") {
+                    Ok(mut sprite) => {
+                        if sprite.metrics.fps.len() == pet.fps.len() {
+                            sprite.metrics.fps = pet.fps;
+                        }
+                        return Chosen {
+                            sprite,
+                            key: pet_model::valid_pet_key(spec).then(|| spec.to_owned()),
+                            name: pet.name,
+                            builtin: false,
+                        };
+                    }
+                    Err(error) => eprintln!("t3-pet: pet \"{spec}\" not used: {error}; using Pip"),
+                }
+            }
+            Err(error) => eprintln!("t3-pet: pet \"{spec}\" not used: {error}; using Pip"),
+        }
+    }
+    Chosen {
+        sprite: LoadedSprite::pip(),
+        key: None,
+        name: "Pip".to_owned(),
+        builtin: true,
+    }
+}
+
+/// The saved frame rate for this pet, applied to every row.
+pub fn apply_fps(sprite: &mut LoadedSprite, name: &str, builtin: bool, saved: &Settings) {
+    let key = settings::fps_key_for((!builtin).then_some(name));
+    let fps = settings::pet_fps_for(&saved.pet_fps, &key).map(i64::from);
+    let rows = sprite.metrics.fps.len();
+    sprite.metrics.fps = pet_model::override_fps(Some(&sprite.metrics.fps), rows, fps);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forced_states_parse_and_unknown_ones_fall_back_to_live() {
+        assert_eq!(parse_state("waiting"), Some(PetState::Waiting));
+        assert_eq!(parse_state("done"), Some(PetState::Done));
+        assert_eq!(parse_state("live"), None);
+        assert_eq!(parse_state("nonsense"), None);
+    }
+
+    #[test]
+    fn the_tray_head_names_the_state_and_its_thread() {
+        assert_eq!(head_line(PetState::Idle, "ignored"), "T3: Idle");
+        assert_eq!(
+            head_line(PetState::Waiting, "Port the poller"),
+            "T3: Waiting on you — Port the poller"
+        );
+        assert_eq!(
+            head_line(PetState::Working, ""),
+            "T3: Working",
+            "no title, no dash"
+        );
+    }
+}

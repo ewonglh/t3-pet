@@ -451,7 +451,7 @@ pub fn view<S: 'static>(v: &OverlayViewState, on: Sink<S>) -> El {
     if v.view != ShellView::None {
         children.push(pill(v, &layout, t, on));
         if v.view == ShellView::Deck {
-            children.push(deck(v, &layout, t, on));
+            children.extend(deck(v, &layout, t, on));
         }
     }
     if v.menu.open {
@@ -625,16 +625,19 @@ fn separator(t: &ThemeTokens, at: usize) -> El {
         .fill(t.pill_divider)
 }
 
+/// The deck's hit rect, cards and chips, all direct children of the window root. Keeping them
+/// siblings, rather than nesting absolute cards under an absolute deck, is what places them
+/// identically in a window and in an overlay.
 fn deck<S: 'static>(
     v: &OverlayViewState,
     layout: &ShellLayout,
     t: &ThemeTokens,
     on: Sink<S>,
-) -> El {
+) -> Vec<El> {
     let cards = v.deck();
     let front = v.front_index();
-    let origin = v.viewport_origin;
     let below = layout.placement.side == Side::Below;
+    let rect = layout.deck_rect();
 
     // Back to front, so each peeking edge is painted under the card in front of it.
     let mut order: Vec<usize> = (0..cards.len()).collect();
@@ -646,45 +649,40 @@ fn deck<S: 'static>(
         std::cmp::Reverse(depth)
     });
 
-    let mut children = Vec::with_capacity(order.len());
+    let mut out = Vec::with_capacity(order.len() + 2);
+    out.push(
+        put(el().key("deck"), rect.x, rect.y, v.viewport_origin)
+            .size(CARD_WIDTH, DECK_HEIGHT)
+            .hit()
+            .role("list")
+            .label("Completed threads")
+            .on_wheel::<S>(move |state, wheel: WheelEvent, _| {
+                if wheel.dy == 0.0 {
+                    return false;
+                }
+                on(
+                    state,
+                    OverlayEvent::StepCard(if wheel.dy > 0.0 { 1 } else { -1 }),
+                );
+                true
+            })
+            .on_hover_change::<S>(move |state, inside, _| {
+                on(state, OverlayEvent::ShellHover(inside))
+            }),
+    );
     for i in order {
-        let level = cards::depth(i, front);
-        let depth = match level {
+        let depth = match cards::depth(i, front) {
             cards::DeckLevel::Front(d) => d as usize,
             cards::DeckLevel::Passed | cards::DeckLevel::Far => continue,
         };
-        children.push(deck_card(
-            v, &cards[i], i, depth, front, layout, t, below, origin, on,
+        out.push(deck_card(
+            v, &cards[i], i, depth, front, layout, t, below, on,
         ));
     }
-
-    let mut deck = put(
-        el().key("deck"),
-        layout.deck_rect().x,
-        layout.deck_rect().y,
-        origin,
-    )
-    .size(CARD_WIDTH, DECK_HEIGHT)
-    .hit()
-    .role("list")
-    .label("Completed threads")
-    .on_wheel::<S>(move |state, wheel: WheelEvent, _| {
-        if wheel.dy == 0.0 {
-            return false;
-        }
-        on(
-            state,
-            OverlayEvent::StepCard(if wheel.dy > 0.0 { 1 } else { -1 }),
-        );
-        true
-    })
-    .on_hover_change::<S>(move |state, inside, _| on(state, OverlayEvent::ShellHover(inside)))
-    .children(children);
-
     if cards.len() >= 2 {
-        deck = deck.child(chips(v, layout, t, cards.len(), front, on));
+        out.push(chips(v, layout, t, cards.len(), front, on));
     }
-    deck
+    out
 }
 
 #[allow(clippy::too_many_arguments)] // one card's placement is one call's worth of context
@@ -697,7 +695,6 @@ fn deck_card<S: 'static>(
     layout: &ShellLayout,
     t: &ThemeTokens,
     below: bool,
-    origin: (f32, f32),
     on: Sink<S>,
 ) -> El {
     let deck = layout.deck_rect();
@@ -708,18 +705,29 @@ fn deck_card<S: 'static>(
         deck.y + deck.height - CARD_HEIGHT - offset
     };
     let swipe = if index == front { v.swipe_x } else { 0.0 };
-    let card_el = put(el().key(format!("card-{}", card.id())), deck.x, top, origin)
-        .size(CARD_WIDTH, CARD_HEIGHT)
-        .offset(swipe, 0.0)
-        .scale(1.0 - depth as f32 * STACK_STEP_SCALE)
-        .origin(0.5, if below { 0.0 } else { 1.0 })
-        .opacity(1.0 - depth as f32 * STACK_STEP_FADE);
+    let card_el = put(
+        el().key(format!("card-{}", card.id())),
+        deck.x,
+        top,
+        v.viewport_origin,
+    )
+    .size(CARD_WIDTH, CARD_HEIGHT)
+    .offset(swipe, 0.0)
+    .scale(1.0 - depth as f32 * STACK_STEP_SCALE)
+    .origin(0.5, if below { 0.0 } else { 1.0 })
+    .opacity(1.0 - depth as f32 * STACK_STEP_FADE);
 
     if depth > 0 {
         // A peeking card shows only its glass edge; pressing it brings it to the front.
-        return glass_surface(card_el, t, RADIUS_CARD, false)
-            .hit()
-            .on_press_tx::<S>(move |state, _| on(state, OverlayEvent::BringCardToFront(index)));
+        return wheel_step(
+            glass_surface(card_el, t, RADIUS_CARD, false)
+                .hit()
+                .on_press_tx::<S>(move |state, _| on(state, OverlayEvent::BringCardToFront(index)))
+                .on_hover_change::<S>(move |state, inside, _| {
+                    on(state, OverlayEvent::ShellHover(inside))
+                }),
+            on,
+        );
     }
 
     let id = card.id().to_owned();
@@ -767,7 +775,28 @@ fn deck_card<S: 'static>(
             surface
         }
     };
-    surface.child(card_body(v, card, t))
+    wheel_step(
+        surface
+            .on_hover_change::<S>(move |state, inside, _| {
+                on(state, OverlayEvent::ShellHover(inside))
+            })
+            .child(card_body(v, card, t)),
+        on,
+    )
+}
+
+/// The deck's wheel navigation, shared by every element that the pointer can rest on there.
+fn wheel_step<S: 'static>(el: El, on: Sink<S>) -> El {
+    el.on_wheel::<S>(move |state, wheel: WheelEvent, _| {
+        if wheel.dy == 0.0 {
+            return false;
+        }
+        on(
+            state,
+            OverlayEvent::StepCard(if wheel.dy > 0.0 { 1 } else { -1 }),
+        );
+        true
+    })
 }
 
 fn card_body(v: &OverlayViewState, card: &DeckCard, t: &ThemeTokens) -> El {
@@ -957,6 +986,7 @@ fn chips<S: 'static>(
     put(col(), rect.x, rect.y, v.viewport_origin)
         .size(rect.width, rect.height)
         .items_center()
+        .on_hover_change::<S>(move |state, inside, _| on(state, OverlayEvent::ShellHover(inside)))
         .gap(4.0)
         .role("group")
         .label("Browse completed threads")
@@ -1102,7 +1132,13 @@ fn menu_rows<S: 'static>(
 
 /// A fixed sample state for each UI scene, so Phase 3B can snapshot the overlay headlessly.
 pub fn demo_state(scene: &str) -> OverlayViewState {
+    demo_state_with_theme(scene, ResolvedTheme::Dark)
+}
+
+/// [`demo_state`] in the requested theme, for light and dark snapshots.
+pub fn demo_state_with_theme(scene: &str, theme: ResolvedTheme) -> OverlayViewState {
     let mut state = OverlayViewState::new(LoadedSprite::pip());
+    state.theme = ThemeTokens::for_theme(theme);
     state.now_ms = 1_700_000_000_000;
     state.sim.cursor = t3pet_core::physics::Cursor {
         x: 300.0,
@@ -1289,10 +1325,19 @@ mod tests {
         assert!((pill_rect[0] - (pill.x - ox)).abs() < 0.5);
         assert!((pill_rect[1] - (pill.y - oy)).abs() < 0.5);
 
-        assert!(
-            rect_of(&rt, "card-run-1")[3] > 0.0,
-            "the front card is laid out"
-        );
+        let card = rect_of(&rt, "card-run-1");
+        assert!(card[3] > 0.0, "the front card is laid out");
+        // The card is a sibling of the deck, so it sits on the deck rather than one deck-origin
+        // below it (the bug a live overlay showed but a headless window, with the deck at the
+        // top of its box, hid).
+        let below = layout.placement.side == Side::Below;
+        let expected_y = if below {
+            deck_rect[1]
+        } else {
+            deck_rect[1] + deck_rect[3] - CARD_HEIGHT
+        };
+        assert!((card[0] - deck_rect[0]).abs() < 0.5, "card x {card:?}");
+        assert!((card[1] - expected_y).abs() < 0.5, "card y {card:?}");
     }
 
     #[test]
