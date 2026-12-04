@@ -697,11 +697,10 @@ impl Pet {
     // ---- actions ---------------------------------------------------------------------------
 
     fn open_app(&self) {
-        // The foreground hand-off must happen on the UI thread, while it still owns the focus
-        // state; the shell call it enables can block for a second and belongs on its own thread.
         lend_foreground(0);
-        let scheme = scheme();
-        spawn_open(move || open_protocol_app(&scheme));
+        if let Err(error) = open_protocol_app(&scheme()) {
+            eprintln!("t3-pet: {error}");
+        }
     }
 
     fn open_thread(&mut self, thread: &str) -> bool {
@@ -717,7 +716,10 @@ impl Pet {
             return false;
         };
         lend_foreground(0);
-        spawn_open(move || open_url(&link));
+        if let Err(error) = open_url(&link) {
+            eprintln!("t3-pet: could not open the thread: {error}");
+            return false;
+        }
         true
     }
 
@@ -1035,21 +1037,6 @@ fn parse_state(key: &str) -> Option<PetState> {
 
 fn scheme() -> String {
     std::env::var("T3PET_SCHEME").unwrap_or_else(|_| "t3code".to_owned())
-}
-
-/// Hands a shell hand-off to its own thread, so the overlay frame never waits on the shell, the
-/// registry or a slow T3 Code start-up.
-fn spawn_open(open: impl FnOnce() -> Result<(), String> + Send + 'static) {
-    let spawned = std::thread::Builder::new()
-        .name("t3pet-open".to_owned())
-        .spawn(move || {
-            if let Err(error) = open() {
-                eprintln!("t3-pet: {error}");
-            }
-        });
-    if let Err(error) = spawned {
-        eprintln!("t3-pet: could not start the opener: {error}");
-    }
 }
 
 /// Whether the simulation itself is moving fast enough that only a 60 Hz tick looks right.

@@ -9,12 +9,9 @@ use std::process::Command;
 use std::ptr;
 
 use t3pet_core::DisplayRect;
-use windows_sys::Win32::Foundation::{ERROR_SUCCESS, GetLastError, HWND, POINT, RECT};
+use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
-};
-use windows_sys::Win32::System::Com::{
-    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
 };
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, REG_VALUE_TYPE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
@@ -25,8 +22,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
 };
 use windows_sys::Win32::UI::Shell::{
-    ASSOCF_IS_PROTOCOL, ASSOCSTR_EXECUTABLE, AssocQueryStringW, SEE_MASK_NOASYNC,
-    SHELLEXECUTEINFOW, SetCurrentProcessExplicitAppUserModelID, ShellExecuteExW,
+    ASSOCF_IS_PROTOCOL, ASSOCSTR_EXECUTABLE, AssocQueryStringW,
+    SetCurrentProcessExplicitAppUserModelID, ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, GetCursorPos, GetForegroundWindow, GetWindowRect, IsIconic,
@@ -175,72 +172,32 @@ pub fn lend_foreground(hwnd: isize) {
     }
 }
 
-/// Holds a single-threaded COM apartment for its lifetime, the mode the shell's protocol hand-off
-/// needs. Only an apartment this guard actually entered is left on drop: a thread already in
-/// another mode must not be unbalanced by `CoUninitialize`.
-struct ComStaGuard {
-    initialised: bool,
-}
-
-impl ComStaGuard {
-    fn enter() -> Self {
-        // SAFETY: a null reserved pointer is allowed, and the flag pair is the documented STA
-        // combination. The return value says whether this call entered the apartment.
-        let hr = unsafe {
-            CoInitializeEx(
-                ptr::null(),
-                (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
-            )
-        };
-        Self {
-            initialised: hr >= 0,
-        }
-    }
-}
-
-impl Drop for ComStaGuard {
-    fn drop(&mut self) {
-        if self.initialised {
-            // SAFETY: balances the successful `CoInitializeEx` in `enter` on this same thread.
-            unsafe {
-                CoUninitialize();
-            }
-        }
-    }
-}
-
 /// Opens a URL with whatever Windows has registered for it.
 pub fn open_url(url: &str) -> Result<(), String> {
     // A blank target is not a link; the shell would open the working directory instead.
-    if url.is_empty() {
+    if url.trim().is_empty() {
         return Err("no URL to open".to_owned());
     }
-    // The opener thread is short-lived: without an STA the shell cannot run its protocol
-    // hand-off, and without `SEE_MASK_NOASYNC` it may post the activation back to a thread that
-    // has already exited.
-    let _com = ComStaGuard::enter();
     let url = crate::wide(url);
     let open = crate::wide("open");
-    let mut info = SHELLEXECUTEINFOW {
-        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOASYNC,
-        lpVerb: open.as_ptr(),
-        lpFile: url.as_ptr(),
-        nShow: SW_SHOWNORMAL,
-        ..SHELLEXECUTEINFOW::default()
+    // SAFETY: both strings are live, NUL-terminated locals for the call; `ShellExecuteW` copies
+    // what it needs.
+    let result = unsafe {
+        ShellExecuteW(
+            ptr::null_mut(),
+            open.as_ptr(),
+            url.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            SW_SHOWNORMAL,
+        )
     };
-    // SAFETY: `info` is a live struct whose strings outlive the call; `ShellExecuteExW` fills it
-    // and copies what it needs before returning.
-    let ok = unsafe { ShellExecuteExW(&mut info) };
-    if ok != 0 {
-        return Ok(());
+    // ShellExecuteW reports values above 32 as success and anything else as an error code.
+    if result as isize > 32 {
+        Ok(())
+    } else {
+        Err(format!("ShellExecuteW returned {}", result as isize))
     }
-    // SAFETY: `GetLastError` only reads the calling thread's last error.
-    let error = unsafe { GetLastError() };
-    Err(format!(
-        "ShellExecuteExW failed ({error}, hInstApp {})",
-        info.hInstApp as isize
-    ))
 }
 
 /// Starts the app registered for `<scheme>://` with no arguments, so a running copy reveals itself
@@ -484,25 +441,8 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_thread_can_enter_and_leave_the_sta() {
-        let joined = std::thread::spawn(|| {
-            let guard = ComStaGuard::enter();
-            assert!(
-                guard.initialised,
-                "COM refused a fresh thread its apartment"
-            );
-            drop(guard); // CoUninitialize must balance the successful enter.
-            ComStaGuard::enter().initialised
-        })
-        .join();
-        assert!(
-            matches!(joined, Ok(true)),
-            "a second enter on the same thread"
-        );
-    }
-
-    #[test]
     fn an_empty_url_is_an_error() {
         assert!(open_url("").is_err());
+        assert!(open_url("   ").is_err());
     }
 }
