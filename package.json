@@ -1,6 +1,6 @@
 {
   "name": "t3-pet",
-  "version": "0.6.1",
+  "version": "0.6.3",
   "private": true,
   "description": "A pixel-art T3 Code desktop pet that follows your cursor and shows your agents' status.",
   "repository": "github:ewonglh/t3-pet",
@@ -50,6 +50,7 @@
       "allowToChangeInstallationDirectory": true,
       "perMachine": false,
       "deleteAppDataOnUninstall": false,
+      "createDesktopShortcut": false,
       "artifactName": "${productName}-Setup-${version}.${ext}"
     },
     "publish": { "provider": "github", "owner": "ewonglh", "repo": "t3-pet" }

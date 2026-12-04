@@ -1,6 +1,8 @@
-// T3 desktop pet: one transparent, click-through, always-on-top window over the work area of
-// the display the cursor is on. The renderer draws and animates the pet; this process feeds it
-// the cursor position and T3 Code's status, and owns the tray menu and the demo hotkeys.
+// T3 desktop pet: one transparent, click-through, always-on-top window that covers only the pet and
+// its open UI and moves with it (#189). The renderer lays everything out in the work area of the
+// display the pet is on and sends the box around what is visible each frame; this process puts the
+// window there. It feeds the renderer the cursor position and T3 Code's status, and owns the tray
+// menu and the demo hotkeys.
 'use strict';
 const path = require('node:path');
 const { app, BrowserWindow, screen, ipcMain, Tray, Menu, globalShortcut, shell, nativeTheme, safeStorage, net } = require('electron');
@@ -10,7 +12,7 @@ const theme = require('./shared/theme');
 const { readEnvironmentId } = require('./status/environment');
 const { trayImage } = require('./main/icon');
 const { buildThreadLink } = require('./main/thread-link');
-const { resolvePet, listPets, loadDefaultPet, removePet } = require('./main/pets');
+const { resolvePet, listPets, loadDefaultPet, removePet, petRoots } = require('./main/pets');
 const petChoice = require('./shared/pet-choice');
 const petRemove = require('./shared/pet-remove');
 const { readSettings, writeSettings, SECTIONS, POLL_CHOICES, GAZE_MIN, GAZE_MAX, BUILTIN_FPS_KEY, FPS_MIN, FPS_MAX, fpsKeyFor, readPetFps, petFpsFor, migratePetFps, IDLE_DELAY_MIN, IDLE_DELAY_MAX, IDLE_DELAY_STEP, readIdleDelay, PET_SCALE_MIN, PET_SCALE_MAX, PET_SCALE_STEP, readPetScale, FOLLOW_UP_CHOICES, readFollowUp, readBrowseKind } = require('./main/settings');
@@ -20,10 +22,13 @@ const { createLiveService } = require('./main/live-service');
 const { createCardStore } = require('./main/cards');
 const { createMenuActions } = require('./main/menu');
 const { createPetdex } = require('./main/petdex');
-const { foregroundRect } = require('./main/foreground-window');
+const { foregroundRect, stopForegroundHelper } = require('./main/foreground-window');
 const { createUpdater } = require('./main/updater');
 const updateState = require('./shared/update-state');
 const displayFollow = require('./shared/display-follow');
+const carry = require('./shared/carry');
+const { oneLine: thoughtLine } = require('./shared/thought');
+const viewport = require('./shared/viewport');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -46,11 +51,13 @@ let lastCursor = { x: NaN, y: NaN };
 let asleep = false;
 let following = false; // follow the cursor: off by default, remembered in settings.json
 let displayFollowMode = 'never'; // #62: 'cursor', 'window' or 'never'; 'never' is the default (#140)
+let held = false; // #178/#189: the pet is in hand (a drag), so the window follows the pointer's display
 let live = null; // status from the DB, or null when there is none
 let livePhase = 'off'; // the live socket: 'off' | 'connecting' | 'connected' | 'failed' (#23)
 let forced = null; // status forced by a hotkey / tray
 let forcedTimer = null;
 let lastSent = '';
+let lastTraySent = ''; // the status as the tray sees it (thought dropped), to skip needless rebuilds
 let cursorTimer = null;
 let menuOpen = false; // the overlay's right-click menu owns the pointer and the keyboard while up
 let updater = null; // automatic updates (#169): electron-updater behind src/main/updater.js
@@ -60,12 +67,20 @@ function send(channel, data) {
 }
 
 // ---- window -------------------------------------------------------------------------------
+// The window is only as big as what the pet is drawing, and moves with it (#189). It starts hidden,
+// as a 1x1 rectangle at the work area's top-left corner: the renderer measures its content in
+// work-area coordinates on the assumption that a DOM rect at the window's origin is the work area's
+// origin, and that only holds when the window is at (work area + box) with box 0. The renderer's
+// first box (applied by applyBox) then sizes and shows it, so there is no full-screen flash.
+function startRect() {
+  return { x: Math.round(workArea.x), y: Math.round(workArea.y), width: 1, height: 1 };
+}
 function createWindow() {
   const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   displayId = d.id;
   workArea = { ...d.workArea };
   win = new BrowserWindow({
-    ...workArea,
+    ...startRect(),
     transparent: true,
     backgroundColor: '#00000000',
     frame: false,
@@ -93,23 +108,65 @@ function createWindow() {
   win.setIgnoreMouseEvents(true, { forward: true });
   if (process.platform === 'darwin') win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-  win.once('ready-to-show', () => win.showInactive());
+  // The window is not shown until the renderer's first box is applied (applyBox), so there is no
+  // empty window and no full-screen flash at start-up (#189).
   win.on('closed', () => { win = null; replyFocus = false; });
   win.on('blur', releaseReplyFocus); // focus went elsewhere: the follow-up bar closes and the window is given back (#137)
-  win.webContents.on('render-process-gone', () => { ready = false; if (win) { replyFocus = false; win.setFocusable(false); win.setIgnoreMouseEvents(true, { forward: true }); win.reload(); } });
+  // A dead renderer cannot be holding the pet (#178): forget any drag. The window is hidden until
+  // the reloaded renderer applies its first box, rather than showing a stale tile of the old pet.
+  win.webContents.on('render-process-gone', () => {
+    ready = false; held = false;
+    appliedBox = null; windowShown = false;
+    if (win) { replyFocus = false; win.setFocusable(false); win.setIgnoreMouseEvents(true, { forward: true }); win.hide(); win.reload(); }
+  });
 }
 
-function sendDisplay(reason) {
-  send('display', { width: workArea.width, height: workArea.height, reason });
+// ---- the window's box (#189) ----------------------------------------------------------------
+// The window is a viewport onto the work area: the renderer keeps every position in work-area
+// coordinates and wraps its content in one element moved by -box.x, -box.y, so this process only
+// has to put the window at the work area's origin plus the box. One IPC message per frame whose box
+// changed, in screen DIP. Everything here is called from the renderer's frame loop, so a burst of
+// messages is applied in order and the last one wins; a frame that repeats an earlier box is skipped.
+let windowShown = false;
+let appliedBox = null; // the last box applied, in screen DIP
+
+// Put the window where the renderer says. The renderer sends whole DIP; an unchanged rectangle is
+// skipped. Windows reports a rectangle back that can be 1 DIP off in size at a fractional scale
+// (125% rounds the window's edges to whole device pixels): that is rounding, and retrying cannot fix
+// it, so it counts as applied (viewport.matches). A real mismatch is asked for once more, as the
+// prototype did. A box with no size is ignored, so a bad message can never make the window vanish.
+function applyBox(rect) {
+  if (!win || win.isDestroyed() || !rect) return;
+  const want = { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) };
+  if (!Number.isFinite(want.x) || !Number.isFinite(want.y) || !(want.width >= 1) || !(want.height >= 1)) return;
+  const same = appliedBox && want.x === appliedBox.x && want.y === appliedBox.y && want.width === appliedBox.width && want.height === appliedBox.height;
+  if (same) return;
+  win.setBounds(want);
+  if (!viewport.matches(want, win.getBounds())) win.setBounds(want);
+  appliedBox = want;
+  // The first box is the first thing drawn: show the window on it. Show inactive, so the overlay
+  // keeps the focus it has: it only takes the keyboard for the menu or the follow-up bar (§137).
+  if (!windowShown) { windowShown = true; win.showInactive(); }
+}
+
+// The pet's layout lives in one work area's coordinates (§ the renderer's root is in DIP from its
+// top-left corner). A display change sends the new work area's size and screen origin — the renderer
+// needs the origin to turn its box into screen DIP — and the pointer rebased into it, so the pet is
+// placed at once even when the pointer itself did not move.
+function sendDisplay(reason, cursor) {
+  send('display', { x: workArea.x, y: workArea.y, width: workArea.width, height: workArea.height, reason, cursor });
 }
 
 // Keep the window on the display it should follow (#62): the cursor, the active window, or never
-// (stay where it is). The window is always sized to exactly one display's work area, so the pet and
-// the pill are never split across displays. `target` is a screen point or rect to follow; for
-// 'window' the caller supplies the foreground window's rect (or null when it cannot be read, which
-// leaves the pet on its current display).
+// (stay where it is). The pet's layout is in the work area of one display, so a move to another
+// display rebases the pet into the new work area and the next frame's box carries the window there
+// (§ #178, #189). `target` is a screen point or rect to follow; for 'window' the caller supplies the
+// foreground window's rect (or null when it cannot be read, which leaves the pet on its display).
 function syncToDisplay(rect, point, reason) {
-  const d = rect ? displayFollow.pickDisplay(screen.getAllDisplays(), rect) : screen.getDisplayNearestPoint(point);
+  const displays = screen.getAllDisplays();
+  // A carried pet (#178): the display the pointer is on, so a drag follows it across a seam.
+  const d = held && point ? carry.displayForPoint(displays, point)
+    : rect ? displayFollow.pickDisplay(displays, rect) : screen.getDisplayNearestPoint(point);
   if (!d) return;
   const wa = d.workArea;
   const changed = d.id !== displayId;
@@ -117,18 +174,37 @@ function syncToDisplay(rect, point, reason) {
   if (!changed && !resized) return;
   displayId = d.id;
   workArea = { ...wa };
-  win.setBounds(workArea);
-  sendDisplay(changed ? 'switch' : reason || 'resize');
+  // The pointer in the new work area, sent with the size. A carried pet follows it (pointer), any
+  // other move only rebases it (placeCursor), which is why the reason matters. The next poll sends a
+  // carried pet's pointer again even if it did not move, so a drag keeps up across the seam.
+  const p = screen.getCursorScreenPoint();
+  lastCursor = carry.rebase(p, workArea);
+  // The renderer rebases the pet into the new work area (under the pointer for a carry, dropped in
+  // for a switch) and the next frame's box moves the window. Nothing is hidden in between, and the
+  // window is never resized to the work area: Windows moves it across the seam.
+  sendDisplay(carry.reason({ held, changed, fallback: reason }), lastCursor);
+  if (held) lastCursor = { x: NaN, y: NaN };
 }
 
 // The cursor brings the pet to its display; the active-window mode asks the foreground window's
-// display instead, at most every ACTIVE_POLL_MS so a PowerShell launch does not run 30 times a
-// second. 'never' does not move the window at all, except to keep it a valid size when the display
-// it is on changes its work area.
+// display instead, at most every ACTIVE_POLL_MS. 'never' does not move the window at all, except to
+// keep it a valid size when the display it is on changes its work area.
+//
+// The read is a line to a long-lived PowerShell helper (#156), so it costs about a millisecond. It is
+// still skipped while the pet sleeps and when there is only one display, where the answer cannot
+// change which display the pet is on. A read refused because one is already in flight is not counted
+// as this poll: the next cursor tick tries again.
 const ACTIVE_POLL_MS = 700;
 let activeAt = 0;
 let activeRect = null; // the last read foreground rect, or null
+function activeReadWanted() {
+  return displayFollowMode === 'window' && process.platform === 'win32' && !asleep && screen.getAllDisplays().length > 1;
+}
 function syncDisplay(point, reason) {
+  // A carried pet (#178) follows the pointer's display in every mode, so a drag can cross screens.
+  // The foreground window is not read while it is in hand, so a drag cannot launch the PowerShell
+  // helper on every cursor tick.
+  if (held) { syncToDisplay(null, point, reason); return; }
   if (displayFollowMode === 'never') {
     // Stay on the display it is on. If that display is gone (unplugged), pick the nearest remaining
     // one from the window's last rect, so the pet is never left on a display that no longer exists.
@@ -138,12 +214,12 @@ function syncDisplay(point, reason) {
     return;
   }
   if (displayFollowMode === 'window' && process.platform === 'win32') {
-    if (Date.now() - activeAt >= ACTIVE_POLL_MS) {
-      activeAt = Date.now();
-      foregroundRect((line) => {
+    if (activeReadWanted() && Date.now() - activeAt >= ACTIVE_POLL_MS) {
+      const asked = foregroundRect((line) => {
         activeRect = displayFollow.parseRect(line);
-        if (activeRect && displayFollowMode === 'window') syncToDisplay(activeRect, null, 'window');
+        if (activeRect && displayFollowMode === 'window' && !held) syncToDisplay(activeRect, null, 'window');
       });
+      if (asked) activeAt = Date.now();
     }
     if (activeRect) syncToDisplay(activeRect, null, reason);
     return;
@@ -151,7 +227,19 @@ function syncDisplay(point, reason) {
   syncToDisplay(null, point, reason);
 }
 
-// Poll the cursor: ~30 Hz while awake, 4 Hz while the pet sleeps. Only send when it moved.
+// The pet is in hand (#178). The poll speeds up at once, so a drag that starts from a sleeping pet
+// is followed at 30 Hz, and the window goes to the pointer's display (syncDisplay).
+function setHeld(on) {
+  on = !!on;
+  if (on === held) return;
+  held = on;
+  if (held && cursorTimer) { clearTimeout(cursorTimer); pollCursor(); }
+}
+
+// Poll the cursor: ~30 Hz while awake, 4 Hz while the pet sleeps, and 60 Hz while it is in hand
+// (#178), the overlay's drag frame rate, so a held pet keeps up with the pointer and a seam is
+// noticed within a frame. Only send when it moved.
+const HELD_POLL_MS = 16;
 function pollCursor() {
   cursorTimer = null;
   if (!win || win.isDestroyed()) return;
@@ -162,7 +250,7 @@ function pollCursor() {
     lastCursor = { x, y };
     send('cursor', lastCursor);
   }
-  cursorTimer = setTimeout(pollCursor, asleep ? 250 : 33);
+  cursorTimer = setTimeout(pollCursor, held ? HELD_POLL_MS : asleep ? 250 : 33);
 }
 
 // ---- status -------------------------------------------------------------------------------
@@ -188,12 +276,17 @@ function threadForToken(token) { return tokenThreads.get(String(token)) || null;
 // The live card: the thread working or waiting on you. `threads` holds a token for every thread
 // running or waiting, so the renderer can hide their older completed cards. A forced working or
 // waiting state has no thread, so its card has no title, opens nothing and hides nothing.
+// `thought` (#195) is the agent's latest thought cut to one short line, only while the setting is on
+// and the run has a fresh reasoning step; the renderer shows it in place of "Working…".
 function liveCard() {
   if (forced) return forced.state === 'working' || forced.state === 'waiting' ? { state: forced.state, title: '', thread: null, more: 0, threads: [] } : null;
   const l = live && live.live;
   if (!l) return null;
   const threads = (l.threadIds || []).map(tokenFor).filter(Boolean);
-  return { state: l.state, title: l.title || '', thread: tokenFor(l.threadId), more: l.more || 0, subagents: l.subagents || 0, threads };
+  const card = { state: l.state, title: l.title || '', thread: tokenFor(l.threadId), more: l.more || 0, subagents: l.subagents || 0, threads };
+  const thought = settings.showThought !== false && typeof l.thought === 'string' ? thoughtLine(l.thought) : '';
+  if (thought) card.thought = thought;
+  return card;
 }
 
 // What the renderer sees of the status: no thread ids. `canCommand` (#25) is true only while the
@@ -213,8 +306,20 @@ function pushStatus() {
   if (k !== lastSent) {
     lastSent = k;
     send('status', s);
-    updateTray();
+    // The tray shows the state and title, not the card's thought, so a change in the thought alone
+    // must not rebuild the whole menu (#195): a thought changes about every 10 s per live run. Every
+    // other change still does, since it is compared with the thought taken out.
+    const t = trayK(s);
+    if (t !== lastTraySent) { lastTraySent = t; updateTray(); }
   }
+}
+
+// The status as the tray sees it: the live card's thought is not on the menu or in the tooltip, so
+// it is dropped before comparing, letting a thought-only change skip the tray rebuild.
+function trayK(s) {
+  if (!s.live || s.live.thought === undefined) return JSON.stringify(s);
+  const { thought, ...live } = s.live;
+  return JSON.stringify({ ...s, live });
 }
 
 function demoTitle() {
@@ -594,26 +699,28 @@ function choosePet(key) {
   if (settingsWin) settingsWin.sendState(); // the picker and frame-rate slider follow the new pet
 }
 
-// Remove an installed Petdex pet (#164). The window names the pet key; the folder is found again in
-// ~/.petdex/pets and checked there (removePet), never taken as a path from the renderer. The chosen
-// pet goes back to Pip first, so the overlay is never left drawing a folder that no longer exists,
-// then its saved frame rate is cleared unless another installed pet shares the name (#130), and the
-// lists rescan. Returns { ok, key, pets, pet } or { ok: false, reason }, so the row can say what
-// happened.
+// Remove an installed pet (#164, #165). The window names the pet key; the folder is found again in
+// the source folder the app listed it from and checked there (removePet), never taken as a source or
+// a path from the renderer. For a Codex pet that folder is ~/.codex/pets, which Codex uses too, so
+// the pet leaves Codex as well; the dialog says so. The chosen pet goes back to Pip first, so the
+// overlay is never left drawing a folder that no longer exists, then its saved frame rate is cleared
+// unless another installed pet shares the name (#130), and the lists rescan. Returns
+// { ok, key, pets, pet } or { ok: false, reason }, so the row can say what happened.
 function removeInstalledPet(key) {
   if (typeof key !== 'string') return { ok: false, reason: 'No pet chosen.' };
-  // Only a Petdex pet may go (#164): a Codex pet is Codex's folder. The list is the record of where
-  // each pet came from, and a pet that does not load is not listed, so it is refused too. A folder
-  // added since the last rescan is picked up with one rescan rather than refused.
+  // Both Petdex and Codex pets may go (#165). The list is the record of where each pet came from, and
+  // its `source` is what picks the folder; a pet that does not load is not listed, so it is refused
+  // too. A folder added since the last rescan is picked up with one rescan rather than refused.
   let doomed = installedPets.find((p) => p.key === key) || null;
   if (!doomed) { installedPets = listPets(); doomed = installedPets.find((p) => p.key === key) || null; }
-  if (!doomed || doomed.source !== 'petdex') return { ok: false, reason: 'Only pets in the Petdex folder can be removed.' };
+  if (!doomed) return { ok: false, reason: 'That pet is not installed.' };
+  if (doomed.source !== 'petdex' && doomed.source !== 'codex') return { ok: false, reason: 'That pet has no known folder.' };
   // Plan before deleting: whose name it was, and whether it was in use.
   const fpsKey = fpsKeyFor(doomed.name);
   const otherFpsKeys = installedPets.filter((p) => p.key !== key).map((p) => fpsKeyFor(p.name));
   const plan = petRemove.planRemoval({ current: chosenKey, key, fpsKey, otherFpsKeys, petFps: settings.petFps });
   if (plan.switchToPip) choosePet(null); // Pip, the built-in pet, before the folder goes
-  const res = removePet(key);
+  const res = removePet(key, petRoots(), { source: doomed.source });
   if (!res.ok) {
     if (plan.switchToPip) choosePet(key); // the folder is still there: put the pet back
     return { ok: false, reason: res.reason };
@@ -678,7 +785,8 @@ function setDisplayFollow(mode) {
   settings = { ...settings, display: m };
   saveSettings('display to follow');
   activeAt = 0; activeRect = null;
-  if (win) syncDisplay(screen.getCursorScreenPoint(), 'switch');
+  if (m !== 'window') stopForegroundHelper(); // #156: no powershell.exe left behind by the mode
+  if (win) syncDisplay(screen.getCursorScreenPoint(), held ? 'carry' : 'switch');
   updateTray();
   if (settingsWin) settingsWin.sendState();
 }
@@ -707,6 +815,7 @@ function settingsState() {
     followUp: settings.followUp,
     browseView: settings.browseView,
     browseKind: settings.browseKind,
+    showThought: settings.showThought !== false,
     pollChoices: POLL_CHOICES,
     gazeRange: [GAZE_MIN, GAZE_MAX],
     section: settings.section,
@@ -819,6 +928,13 @@ function updateSettings(patch) {
   // is remembered the same way; only the four offered values count.
   if (patch.browseView === 'list' || patch.browseView === 'grid') next.browseView = patch.browseView;
   if ('browseKind' in patch) next.browseKind = readBrowseKind(patch.browseKind);
+  // The live card's thought (#195) applies at once: the next status push carries it or drops it.
+  // Only a boolean counts, so a stray value leaves the setting as it is.
+  let thoughtChanged = false;
+  if ('showThought' in patch && typeof patch.showThought === 'boolean' && patch.showThought !== next.showThought) {
+    next.showThought = patch.showThought;
+    thoughtChanged = true;
+  }
   // The theme (#19) applies at once, to both windows, without a restart.
   if ('theme' in patch && theme.CHOICES.includes(patch.theme) && patch.theme !== next.theme) {
     next.theme = patch.theme;
@@ -846,13 +962,15 @@ function updateSettings(patch) {
   if (displayChanged) setDisplayFollow(next.display);
   if (retheme) pushTheme();
   if (rebind) rebindKeys(); else updateTray();
+  if (thoughtChanged) { lastSent = ''; pushStatus(); } // resend the status so the card changes at once
   return settingsState();
 }
 
 // A pet tile's picture: Pip, and installed pets for their spritesheet frame, read through the same
 // loader the overlay uses. Failure gives no picture, and the tile falls back to a plain block.
-// `removable` (#164): only a pet in ~/.petdex/pets shows Remove; a Codex pet belongs to Codex, and
-// Pip is built in.
+// `removable` (#164, #165): a Petdex or Codex pet shows Remove, and the dialog says which folder goes
+// (a Codex pet is also removed from Codex, which uses ~/.codex/pets). Pip is built in, so it never
+// shows Remove.
 function petTiles() {
   const pip = loadDefaultPet();
   const pipFps = Math.max(FPS_MIN, Math.min(FPS_MAX, Math.round((pip && pip.ok && pip.fps && pip.fps[0]) || DEFAULT_FPS)));
@@ -861,7 +979,7 @@ function petTiles() {
     const loaded = resolvePet(p.key);
     const defaultFps = Math.max(FPS_MIN, Math.min(FPS_MAX, Math.round((loaded && loaded.ok && loaded.fps && loaded.fps[0]) || DEFAULT_FPS)));
     tiles.push({ key: p.key, name: p.name, dataUrl: petPicture(loaded), defaultFps, fpsKey: fpsKeyFor(p.name),
-      source: p.source, removable: p.source === 'petdex' });
+      source: p.source, removable: (p.source === 'petdex' || p.source === 'codex') });
   }
   return tiles;
 }
@@ -1054,11 +1172,26 @@ ipcMain.on('asleep', (_e, v) => {
   asleep = !!v;
   if (!asleep && cursorTimer) { clearTimeout(cursorTimer); pollCursor(); }
 });
+// A carried pet (#178): true from pick-up to release, so the window follows the pointer's display
+// while it is dragged. The renderer sends false on every way a drag can end, and this process also
+// clears it when the renderer reloads or goes away.
+ipcMain.on('pet-held', (e, on) => {
+  if (!win || e.sender !== win.webContents) return;
+  setHeld(on === true);
+});
+// The renderer's every-frame box: the window's rectangle in screen DIP (#189), one message for a
+// frame whose box changed. Whole DIP is applied here, and a repeat is skipped.
+ipcMain.on('box', (e, rect) => {
+  if (!win || e.sender !== win.webContents || !rect) return;
+  applyBox(rect);
+});
 ipcMain.on('ready', (e) => {
   if (!win || e.sender !== win.webContents) return;
   ready = true;
+  held = false; // a reloaded renderer has dropped any drag it was in
   if (replyFocus) setReplyFocus(false); // a reloaded renderer starts with no bar up
   lastSent = '';
+  lastTraySent = '';
   lastCursor = { x: NaN, y: NaN };
   sendDisplay('init');
   send('paused', !following);
@@ -1156,7 +1289,7 @@ app.whenReady().then(() => {
     updater.start();
   }
 
-  const resync = () => { if (win) syncDisplay(screen.getCursorScreenPoint(), 'resize'); };
+  const resync = () => { if (win) syncDisplay(screen.getCursorScreenPoint(), held ? 'carry' : 'resize'); };
   screen.on('display-metrics-changed', resync);
   screen.on('display-added', resync);
   screen.on('display-removed', resync);
@@ -1171,6 +1304,7 @@ app.whenReady().then(() => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  stopForegroundHelper(); // #156: end the helper's stdin, so it exits rather than lingering
   if (t3) t3.stop();
   if (updater) updater.stop();
 });

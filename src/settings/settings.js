@@ -6,7 +6,7 @@
   'use strict';
   const api = window.settingsAPI;
   const root = document.documentElement;
-  const state = { section: 'general', theme: 'auto', gravity: false, display: 'never', petFps: {}, update: null };
+  const state = { section: 'general', theme: 'auto', gravity: false, display: 'never', petFps: {}, update: null, showThought: true };
   let browse = null; // the Petdex Browse tab, built the first time it is opened (#163)
 
   const $ = (id) => document.getElementById(id);
@@ -208,6 +208,7 @@
       // is greyed with a short hint, and the saved follow value is left as it is.
       renderFollowEnabled(state.gravity);
     }
+    if ('showThought' in next) setThought(next.showThought !== false);
     if ('display' in next) renderDisplay(next.display);
     if ('followUp' in next) renderFollowUp(next.followUp);
     if ('pairing' in next) renderPairing(next.pairing);
@@ -297,6 +298,18 @@
   }
   $('follow').addEventListener('click', () => setFollow(!state.follow));
   // Enter and Space on a role="switch" go through click, so only the click handler is needed.
+
+  // The live card's thought (#195), in the Cards pane. On shows the agent's latest line in place of
+  // "Working…"; off keeps the plain status word. Applies at once (the main process resends the
+  // status), so there is nothing to restart.
+  function setThought(on) {
+    state.showThought = !!on;
+    $('thought').setAttribute('aria-checked', String(state.showThought));
+  }
+  $('thought').addEventListener('click', () => {
+    setThought(!state.showThought);
+    api.update({ showThought: state.showThought });
+  });
 
   // Gravity (#37), in the Pet pane. On walks and falls; off floats. Applies at once, and greys out
   // the Follow switch while it is off (#108).
@@ -506,8 +519,9 @@
     box.hidden = false;
     const chosen = state.pet || null;
     shown.forEach((p) => {
-      // A removable pet (#164) is a button that also carries a small Remove control beside it, so the
-      // tile keeps choosing the pet and the Remove acts on it. A Codex pet and Pip have no Remove.
+      // A removable pet (#164, #165) is a button that also carries a small Remove control beside it,
+      // so the tile keeps choosing the pet and the Remove acts on it. Both Petdex and Codex pets
+      // have Remove; Pip does not.
       const removable = p.removable === true && typeof p.key === 'string' && p.key;
       const wrap = document.createElement('div');
       wrap.className = 'pet-item';
@@ -563,9 +577,11 @@
     r.items.forEach((t, i) => { t.tabIndex = i === chosenIndex ? 0 : -1; });
   }
 
-  // Removing a pet (#164) asks first, in a modal dialog in T3 Code's style: it names the pet, says
-  // its folder is deleted. Nothing is sent until Remove is pressed, and the main process checks
-  // the folder again before deleting it. The answer carries the new tiles, so the picker, Browse and
+  // Removing a pet (#164, #165) asks first, in a modal dialog in T3 Code's style: it names the pet,
+  // says which folder is deleted. A Codex pet is also removed from Codex, which shares ~/.codex/pets,
+  // so that case gets a warning above the buttons; Petdex keeps the plain sentence. Nothing is sent
+  // until Remove is pressed, and the main process checks the folder again before deleting it, using
+  // the source it listed the pet under. The answer carries the new tiles, so the picker, Browse and
   // the tray all agree at once. One dialog, reused; a state push repainting the tiles behind it
   // leaves it alone.
   const removeDlg = $('pet-remove-dialog');
@@ -574,7 +590,16 @@
     if (!removeDlg || removeDlg.open) return;
     removing = p;
     $('prd-title').textContent = 'Remove ' + p.name + '?';
-    $('prd-body').textContent = 'This deletes its folder from the Petdex pets folder. You can install it again from Browse.';
+    const warn = $('prd-warn');
+    if (p.source === 'codex') {
+      $('prd-body').textContent = "This deletes its folder from Codex's pets folder (~/.codex/pets).";
+      warn.textContent = 'Codex uses this folder too, so the pet is removed from Codex as well.';
+      warn.hidden = false;
+    } else {
+      $('prd-body').textContent = 'This deletes its folder from the Petdex pets folder. You can install it again from Browse.';
+      warn.textContent = '';
+      warn.hidden = true;
+    }
     const err = $('prd-error'); err.hidden = true; err.textContent = '';
     $('prd-go').disabled = false; $('prd-cancel').disabled = false;
     removeDlg.showModal();
@@ -984,10 +1009,76 @@
       primary.hidden = true;
       primary.removeAttribute('data-action');
     }
-    // The notes while an update is offered or on its way, as text with its line breaks kept.
+    // The notes while an update is offered or on its way. The main process has already read them
+    // into blocks of text (#190); they are built here with createElement and textContent only, so a
+    // release note is shown as written and never parsed as markup.
     const notes = u.notes || '';
-    $('update-notes').hidden = !notes || (u.kind !== 'available' && u.kind !== 'downloading');
-    $('update-notes').textContent = notes;
+    const blocks = u.blocks || [];
+    const host = $('update-notes');
+    host.hidden = (!notes && !blocks.length) || (u.kind !== 'available' && u.kind !== 'downloading');
+    // A download's progress repaints About often; the notes only change with a different update.
+    const key = JSON.stringify(blocks);
+    if (host.dataset.blocks !== key) {
+      host.dataset.blocks = key;
+      renderNotes(host, blocks);
+    }
+  }
+
+  // Release-note blocks (#190) as real elements: an h4 for a heading, a p for a paragraph, and one
+  // ul per run of items, nested by depth so screen readers get real lists. A bold run is a strong
+  // and a code run a code; the text goes in with textContent and nothing else.
+  function renderNotes(host, blocks) {
+    host.textContent = '';
+    const open = []; // the lists in progress, outermost first: { depth, ul, li }
+    function closeTo(depth) {
+      while (open.length && open[open.length - 1].depth >= depth) open.pop();
+    }
+    blocks.forEach((b) => {
+      if (b.kind === 'item') {
+        const depth = Math.max(0, b.depth | 0);
+        closeTo(depth + 1);
+        if (!open.length || open[open.length - 1].depth !== depth) {
+          const ul = document.createElement('ul');
+          ul.className = 'update-notes__list';
+          const parent = open[open.length - 1];
+          (parent && parent.li ? parent.li : host).appendChild(ul);
+          open.push({ depth, ul, li: null });
+        }
+        const list = open[open.length - 1];
+        const li = document.createElement('li');
+        list.li = li;
+        list.ul.appendChild(li);
+        appendRuns(li, b.runs);
+        return;
+      }
+      // A paragraph after a nested list inside an item stays in that item; anything else ends the lists.
+      const depth = b.kind === 'paragraph' ? Math.max(0, b.depth | 0) : -1;
+      closeTo(depth + 1);
+      const owner = depth >= 0 && open.length && open[open.length - 1].depth === depth ? open[open.length - 1].li : null;
+      if (!owner) closeTo(0);
+      const el = document.createElement(b.kind === 'heading' ? 'h4' : 'p');
+      el.className = b.kind === 'heading' ? 'update-notes__heading' : 'update-notes__para';
+      appendRuns(el, b.runs);
+      (owner || host).appendChild(el);
+    });
+  }
+
+  function appendRuns(el, runs) {
+    (runs || []).forEach((r) => {
+      if (!r || !r.text) return;
+      let node = document.createTextNode(r.text);
+      if (r.code) {
+        const code = document.createElement('code');
+        code.appendChild(node);
+        node = code;
+      }
+      if (r.bold) {
+        const strong = document.createElement('strong');
+        strong.appendChild(node);
+        node = strong;
+      }
+      el.appendChild(node);
+    });
   }
 
   // Each button answers with the About view right after the action, so the pane moves at once; the

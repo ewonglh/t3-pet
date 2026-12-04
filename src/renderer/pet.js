@@ -1,14 +1,20 @@
 // PetController: behaviour + rendering for the pet inside a container element. The pet is drawn
 // from a Petdex sheet (spritesheet.js): Pip, or the pet the user chose.
-// Used by the Electron overlay (full-screen transparent window) and by preview.html's playground.
-// Coordinates are CSS px relative to the container; the host feeds it cursor positions.
+// Used by the Electron overlay (a pet-sized window onto one display's work area, #189) and by
+// preview.html's playground. Coordinates are CSS px relative to the container; the host feeds it
+// cursor positions. In the overlay the container is a work-area-sized root moved by a transform, so
+// these are work-area coordinates, not window coordinates.
 (function () {
   'use strict';
   const A = window.T3Anims, G = window.T3SheetGrid, P = window.T3PetRows, ST = window.T3SheetTiming, F = window.T3Float, PR = window.T3Press, LR = window.T3LoopRate;
+  const V = window.T3Viewport || { union: (rs) => rs[0] || null }; // preview.html may not load it
   const PS = window.T3PetScale || { readPetScale: (v) => (typeof v === 'number' && v > 0 ? v : 1) }; // preview.html may not load it
 
   // Ground shadow canvas, in art pixels (drawn at 3x, like the 192 px sheet frame at 1:1).
   const SH_W = 44, SH_H = 8;
+  // Height in art px at which the ground shadow has faded out completely: half the 192x208 frame, well
+  // above a hop or a bounce, below a floating pet's resting height.
+  const SHADOW_GONE = 96;
 
   const CFG = {
     stopDist: 70, // how close (CSS px at 3x) the pet gets to the cursor
@@ -35,15 +41,20 @@
     return e;
   }
 
-  // A soft three-tone pixel ellipse. alt = how high the pet is in art px; it shrinks and fades as it rises.
+  // A soft three-tone pixel ellipse. alt = how high the pet is in art px; it shrinks and fades as it rises,
+  // and is gone at SHADOW_GONE. Returns how much of it is left (0 to 1). A gone shadow is not part of the
+  // window's box (#189), so a pet floating high up does not stretch the window down to the floor.
   function drawShadow(ctx, width, alt) {
     const cx = SH_W / 2, cy = SH_H / 2;
-    const k = 1 / (1 + Math.max(0, alt) / 30);
+    const up = Math.max(0, alt);
+    const k = 1 / (1 + up / 30);
+    const fade = Math.max(0, 1 - up / SHADOW_GONE);
     const rx = (width / 2) * (0.5 + 0.5 * k);
     const ry = 2.6 * (0.6 + 0.4 * k);
     const a = k * k;
-    const tones = [70 * a + 10, 46 * a + 8, 24 * a + 6].map((v) => `rgba(0,0,0,${(Math.round(v) / 255).toFixed(3)})`);
+    const tones = [70 * a + 10, 46 * a + 8, 24 * a + 6].map((v) => `rgba(0,0,0,${(Math.round(v * fade) / 255).toFixed(3)})`);
     ctx.clearRect(0, 0, SH_W, SH_H);
+    if (!fade) return 0;
     for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++) {
       for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
         const dx = (x + 0.5 - cx) / rx, dy = (y + 0.5 - cy) / ry;
@@ -53,6 +64,7 @@
         ctx.fillRect(x, y, 1, 1);
       }
     }
+    return fade;
   }
 
   class PetController {
@@ -98,9 +110,23 @@
     }
 
     // ---- host API ---------------------------------------------------------------------
+    // The size of the space the pet moves in: the work area of the display it is on, in the
+    // overlay (#189). `reason` says why it changed: 'init' (the first size), 'switch' (another
+    // display, so the pet drops in there), 'carry' (another display while in hand, so it stays under
+    // the pointer), or 'resize' (the same display's work area changed). W and h are the new space.
     setBounds(w, h, reason) {
       const first = !this.sized;
       this.w = w; this.h = h; this.sized = true;
+      // A carried pet (#178): the display changed mid-drag. Keep the drag going and reset nothing:
+      // no drop-in, no mode change, no clamp of the pet's old x into the new width. The pointer in
+      // the new work area was just given to pointer()/placeCursor(), so it places the pet there.
+      if (reason === 'carry' && this.mode === 'drag' && this.drag) {
+        const c = this.cursor, d = this.drag;
+        this.x = clamp(c.x - d.gx, 10, w - 10);
+        this.alt = Math.max(0, this.groundY() - (c.y - d.gy));
+        this.kick();
+        return;
+      }
       if (first || reason === 'switch') {
         // drop in from above, near the cursor if we know where it is
         const tx = this.cursor.has ? this.cursor.x - CFG.stopDist * this.k() : w * 0.72;
@@ -114,6 +140,13 @@
         this.x = clamp(this.x, 30, w - 30);
       }
       this.kick();
+    }
+
+    // Where the pointer is, in this window's coordinates, after the window moved to another display
+    // (#178). Not a pointer move: nothing wakes and the idle clock is left alone.
+    placeCursor(x, y) {
+      const c = this.cursor;
+      c.x = x; c.y = y; c.has = true;
     }
 
     pointer(x, y) {
@@ -210,19 +243,56 @@
       this.prevMode = p.mode === 'drag' ? 'ground' : p.mode;
       this.mode = 'drag'; this.timers.drag = 0;
       this.softLanding = false;
+      // In hand (#178): the main process now moves the window to the pointer's display, so the
+      // drag can cross a seam. drop() sends the matching false on every way the drag can end.
+      this.host.setHeld && this.host.setHeld(true);
       this.kick();
+    }
+
+    // The pet leaves the hand (#178): gravity on falls to this display's floor, gravity off floats
+    // there. Used by the drag release and by every path that ends a drag the user did not finish
+    // (a pointer cancel, the window losing focus, the renderer going away). Returns true when it
+    // ended a drag, so the caller can clear its own dragging look.
+    release(thrown) {
+      const d = this.drag;
+      this.drag = null;
+      if (!d) return false;
+      this.host.setHeld && this.host.setHeld(false);
+      this.softLanding = false;
+      if (!this.gravity) {
+        // Released with gravity off: carry on floating from where it was let go.
+        this.mode = 'float'; this.vy = 0; this.vx = 0;
+      } else {
+        this.mode = 'fall'; this.timers.fall = 0;
+        const k = thrown ? 1 : 0; // a throw keeps its momentum; an interrupted drag drops straight
+        this.vx = clamp(d.vx * 0.6 * k, -1400, 1400);
+        this.vy = clamp(-d.vy * 0.5 * k, -600, 900);
+      }
+      this.updateHover();
+      this.kick();
+      return true;
+    }
+
+    // Drop the pet without a finish: a pointer cancel, the window losing focus or the renderer
+    // going away mid-press or mid-drag. A press that never lifted is put back where it stood, with no
+    // click counted; a drag is released in place. Returns true when it was a drag (for the caller's
+    // dragging look).
+    drop() {
+      if (this.drag) return this.release(false);
+      if (this.press) {
+        this.cancelPress();
+        return false;
+      }
+      return false;
     }
 
     // The pointer left the window, or a menu opened, mid-press: drop it without counting it as a
     // click, so nothing is petted or thrown by accident, and put the pet back where it was.
     cancelPress() {
+      if (this.drag) { this.release(false); return; }
       const p = this.press;
       this.press = null;
-      const d = this.drag;
-      this.drag = null;
-      if (p) { this.mode = p.mode; this.x = p.px; this.alt = p.palt; }
-      else if (d) this.mode = !this.gravity ? 'float' : d.palt > 1 ? 'fall' : 'ground';
-      if (d) { this.vx = 0; this.vy = 0; this.timers.fall = 0; }
+      if (p) { this.mode = p.mode; this.x = p.px; this.alt = p.palt; this.vx = 0; this.vy = 0; this.timers.fall = 0; }
       this.updateHover();
       this.kick();
     }
@@ -247,19 +317,7 @@
         this.press = p;
         this.lift();
       }
-      const d = this.drag;
-      if (!d) return;
-      this.drag = null;
-      if (!this.gravity) {
-        // Released from a drag with gravity off: carry on floating from where it was let go.
-        this.mode = 'float'; this.vy = 0; this.vx = 0;
-      } else {
-        this.mode = 'fall'; this.timers.fall = 0;
-        this.vx = clamp(d.vx * 0.6, -1400, 1400);
-        this.vy = clamp(-d.vy * 0.5, -600, 900);
-      }
-      this.updateHover();
-      this.kick();
+      this.release(true);
     }
 
     setStatus(s) {
@@ -386,6 +444,19 @@
       }
     }
 
+    // The pointer has not moved, but the main process has put the window back to click-through
+    // (the menu closed, the follow-up bar went), so the hover has to be told again even if it did
+    // not change (#196). The shell asks for this when it resyncs the click state, and takes the
+    // answer: true when the pointer is over the pet (or a press or a drag keeps it ours).
+    resendHover() {
+      if (!this.cursor.has) return this.hover;
+      const b = this.petBox();
+      const c = this.cursor;
+      const hover = this.mode === 'drag' || !!this.press || (c.x >= b.l && c.x <= b.r && c.y >= b.t && c.y <= b.b);
+      if (hover !== this.hover) { this.hover = hover; this.kick(); }
+      return hover;
+    }
+
     // Seconds a one-shot animation lasts. A pet plays the row it maps to once, so the time is that
     // row's own length (frames / fps), which differs per pet. hurt, dizzy and ouch all map to one
     // row, so dizzy adds nothing.
@@ -426,6 +497,9 @@
         const a = 1 - Math.exp(-dt * 14);
         d.vx += (ivx - d.vx) * a; d.vy += (-ivy - d.vy) * a;
         d.swing += (clamp(d.vx / 700, -1, 1) - d.swing) * (1 - Math.exp(-dt * 8));
+        // Clamped to this window's edges. After a carry the window is the new display's, and the
+        // cursor frame with it is rebased into it (#178), so the clamp is against the right window
+        // and never pins the pet to the display it was dragged from.
         this.x = clamp(nx, 10, this.w - 10); this.alt = nalt;
         this.vx = 0;
         return;
@@ -611,15 +685,27 @@
         this.stage.style.width = G.FRAME_W * s + 'px';
         this.stage.style.height = G.FRAME_H * s + 'px';
         this.stage.style.transform = `translate3d(${left}px,${top}px,0)`;
+        this.stageRect = { x: left, y: top, width: G.FRAME_W * s, height: G.FRAME_H * s };
       }
 
       // shadow stays on the ground
-      drawShadow(this.shctx, sit ? 36 : 30 + Math.max(0, f.pose.squash || 0) * 30, (this.alt + lift) / u);
+      const shown = drawShadow(this.shctx, sit ? 36 : 30 + Math.max(0, f.pose.squash || 0) * 30, (this.alt + lift) / u) > 0;
+      const shLeft = this.snap(this.x - (SH_W / 2) * u), shTop = this.snap(ground - (SH_H / 2 + 1.5) * u);
       this.shadow.style.width = SH_W * u + 'px';
       this.shadow.style.height = SH_H * u + 'px';
-      this.shadow.style.transform = `translate3d(${this.snap(this.x - (SH_W / 2) * u)}px,${this.snap(ground - (SH_H / 2 + 1.5) * u)}px,0)`;
+      this.shadow.style.transform = `translate3d(${shLeft}px,${shTop}px,0)`;
+      this.shadow.style.visibility = shown ? '' : 'hidden';
+      this.shadowRect = shown ? { x: shLeft, y: shTop, width: SH_W * u, height: SH_H * u } : null;
 
       this.host.frame && this.host.frame();
+    }
+
+    // The box around what the pet has drawn, in work-area coordinates (#189): its sprite frame and
+    // its ground shadow. The sprite frame (192x208 art px, scaled) holds every pose, arms out and
+    // jumps included, so the window never clips a frame's edge. Null until a sheet has been drawn.
+    drawnBox() {
+      if (!this.sheet || !this.stageRect) return null;
+      return V.union([this.stageRect, this.shadowRect]);
     }
 
     // What loop-rate.js needs to know. A floating pet moves (drifts, bobs) unless it rests: asleep,

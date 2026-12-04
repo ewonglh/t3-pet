@@ -80,14 +80,34 @@ mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: i
 .row__label { font-weight: var(--weight-medium); }
 .row__hint { margin: 1px 0 0; font-size: var(--text-sm); color: var(--muted-foreground); max-width: 46ch; }
 .row__ctl { flex: none; display: flex; align-items: center; gap: var(--space-2); }
+/* The Updates row (#191) stacks: label, state line, notes, then the buttons under the notes, left
+   aligned and in full width. Only this row; every other row stays side by side. */
+.row--stack { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: var(--space-2); }
+.row--stack .row__text { display: flex; flex-direction: column; gap: 2px; }
+.row--stack .row__hint { max-width: none; margin-top: 0; }
+.row--stack .update-notes { margin-top: var(--space-1); }
+.row--stack .row__hint:empty { display: none; }
+.row--stack .row__ctl { justify-content: flex-start; }
 .val { font-size: var(--text-sm); color: var(--muted-foreground); text-align: right; max-width: 30ch; }
 
-/* Automatic updates (#169), in About: the state line under "Updates", and the release notes below
-   it as plain text (white-space: pre-wrap keeps the line breaks, and the text is never markup). */
+/* Automatic updates (#169, #190), in About: the state line under "Updates", and the release notes
+   below it as blocks (settings.js builds them with createElement and textContent, so the text is
+   never markup). Headings are small headings rather than body lines, and lists are real ul/li
+   nested by depth, so they read as lists and not as one flat column. */
 .row__hint.is-error { color: var(--error-foreground); }
-.update-notes { margin: 2px 0 0; font-size: var(--text-sm); color: var(--muted-foreground); white-space: pre-wrap;
-  overflow-wrap: anywhere; max-height: 160px; overflow-y: auto; max-width: 46ch; }
+.update-notes { margin: 2px 0 0; font-size: var(--text-sm); color: var(--muted-foreground); line-height: 1.5;
+  overflow-wrap: anywhere; max-height: 240px; overflow-y: auto;
+  scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
 .update-notes[hidden] { display: none; }
+.update-notes > :first-child { margin-top: 0; }
+.update-notes__para { margin: var(--space-2) 0 0; }
+.update-notes__heading { margin: var(--space-3) 0 0; font-size: var(--text-base); font-weight: var(--weight-semibold); color: var(--foreground); }
+.update-notes__list { margin: var(--space-1) 0 0; padding-left: var(--space-4); }
+.update-notes__list .update-notes__list { margin-top: 2px; padding-left: var(--space-4); }
+.update-notes li + li { margin-top: 2px; }
+.update-notes strong { font-weight: var(--weight-semibold); color: var(--foreground); }
+.update-notes code { font: var(--weight-regular) var(--text-sm)/1.4 var(--font-mono); padding: 1px 4px;
+  border-radius: var(--radius-sm); background: var(--control-surface); color: var(--foreground); }
 
 .seg { display: inline-flex; padding: 2px; border-radius: var(--radius-lg); background: var(--control-surface); }
 .seg button, .btn {
@@ -136,7 +156,7 @@ mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: i
 .pet-tile:hover { background: var(--control-surface-hover); }
 .pet-tile[aria-checked="true"] { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); background: var(--chip-active); }
 .pet-tile:focus-visible { box-shadow: var(--focus-ring); }
-/* Remove one installed Petdex pet (#164): a small cross in the tile's top-right corner. It is a
+/* Remove one installed pet (#164, #165): a small cross in the tile's top-right corner. It is a
    sibling of the tile, not inside it, because the tile is a radio button and may hold no button. */
 .pet-remove { all: unset; position: absolute; top: 4px; right: 4px; display: grid; place-items: center;
   width: 22px; height: 22px; border-radius: var(--radius-sm); color: var(--muted-foreground); cursor: pointer; }
@@ -157,6 +177,13 @@ mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: i
 :root[data-motion="reduce"] .dialog[open] { animation: none; }
 .dialog__title { margin: 0 0 var(--space-2); font-size: var(--text-lg); font-weight: var(--weight-semibold); }
 .dialog__body { margin: 0 0 var(--space-2); font-size: var(--text-sm); color: var(--muted-foreground); line-height: 1.5; }
+/* A Codex pet's removal also takes it out of Codex (#165), so that case is marked as a warning: the
+   same amber as the live card's "needs your input", on the chip tint, so it reads as a warning
+   without becoming a second error or a colour-only cue (the words carry the meaning). */
+.dialog__warn[hidden] { display: none; }
+.dialog__warn { margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-3); border-left: 2px solid var(--waiting-foreground);
+  border-radius: var(--radius-sm); background: color-mix(in srgb, var(--waiting-foreground) 10%, transparent);
+  font-size: var(--text-sm); color: var(--foreground); line-height: 1.5; }
 .dialog__error[hidden] { display: none; }
 .dialog__error { margin: 0 0 var(--space-2); font-size: var(--text-sm); color: var(--error-foreground); }
 .dialog__actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }

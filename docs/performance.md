@@ -114,6 +114,22 @@ frame count is the same awake or asleep, which is the point of suspect 3.
   used **0.64 CPU seconds in total, 1.5% of one core** (60 polls answered, 3 processes ever).
 - The feature is off by default since #140, so only people who turn it on pay this.
 
+**Fixed in #156.** One long-lived helper now compiles once and answers a line per request
+(`src/main/foreground-window.js`, `src/main/foreground-helper.js`), and the poll is skipped while the
+pet sleeps and when there is only one display. Re-measured on 03/12/2026, Windows 11, PowerShell 5.1,
+with the same job-object accounting:
+
+| | Before: one process a poll (`measure-foreground-poll.ps1`, 6 polls) | After: one helper (`foregroundRect`, 150 requests at 700 ms) | After: 3000 back-to-back requests |
+|---|---|---|---|
+| CPU a poll | 0.823 s | 7.7 ms | 0.75 ms (marginal, start-up excluded) |
+| Constants | 3.8 processes a poll | 5 processes ever, 0 after | same |
+| At 85 polls a minute | 118% of one core | 1.1% of one core | 0.1% |
+| Answer | about 1 ms | 0.8 ms average, 3.2 ms worst | 0.8 ms average |
+
+The first answer after start-up takes about 0.9 s (the launch and the one compile); the start-up cost
+is paid once per visit to the mode, not per poll. The 1.1% figure includes that start-up spread over
+150 requests; on a longer visit it tends to the marginal 0.1%. Both agree with the #127 spike's 1.5%.
+
 ### 2. The cursor poll in the main process: partly confirmed, not worth fixing
 
 - `pollCursor` runs every 33 ms while awake and every 250 ms while asleep, so it slows down, it does
@@ -146,10 +162,10 @@ frame count is the same awake or asleep, which is the point of suspect 3.
 - The float motion is slow (a 3.2 s bob, a 24 s drift), so 30 per second should look the same.
   Not checked by eye in this spike.
 
-### 4. Status poll interval and `node:sqlite` against the child process: not a problem
+### 4. Status poll: CPU is small, but on a large database it blocked the main thread (#177)
 
-- The default reader is `node:sqlite` in the main process (confirmed in the log line `reader:
-  node:sqlite in Electron`).
+- The reader is `node:sqlite` in a `worker_threads` Worker off the main thread (log line `reader:
+  node:sqlite worker`). Before #177 it ran in the main process (`reader: node:sqlite in Electron`).
 - Benchmark of the same three calls a poll makes, on a made-up 30 MB database (300 threads, 3,000
   runs, 30,000 messages), no indexes: 3.4 ms a poll, **0.34% of one core at 1 s**. With indexes 2.5 ms,
   0.25%. A small database: 0.5 ms, 0.05%. The real database's size and indexes are not known (and not
@@ -157,10 +173,22 @@ frame count is the same awake or asleep, which is the point of suspect 3.
 - In Electron, with a made-up database, gravity on and the pet asleep: main process 0.8% against 0.2%
   with no database, so about **0.6% of one core** for the 1 s poll. 5 s and 30 s would save at most
   0.5 points.
+- The CPU was never the problem. On the owner's ~3 GB database one poll took **88 ms mean (p95 144,
+  max 192)** in the main process, because every query scans a large table. That mattered because the
+  overlay runs `setIgnoreMouseEvents(true, {forward: true})`, which on Windows installs a system-wide
+  low-level mouse hook on the main thread: each poll stalled the whole system cursor. Measured
+  03/12/2026 with a 30 s idle trace, that was **28 stalls over 50 ms (up to 133 ms) attributed to
+  `tickNative`**.
+- Two changes fixed it, both in `src/status/`:
+  - **A 64 MB page cache** on the reader (`PRAGMA cache_size=-65536`) cut one poll from ~73 ms to
+    ~15 ms. It is set in the Worker and in the in-thread fallback.
+  - **The Worker** moves the remaining read off the main thread. Over 30 s idle against the real
+    database the main thread showed **0 stalls over 50 ms** in two of three runs (one start-up stall
+    in the first run), and `tick` (the message post) is **0.6 ms mean**; the read itself runs on the
+    Worker's thread. This was a measurement instance, not the packaged app.
 - The child-process fallback (`T3PET_SQLITE=child`) is about the same CPU (node 0.55%, main 0.16%) but
-  **adds a `node.exe` (26 MB private, 114 MB working set) and a `conhost.exe` (1.4 MB)**. The default is
-  the better one; the fallback is only for a build without `node:sqlite`.
-- Nothing to fix here. Poll interval changes are not worth an issue.
+  **adds a `node.exe` (26 MB private, 114 MB working set) and a `conhost.exe` (1.4 MB)**. It is now the
+  second fallback: used only if the Worker cannot start and the in-thread reader is unavailable.
 
 ### 5. The settings window: destroyed on close, costs RAM while open
 
@@ -191,7 +219,7 @@ frame count is the same awake or asleep, which is the point of suspect 3.
 |---|---|---|---|
 | 1 | Cap the pet loop: 30 fps for floating, 60 fps for drag, fall and chasing, never the display rate | Idle floating 44% to 9% at 30, 15% at 60 (measured). Follow cursor 36 to 46% to about 15%. Applies to every default user. | S: one change in `schedule()` |
 | 2 | Let a floating pet rest: asleep, held (pill open) or hovered switches to the slow timer, and the bob stops | Floating asleep from 28 to 40% towards the gravity-on figure of 1.1% (not yet measured with the change) | S to M: `moving()` and the bob in `render()` |
-| 3 | Active window: one long-lived PowerShell that compiles once; skip it while asleep; skip it when there is one display; do not start a poll while one is running | Active window mode from about 100% to about 1.5% of one core (measured). Only affects people who use that mode. | M |
+| 3 | Active window: one long-lived PowerShell that compiles once; skip it while asleep; skip it when there is one display; do not start a poll while one is running | Active window mode from about 100% to about 1.5% of one core (measured). Only affects people who use that mode. **Done, #156: 118% to 1.1%** | M |
 | 4 | Re-measure and look at memory: a real 2 MB pet sheet, and the 55 MB left after closing settings | Unknown. Could be 0, could be 50 MB. | S: measurement only |
 
 Do 1 and 2 first. They are small, they apply to every install, and together they take the default

@@ -380,16 +380,16 @@ test('cacheBytes counts the catalogue and thumbnails, and zero before there is a
   try {
     const { fakeFetch } = makeFetch();
     const pd = createPetdex({ fetchImpl: fakeFetch, cacheDir, petsDir });
-    assert.equal(pd.cacheBytes(), 0, 'nothing cached yet');
+    assert.equal((await pd.cacheBytes()), 0, 'nothing cached yet');
     await pd.getCatalogue();
-    const withCatalogue = pd.cacheBytes();
+    const withCatalogue = (await pd.cacheBytes());
     assert.ok(withCatalogue > 0, 'the catalogue file counts');
     // A thumbnail written to the cache adds its own bytes to the same total.
     const png = 'data:image/png;base64,' + Buffer.from('x'.repeat(400)).toString('base64');
     await pd.putThumbnail('boba', png);
-    assert.ok(pd.cacheBytes() > withCatalogue, 'thumbnails count too');
+    assert.ok((await pd.cacheBytes()) > withCatalogue, 'thumbnails count too');
     pd.clearCache();
-    assert.equal(pd.cacheBytes(), 0, 'a cleared cache is nothing');
+    assert.equal((await pd.cacheBytes()), 0, 'a cleared cache is nothing');
   } finally { rm(cacheDir); rm(petsDir); }
 });
 
@@ -485,6 +485,45 @@ test('eviction keeps the thumbnail cache under its cap', async () => {
     // the cap is 200 MB and these are tiny, so nothing should have been evicted
     assert.equal(fs.readdirSync(path.join(cacheDir, 'thumbs')).length, 5);
   } finally { rm(cacheDir); rm(petsDir); }
+});
+
+test('a full cache is trimmed to 90% of its cap, oldest first (#177)', async () => {
+  const cacheDir = mktmp('t3pet-cache-');
+  const petsDir = mktmp('t3pet-pets-');
+  try {
+    const png = 'data:image/png;base64,' + Buffer.from('x'.repeat(100)).toString('base64');
+    const pd = createPetdex({ fetchImpl: async () => { throw new Error('nope'); }, cacheDir, petsDir, cacheCap: 1000 });
+    for (let i = 0; i < 12; i++) {
+      await pd.putThumbnail('pet' + i, png);
+      await pd.evict(); // let any pass this write started finish, so mtimes stay in order
+      fs.utimesSync(path.join(cacheDir, 'thumbs', 'pet' + i + '.png'), i + 1, i + 1);
+    }
+    await pd.evict();
+    const left = fs.readdirSync(path.join(cacheDir, 'thumbs')).sort();
+    const bytes = left.reduce((n, f) => n + fs.statSync(path.join(cacheDir, 'thumbs', f)).size, 0);
+    assert.ok(bytes <= 1000, 'under the cap: ' + bytes);
+    assert.ok(left.includes('pet11.png'), 'the newest is kept');
+    assert.ok(!left.includes('pet0.png'), 'the oldest went first');
+  } finally { rm(cacheDir); rm(petsDir); }
+});
+
+test('writes under the cap are counted, not rescanned, and passes in flight are shared (#177)', async () => {
+  const cacheDir = mktmp('t3pet-cache-');
+  const petsDir = mktmp('t3pet-pets-');
+  const realReaddir = fs.promises.readdir;
+  let scans = 0;
+  fs.promises.readdir = async (...a) => { if (String(a[0]).endsWith('thumbs')) scans += 1; return realReaddir.apply(fs.promises, a); };
+  try {
+    const png = 'data:image/png;base64,' + Buffer.from('x'.repeat(64)).toString('base64');
+    const pd = createPetdex({ fetchImpl: async () => { throw new Error('nope'); }, cacheDir, petsDir });
+    await pd.putThumbnail('first', png);
+    await pd.evict(); // the session's one scan
+    const after = scans;
+    for (let i = 0; i < 20; i++) await pd.putThumbnail('pet' + i, png);
+    assert.equal(scans, after, 'no scan per write under the cap');
+    assert.equal(pd.evict(), pd.evict(), 'one pass at a time');
+    await pd.evict();
+  } finally { fs.promises.readdir = realReaddir; rm(cacheDir); rm(petsDir); }
 });
 
 // ---- security: every hop of a download is re-checked --------------------------------------------

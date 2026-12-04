@@ -1,0 +1,25 @@
+<p>t3-pet v0.6.2 fixes a stuttering mouse cursor, lets you drag the pet between monitors, and makes Active window mode far lighter.</p>
+<h2>Fixes</h2>
+<ul>
+<li><strong>The mouse cursor no longer stutters.</strong> t3-pet&#39;s main process handles a system-wide mouse hook, so anything that blocked it made the cursor stutter everywhere. Two causes are fixed:
+<ul>
+<li>Reading T3 Code&#39;s state now runs in a background thread, so a large state file no longer causes a stutter about once a second. (<a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="6750419395" data-permission-text="Title is private" data-url="https://github.com/ewonglh/t3-pet/issues/185" data-hovercard-type="pull_request" data-hovercard-url="/ewonglh/t3-pet/pull/185/hovercard" href="https://github.com/ewonglh/t3-pet/pull/185">#185</a>)</li>
+<li>Browse&#39;s Grid view no longer rescans its thumbnail cache for every picture it saves, and only loads pictures for the tiles on screen. (<a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="6747966960" data-permission-text="Title is private" data-url="https://github.com/ewonglh/t3-pet/issues/183" data-hovercard-type="pull_request" data-hovercard-url="/ewonglh/t3-pet/pull/183/hovercard" href="https://github.com/ewonglh/t3-pet/pull/183">#183</a>)</li>
+</ul>
+</li>
+<li><strong>Active window mode uses about 1% of a CPU core instead of more than a whole one.</strong> It keeps one small helper running instead of starting PowerShell every 0.7 seconds, and pauses while the pet sleeps or when you have one display. (<a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="6749426672" data-permission-text="Title is private" data-url="https://github.com/ewonglh/t3-pet/issues/184" data-hovercard-type="pull_request" data-hovercard-url="/ewonglh/t3-pet/pull/184/hovercard" href="https://github.com/ewonglh/t3-pet/pull/184">#184</a>)</li>
+</ul>
+<h2>Improvements</h2>
+<ul>
+<li><strong>Drag the pet to another monitor.</strong> Pick it up and carry it across; it stays under the pointer and keeps its size. Moving between displays, by dragging, Follow the cursor or Active window, no longer flashes the pet, status dot or pill at the wrong place. (<a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="6747329140" data-permission-text="Title is private" data-url="https://github.com/ewonglh/t3-pet/issues/182" data-hovercard-type="pull_request" data-hovercard-url="/ewonglh/t3-pet/pull/182/hovercard" href="https://github.com/ewonglh/t3-pet/pull/182">#182</a>)</li>
+<li>The right-click menu and the card arrows show hover and focus as a highlight, without a blue ring. (<a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="6746325791" data-permission-text="Title is private" data-url="https://github.com/ewonglh/t3-pet/issues/181" data-hovercard-type="pull_request" data-hovercard-url="/ewonglh/t3-pet/pull/181/hovercard" href="https://github.com/ewonglh/t3-pet/pull/181">#181</a>, <a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="6752291316" data-permission-text="Title is private" data-url="https://github.com/ewonglh/t3-pet/issues/187" data-hovercard-type="pull_request" data-hovercard-url="/ewonglh/t3-pet/pull/187/hovercard" href="https://github.com/ewonglh/t3-pet/pull/187">#187</a>)</li>
+</ul>
+<h2>Updating</h2>
+<ul>
+<li>If you have v0.6.1, t3-pet offers this update itself: use <strong>Update to v0.6.2…</strong> in the tray menu, or <strong>Settings → About</strong>. It installs when you quit, or straight away with <strong>Restart to update</strong>.</li>
+<li>From v0.6.0 or earlier, install this version by hand.</li>
+</ul>
+<h2>Notes</h2>
+<ul>
+<li>Windows x64 only. The installer is unsigned, so Windows SmartScreen will warn you on first run.</li>
+</ul>

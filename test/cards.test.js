@@ -408,3 +408,13 @@ test('newCardId: a fresh wake is news, a restored one (before the watch) is not'
   const fresh = [{ id: 'run-2', completedAt: NOW - 60_000, wokeAt: NOW + 1000 }];
   assert.equal(newCardId(seen, fresh, since), 'run-2');
 });
+
+test('view: the live card carries the thought when there is one (#195)', () => {
+  const list = [{ id: 'r1', thread: 't2' }];
+  const deck = withLive(list, { state: 'working', title: 'Fix it', thread: 't2', thought: 'Reading the config' });
+  assert.equal(deck[0].thought, 'Reading the config');
+  // No thought, or an empty one: the key is absent, so the card keeps "Working…" and the key never
+  // leaks into the compared data as "thought: undefined".
+  assert.equal('thought' in withLive(list, { state: 'working', title: 'Fix it', thread: 't2' })[0], false);
+  assert.equal('thought' in withLive(list, { state: 'working', title: 'Fix it', thread: 't2', thought: '' })[0], false);
+});

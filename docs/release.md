@@ -32,7 +32,9 @@ npm run dist       # the installer, dist/t3-pet Setup <version>.exe
   `dist\win-unpacked\t3-pet.exe --user-data-dir=<empty folder>`. Check that Pip appears, the tray
   works, the settings window opens, and the log says `[t3] mode: live` when T3 Code is running.
   Both readers count: `--user-data-dir` with and without `T3PET_SQLITE=child` (the second uses the
-  system `node` fallback poller, whose files are unpacked beside the asar for this reason).
+  system `node` fallback poller, whose files are unpacked beside the asar for this reason). The
+  default worker reader loads `src/status/poll-worker.js` and the `queries.js` it requires from the
+  same unpacked folder, so `build.asarUnpack` must keep covering `src/status/*.js`.
 
 ## The tag and the release
 
@@ -90,6 +92,12 @@ that this workflow attaches to the GitHub release, so the download comes from `e
   fallback poller can be started in a packaged build. Plain Node cannot read inside an asar.
 - Per-user install (no admin prompt), install folder can be chosen, Start menu shortcut. Uninstall
   from Windows Settings > Apps; it leaves `%APPDATA%\t3-pet` (settings and card marks) in place.
+- **The desktop shortcut is optional** (#193): setup shows a "Create a desktop shortcut" checkbox,
+  ticked by default, and an unchecked box means none. It is drawn by `build/installer.nsh` (the NSIS
+  include electron-builder picks up), with `build.nsis.createDesktopShortcut: false` so
+  electron-builder's own shortcut code is out of the way. A silent update (`--updated`) skips the
+  page and the shortcut code, so it keeps whatever choice the user made, and uninstall removes the
+  shortcut only if it is there.
 
 ## Installer size
 

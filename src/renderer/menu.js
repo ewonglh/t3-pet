@@ -33,11 +33,15 @@
   }
 
   // host: {
-  //   act(id, petKey) — run a top-level item (or a pet-row pick),
-  //   openSub(id)    — an item with a submenu was chosen (Switch pet),
+  //   act(id, petKey, state) — run a top-level item (or a pet-row pick),
   //   close(reason)  — dismiss the menu ('escape', 'outside', 'blur', 'act'),
   //   reading()      — { following, unread, pets, petKey } for labels and the submenu,
+  //   area()         — { width, height } of the display's work area, in work-area coordinates,
   // }
+  // The menu is drawn inside #root, which is sized to the work area and moved by the window's box
+  // (#189). Its `position: fixed` makes it relative to that moved root, so its left/top are
+  // work-area coordinates, the same as the pointer it opens at; only its own getBoundingClientRect
+  // is window-local, and `rectOf` turns that back.
   class Menu {
     constructor(host) {
       this.host = host;
@@ -55,11 +59,32 @@
 
     get isOpen() { return this.el.isConnected; }
 
+    // The open submenu's panel, for the window's box, or null.
+    subPanel() { return this.sub; }
+
+    // The work area the menu is kept inside, from the host: the display's size, not the window's
+    // (#189, the window is only as big as what is visible). With no answer, nothing is clamped.
+    area() {
+      const a = this.host.area ? this.host.area() : null;
+      return a && a.width > 0 && a.height > 0 ? a : { width: Infinity, height: Infinity };
+    }
+
+    // An element's box in work-area coordinates: its window-local rect plus the box's origin.
+    rectOf(el) {
+      const r = el.getBoundingClientRect();
+      const o = this.host.origin ? this.host.origin() : { x: 0, y: 0 };
+      return { left: r.left + o.x, right: r.right + o.x, top: r.top + o.y, bottom: r.bottom + o.y };
+    }
+
     openAt(x, y) {
       this.build(M.items(this.host.reading()));
-      document.body.appendChild(this.el);
+      // Inside #root, not <body>: the root is the work area and is moved by the window's box, so
+      // the menu's fixed left/top are work-area coordinates and it travels with the content (#189).
+      const home = this.host.home ? this.host.home() : document.body;
+      home.appendChild(this.el);
       this.place(x, y);
       this.focus(0);
+      this.host.placed && this.host.placed(); // the window's box grows to hold the menu (#189)
     }
 
     close(reason) {
@@ -68,6 +93,7 @@
       this.el.remove();
       this.focusId = null;
       this.host.close(reason);
+      this.host.placed && this.host.placed(); // the window's box shrinks back once the menu is gone (#189)
     }
 
     // ---- drawing -----------------------------------------------------------------------
@@ -80,6 +106,7 @@
       const hadFocus = this.el.contains(document.activeElement);
       const rows = M.items(this.host.reading());
       this.build(rows);
+      this.host.placed && this.host.placed(); // the rebuilt menu may be a different size (#189)
       if (!hadFocus) return;
       const i = rows.findIndex((r) => !r.sep && r.id === keep);
       this.focus(i >= 0 ? i : 0);
@@ -235,20 +262,23 @@
       if (box) box.setAttribute('aria-expanded', 'true');
       // Beside the item, flipped left if it would go off the right edge. The submenu is absolutely
       // positioned inside the parent menu (its backdrop-filter makes the parent the containing
-      // block for fixed descendants), so convert the item's viewport box into parent coordinates;
-      // it may overflow the parent, which is fine for an absolute box.
-      const b = box ? box.getBoundingClientRect() : this.el.getBoundingClientRect();
-      const p = this.el.getBoundingClientRect();
+      // block for fixed descendants), so the item's box is turned into parent coordinates; it may
+      // overflow the parent, which is fine for an absolute box. Both boxes are work-area
+      // coordinates, so they compare with the work area's size, not the window's.
+      const b = this.rectOf(box || this.el);
+      const p = this.rectOf(this.el);
+      const a = this.area();
       const w = panel.offsetWidth, h = panel.offsetHeight;
       let left = b.right - p.left - 4;
-      if (p.left + left + w > window.innerWidth - 4) left = b.left - p.left - w + 4;
-      const topRoom = window.innerHeight - 4 - b.top;
+      if (b.left + left + w > a.width - 4) left = b.left - p.left - w + 4;
+      const topRoom = a.height - 4 - b.top;
       const top = Math.max(2, Math.min(b.top - p.top, b.top - p.top + topRoom - h));
       panel.style.left = `${Math.round(left)}px`;
       panel.style.top = `${Math.round(top)}px`;
       this.subFocus = Math.max(0, rows.findIndex((p) => p.checked));
       this.subPaint();
       panel.querySelectorAll('.menu__item')[this.subFocus].focus();
+      this.host.placed && this.host.placed(); // the box grows to hold the submenu (#189)
     }
 
     subKey(e) {
@@ -295,16 +325,20 @@
       this.sub.remove();
       this.sub = null;
       this.subRows = null;
+      this.host.placed && this.host.placed(); // the box shrinks back to the menu (#189)
     }
 
     // ---- placement ---------------------------------------------------------------------
-    // At the pointer, but kept on screen: flip to the left of it if the menu would cross the right
-    // edge, and nudge up if it would cross the bottom.
+    // At the pointer (work-area coordinates), but kept on screen: flip to the left of it if the menu
+    // would cross the right edge, and nudge up if it would cross the bottom. The menu is fixed
+    // inside the moved root, so left/top are work-area coordinates and the work area's size is the
+    // screen edge; the window's own size has nothing to do with it (#189).
     place(x, y) {
+      const a = this.area();
       const w = this.el.offsetWidth, h = this.el.offsetHeight;
       const margin = 4;
-      const left = x + w + margin > window.innerWidth ? Math.max(margin, x - w) : x;
-      const top = y + h + margin > window.innerHeight ? Math.max(margin, window.innerHeight - h - margin) : y;
+      const left = x + w + margin > a.width ? Math.max(margin, x - w) : x;
+      const top = y + h + margin > a.height ? Math.max(margin, a.height - h - margin) : y;
       this.el.style.left = `${Math.round(left)}px`;
       this.el.style.top = `${Math.round(top)}px`;
     }

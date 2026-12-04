@@ -435,3 +435,20 @@ test('snooze: a hand-raise wakes it straight away, at its own time', async () =>
   assert.equal(wake.run.status, 'failed');
   void clock;
 });
+
+test('preferLive carries the polled thought onto a live working status (#195)', () => {
+  const polled = { state: 'working', title: 'p', live: { state: 'working', threadId: 'a', thought: 'A fresh step', thoughtAt: 5 } };
+  const liveWorking = { state: 'working', title: 'a', live: { state: 'working', threadId: 'a' } };
+  const got = preferLive(liveWorking, polled);
+  assert.equal(got.live.thought, 'A fresh step');
+  assert.equal(got.live.thoughtAt, 5);
+  assert.equal(liveWorking.live.thought, undefined, 'the input is not mutated');
+  // A different thread, or no thought polled: nothing is copied.
+  assert.equal(preferLive({ state: 'working', live: { state: 'working', threadId: 'b' } }, polled).live.thought, undefined);
+  assert.equal(preferLive(liveWorking, { state: 'working', live: { state: 'working', threadId: 'a' } }).live.thought, undefined);
+  // A live waiting status keeps no thought (its card says "Needs your input").
+  const liveWaiting = { state: 'waiting', live: { state: 'waiting', threadId: 'a' } };
+  assert.equal(preferLive(liveWaiting, polled).live.thought, undefined);
+  // The polled status with no live card: just the polled status.
+  assert.equal(preferLive(null, polled), polled);
+});

@@ -1,8 +1,8 @@
-// Removing an installed Petdex pet (#164): the parts that run without Electron. That is the check
+// Removing an installed pet (#164, #165): the parts that run without Electron. That is the check
 // that a pet's folder sits directly inside the pets folder, and the plan for the chosen pet and its
 // saved settings once the folder is gone. The delete itself is in src/main/pets.js, which does the
 // fs.realpathSync() calls whose answers this file is given, so a symlink or junction pointing out
-// of ~/.petdex/pets can never pass.
+// of ~/.petdex/pets or ~/.codex/pets can never pass.
 'use strict';
 const path = require('node:path');
 
