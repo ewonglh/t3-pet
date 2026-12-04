@@ -206,14 +206,10 @@
     function queueThumb(slug) { thumbs.add(slug); }
     function dropQueue() { thumbs.drop(); }
     function pump() { thumbs.pump(); }
-    // A data URL to a Blob without fetch(): the page's CSP keeps connect-src on 'self', and a
-    // data: URL is not 'self'. This is a plain decode of bytes already in memory.
-    function dataUrlToBlob(dataUrl) {
-      const comma = dataUrl.indexOf(',');
-      const bin = atob(dataUrl.slice(comma + 1));
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      return new Blob([bytes], { type: dataUrl.slice(5, comma).split(';')[0] });
+    // The main process sends a sheet's raw bytes (over IPC as a Uint8Array); a Blob takes them as they
+    // are, with no base64 step and no atob() copy in this process.
+    function sheetBlob(res) {
+      return new Blob([res.bytes], { type: res.mime });
     }
     async function makeThumb(slug) {
       if (!open) return;
@@ -228,7 +224,7 @@
       // (The spike confirmed createImageBitmap in this renderer; nativeImage cannot do WebP.)
       let bmp = null;
       try {
-        const blob = dataUrlToBlob(res.dataUrl);
+        const blob = sheetBlob(res);
         const iw = res.width || 1536, ih = res.height || 1872;
         // The usual sheet is 1536x1872: eight 192x208 frames across. A rotated one is 1872x1536.
         const upright = iw >= 1536 && ih >= 1872;
@@ -252,6 +248,16 @@
 
     // ---- selection and the animated preview ------------------------------------------------------
     let previewSeq = 0;
+    // The preview holds one object URL at a time: the sheet as a Blob, shown by the <img>. It is
+    // revoked when it is replaced (a new choice), when Browse closes, and when a load that finished
+    // too late lost its race (a newer choice, or a close), so no sheet outlives the picture.
+    let previewUrl = '';
+    function releasePreviewUrl(url) {
+      const u = url === undefined ? previewUrl : url;
+      if (!u) return;
+      if (u === previewUrl) previewUrl = '';
+      URL.revokeObjectURL(u);
+    }
     async function select(slug, { keepScroll } = {}) {
       if (!slug) return;
       selected = slug;
@@ -269,17 +275,20 @@
       // would otherwise skip the row updates.
       if (!keepScroll) { vlist.refresh(true); grid.refresh(true); }
       const seq = ++previewSeq;
+      releasePreviewUrl(); // the previous pet's sheet is no longer the picture
       previewImg.classList.remove('is-anim'); previewImg.removeAttribute('src');
       previewWrap.dataset.state = 'loading';
       let res = null;
       try { res = await api.browseSheet(p.slug); } catch { res = { ok: false }; }
       if (seq !== previewSeq || !open) return; // a newer selection, or Browse closed while loading
       if (!res || !res.ok) { previewWrap.dataset.state = 'error'; return; }
-      previewImg.src = res.dataUrl;
+      const blobUrl = URL.createObjectURL(sheetBlob(res));
+      previewUrl = blobUrl;
+      previewImg.src = blobUrl;
       // Play only the frames the idle row really paints: many sheets pad it with empty cells, and
       // walking all eight showed blank frames, a flash at the end of every loop.
       const frames = await idleFrames(previewImg);
-      if (seq !== previewSeq || !open) return;
+      if (seq !== previewSeq || !open) { releasePreviewUrl(blobUrl); return; }
       previewImg.style.setProperty('--frames', String(frames));
       previewImg.style.animationTimingFunction = 'steps(' + frames + ', end)';
       previewImg.style.animationDuration = (frames / 8) + 's'; // eight frames a second, as before
@@ -409,6 +418,7 @@
       previewSeq += 1;
       previewImg.classList.remove('is-anim');
       previewImg.removeAttribute('src'); // free the sheet the preview was holding
+      releasePreviewUrl();
       previewWrap.dataset.state = 'idle';
       detail.hidden = !selected;
     }

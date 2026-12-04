@@ -365,6 +365,11 @@ Two things caught while checking that fix, both now covered:
   bytes really have, and says so in `pet.json`).
 - Thumbnails were checked to hold real art, not a blank crop: 8 sampled tiles had 510 to 2,228 distinct
   colours each (a blank tile has one).
+- The preview no longer takes a base64 data URL: the sheet's bytes cross IPC as they are (a `Buffer`
+  arrives as a `Uint8Array`), the renderer wraps them in a `Blob` and shows it through one object URL,
+  which is revoked when the picture is replaced or Browse closes. A 2 MB sheet used to become a 2.7 MB
+  string in main and a copy decoded with `atob()` in the renderer. Thumbnails still use the small PNG
+  data URL path above, unchanged.
 
 ### What was checked in the real window
 
