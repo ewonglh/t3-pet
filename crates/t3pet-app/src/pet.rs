@@ -913,6 +913,13 @@ impl Pet {
         }
     }
 
+    /// Restart to update: `windowed` starts the new exe once this app has quit and released the
+    /// single-instance lock, so the new copy does not find a running pet and exit.
+    pub fn restart_for_update(&mut self) {
+        crate::update::request_restart();
+        self.quit();
+    }
+
     // ---- the menu --------------------------------------------------------------------------
 
     fn menu_rows(&self) -> (Vec<shell::MenuRow>, Vec<shell::MenuRow>) {

@@ -22,6 +22,10 @@
 mod backend;
 mod pet;
 mod settings_window;
+mod update;
+
+#[cfg(test)]
+mod icon;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -331,14 +335,19 @@ fn windowed() {
     let init_path = settings_path.clone();
     let init_settings = settings.clone();
     let system_dark = system_uses_dark_theme();
+    let update_off = update::off_message();
+    let update_enabled = update_off.is_none();
+    let update_off = update_off.unwrap_or_default().to_owned();
     settings_app = settings_app.init(move || {
-        SettingsWindow::new(
+        let mut window = SettingsWindow::new(
             init_settings.clone(),
             system_dark,
             init_overlay.clone(),
             init_path.clone(),
             init_window.clone(),
-        )
+        );
+        window.set_update(update_enabled, update_off.clone());
+        window
     });
     let settings_spec = WindowSpec::from_app("settings", settings_app).options(WindowOptions {
         visible: false,
@@ -421,6 +430,13 @@ fn windowed() {
     let _ = backend.join();
     let _ = tray_relay.join();
     drop(guard);
+    // A "Restart now" waits until the lock above is free, or the new copy would find this one
+    // still running and exit as a second instance.
+    if update::restart_requested()
+        && let Err(error) = update::spawn_self()
+    {
+        eprintln!("t3-pet: could not restart: {error}");
+    }
 }
 
 fn pet_view(pet: &Pet, _: &mut Cx<Pet>) -> El {

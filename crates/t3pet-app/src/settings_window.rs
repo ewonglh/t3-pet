@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use rune::{AppHandle, Cx, El, Key, KeyEvent, OverlayHandle, Pixels, Tx};
 use t3pet_core::pet_model::{self, ListedPet};
 use t3pet_core::settings::{self, Settings};
+use t3pet_core::shell::UpdateState;
 use t3pet_petdex::catalogue::{self as petdex, CataloguePet};
 use t3pet_petdex::thumbnails::{self, Thumbnail};
 use t3pet_platform::open_url;
@@ -15,6 +16,7 @@ use t3pet_ui::settings::{
 };
 
 use crate::pet::Pet;
+use crate::update;
 
 /// How many thumbnails download at once, so scrolling a page does not flood the network.
 const THUMB_ACTIVE: usize = 3;
@@ -62,8 +64,21 @@ impl SettingsWindow {
         self.ui.sync(snapshot);
     }
 
+    /// Turns the About pane's update controls on, or off with the reason this copy may not check.
+    pub fn set_update(&mut self, enabled: bool, off: String) {
+        self.ui.update_enabled = enabled;
+        self.ui.update_off = off;
+        self.ui.update = UpdateState::initial();
+    }
+
     pub fn on_event(&mut self, event: SettingsEvent) {
         match &event {
+            SettingsEvent::CheckUpdate => self.check_update(),
+            SettingsEvent::DownloadUpdate => self.download_update(),
+            SettingsEvent::RestartUpdate => {
+                // The new exe starts after this app quits (see `update::spawn_self`).
+                self.overlay.update(|pet, _| pet.restart_for_update());
+            }
             SettingsEvent::ConfirmRemove => {
                 let Some(tile) = self.ui.confirm_remove.clone() else {
                     self.ui.apply(&event);
@@ -158,6 +173,44 @@ impl SettingsWindow {
         });
         if spawned.is_err() {
             self.ui.login_note = Some("Could not change it.".to_owned());
+        }
+    }
+
+    /// Checks GitHub off the UI thread and pushes the new state into About.
+    fn check_update(&mut self) {
+        if !self.ui.update.about(true, "").can_check || !self.ui.update_enabled {
+            return;
+        }
+        self.ui.update = UpdateState::checking();
+        let me = self.me.clone();
+        let spawned = rune::task::spawn("t3pet update check", move || {
+            let state = update::check();
+            me.update(move |window, _| window.ui.update = state);
+        });
+        if spawned.is_err() {
+            self.ui.update = UpdateState::failed(
+                &UpdateState::checking(),
+                "Could not start the update check.",
+            );
+        }
+    }
+
+    /// Downloads the offered release and replaces this exe, off the UI thread. The About pane
+    /// shows an indeterminate state meanwhile: self_update has no byte progress to report.
+    fn download_update(&mut self) {
+        let previous = self.ui.update.clone();
+        if !self.ui.update_enabled || !matches!(previous, UpdateState::Available { .. }) {
+            return;
+        }
+        self.ui.update = UpdateState::downloading(&previous);
+        let me = self.me.clone();
+        let spawned = rune::task::spawn("t3pet update download", move || {
+            let state = update::download(&previous);
+            me.update(move |window, _| window.ui.update = state);
+        });
+        if spawned.is_err() {
+            self.ui.update =
+                UpdateState::failed(&self.ui.update, "Could not start the update download.");
         }
     }
 

@@ -15,6 +15,7 @@ use t3pet_core::settings::{
     GAZE_MAX, GAZE_MIN, IDLE_DELAY_STEP, Keymap, POLL_CHOICES, PetScale, ResolvedTheme, Settings,
     ThemeChoice,
 };
+use t3pet_core::shell::{TrayAction, UpdateState};
 use t3pet_petdex::catalogue::{self as petdex, CataloguePet};
 
 use crate::icons;
@@ -305,6 +306,9 @@ pub enum SettingsEvent {
     CancelKey,
     KeyCaptured(KeyTarget, String),
     ResetKey(KeyTarget),
+    CheckUpdate,
+    DownloadUpdate,
+    RestartUpdate,
 }
 
 /// Everything the settings view shows.
@@ -332,6 +336,11 @@ pub struct SettingsUi {
     pub login_note: Option<String>,
     /// A row opened from the search results, outlined until another search or pane pick.
     pub highlight: Option<&'static str>,
+    /// The updater's state as the app last pushed it, and whether this copy may check at all.
+    pub update: UpdateState,
+    pub update_enabled: bool,
+    /// What About says instead of the update controls when checking is off.
+    pub update_off: String,
 }
 
 /// One message from the app: the pet's saved settings and the folders it found.
@@ -370,6 +379,9 @@ impl SettingsUi {
             remove_error: None,
             login_note: None,
             highlight: None,
+            update: UpdateState::initial(),
+            update_enabled: false,
+            update_off: "Updates only run in an installed copy.".to_owned(),
         }
     }
 
@@ -485,6 +497,9 @@ impl SettingsUi {
             SettingsEvent::RefreshCatalogue
             | SettingsEvent::InstallPet(_)
             | SettingsEvent::OpenPetdex(_)
+            | SettingsEvent::CheckUpdate
+            | SettingsEvent::DownloadUpdate
+            | SettingsEvent::RestartUpdate
             | SettingsEvent::ThumbsVisible(_) => {}
             SettingsEvent::SetScale(scale) => {
                 let scale = PetScale::new(*scale);
@@ -676,6 +691,7 @@ pub const ROW_KEY_OPEN: &str = "row-keyboard-open";
 pub const ROW_KEY_SETTLE: &str = "row-keyboard-settle";
 pub const ROW_TEST_KEYS: &str = "row-keyboard-test";
 pub const ROW_VERSION: &str = "row-about-version";
+pub const ROW_UPDATES: &str = "row-about-updates";
 pub const ROW_FORMAT: &str = "row-about-format";
 pub const ROW_ICONS: &str = "row-about-icons";
 
@@ -749,6 +765,10 @@ pub const ROWS: &[RowInfo] = &[
         Keyboard, "Enable test shortcuts", "Global shortcuts that force a status. Off by default."
     ),
     info!(ROW_VERSION, About, "Version", "The build you are running."),
+    info!(
+        ROW_UPDATES,
+        About, "Updates", "Check for a newer release and install it."
+    ),
     info!(
         ROW_FORMAT,
         About, "Pet format", "Petdex-compatible folders: pet.json and a 192 by 208 spritesheet."
@@ -1104,7 +1124,7 @@ fn panes<S: 'static>(s: &SettingsUi, on: Sink<S>, edit_browse: fn(&mut S) -> &mu
         Pane::Pets => pets(s, on, edit_browse),
         Pane::Cards => cards(s, on),
         Pane::Keyboard => keyboard(s, on),
-        Pane::About => about(s),
+        Pane::About => about(s, on),
     };
     col()
         .key(PANES_KEY)
@@ -1998,7 +2018,7 @@ fn plain_key_row(t: &ThemeTokens, label: &str, accelerator: String, disabled: bo
 
 // ---- About --------------------------------------------------------------------------------
 
-fn about(s: &SettingsUi) -> El {
+fn about<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
     let t = &s.theme;
     let version = row_with_value(t, ROW_VERSION, env!("CARGO_PKG_VERSION"));
     let format = row_base(s, ROW_FORMAT, None);
@@ -2006,8 +2026,122 @@ fn about(s: &SettingsUi) -> El {
     section(
         t,
         Pane::About.label(),
-        vec![group(t, vec![version, format, icons])],
+        vec![group(t, vec![version, format, icons]), update_group(s, on)],
     )
+}
+
+/// The Updates row and, when an update is offered, its notes. The app owns the state; this draws
+/// it. A running download says only "Downloading…": self_update reports no bytes, so a percentage
+/// would be made up.
+fn update_group<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
+    let t = &s.theme;
+    let view = s.update.about(s.update_enabled, &s.update_off);
+    let downloading = view.kind == "downloading";
+    let message = if downloading {
+        if view.version.is_empty() {
+            "Downloading the update…".to_owned()
+        } else {
+            format!("Downloading version {}…", view.version)
+        }
+    } else {
+        view.message.clone()
+    };
+    let colour = if view.tone == "error" {
+        t.error_foreground
+    } else {
+        t.muted_foreground
+    };
+    let action = view
+        .primary
+        .map(|primary| {
+            let event = match primary.action {
+                TrayAction::Download => SettingsEvent::DownloadUpdate,
+                TrayAction::Restart => SettingsEvent::RestartUpdate,
+            };
+            (key_for(&event), primary.label, event)
+        })
+        .or_else(|| {
+            view.can_check.then_some((
+                "settings-update-check",
+                "Check for updates",
+                SettingsEvent::CheckUpdate,
+            ))
+        });
+
+    let mut left = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(1.0)
+        .child(text("Updates".to_owned()).font(LABEL).color(t.foreground));
+    if !message.is_empty() {
+        left = left.child(text(message).font(HINT).color(colour).max_w(340.0).wrap());
+    }
+    let mut updates = row()
+        .key(ROW_UPDATES)
+        .w_full()
+        .min_h(48.0)
+        .px(16.0)
+        .py(12.0)
+        .gap(12.0)
+        .center_y()
+        .child(left);
+    if let Some((key, label, event)) = action {
+        updates = updates.child(action_button(t, key, label, event, on));
+    }
+    if s.highlight == Some(ROW_UPDATES) {
+        updates = updates.border(2.0, t.primary).radius(8.0);
+    }
+
+    let mut rows = vec![updates];
+    if !view.notes.is_empty() {
+        rows.push(
+            row()
+                .key("settings-update-notes")
+                .w_full()
+                .px(16.0)
+                .pb(12.0)
+                .child(
+                    text(view.notes.clone())
+                        .font(HINT)
+                        .color(t.muted_foreground)
+                        .max_w(560.0)
+                        .wrap(),
+                ),
+        );
+    }
+    group(t, rows)
+}
+
+fn key_for(event: &SettingsEvent) -> &'static str {
+    match event {
+        SettingsEvent::DownloadUpdate => "settings-update-download",
+        SettingsEvent::RestartUpdate => "settings-update-restart",
+        _ => "settings-update-check",
+    }
+}
+
+/// A small filled pill button in the rows' control column.
+fn action_button<S: 'static>(
+    t: &ThemeTokens,
+    key: &'static str,
+    label: &'static str,
+    event: SettingsEvent,
+    on: Sink<S>,
+) -> El {
+    el().key(key)
+        .h(26.0)
+        .px(10.0)
+        .center()
+        .radius(6.0)
+        .role("button")
+        .label(label.to_owned())
+        .fill(t.control_surface)
+        .hover_fill(t.control_surface_hover)
+        .on_press_tx::<S>(move |state, tx| {
+            on(state, event.clone());
+            tx.instant();
+        })
+        .child(text(label.to_owned()).font(VALUE).color(t.foreground))
 }
 
 fn row_with_value(t: &ThemeTokens, key: &'static str, value: &str) -> El {
@@ -2372,6 +2506,10 @@ pub fn demo_state(scene: &str, theme: ResolvedTheme) -> SettingsUi {
     ui.pet_name = "Pip".to_owned();
     ui.fps_key = ":builtin".to_owned();
     ui.fps_default = 8;
+    // The committed About scene is what a dev build shows: updates off, with the reason.
+    ui.update_enabled = false;
+    ui.update = UpdateState::none();
+    ui.update_off = "Updates only run in an installed copy.".to_owned();
     ui.pets = vec![
         PetTile {
             key: None,
@@ -2597,6 +2735,66 @@ mod tests {
                 rt.find(distinctive).is_some(),
                 "{scene} shows {distinctive}"
             );
+        }
+    }
+
+    #[test]
+    fn the_about_update_rows_follow_the_update_state() {
+        let view = |update: UpdateState, enabled: bool| {
+            let mut ui = SettingsUi::new(Settings::default(), true);
+            ui.pane = Pane::About;
+            ui.update = update;
+            ui.update_enabled = enabled;
+            ui.update_off = "Updates only run in an installed copy.".to_owned();
+            let mut rt = Runtime::new(Demo { ui }, demo_view, SETTINGS_SIZE, Env::new(true, 1.0));
+            rt.frame(0.0);
+            rt
+        };
+        let notes = serde_json::json!("<h2>Fixes</h2><p>Cards open again.</p>");
+
+        // A dev build: the reason shows and nothing can be pressed.
+        let rt = view(UpdateState::available("0.8.0", &notes), false);
+        assert!(rt.find(ROW_UPDATES).is_some());
+        assert!(rt.find("settings-update-check").is_none());
+        assert!(rt.find("settings-update-download").is_none());
+        assert!(rt.find("settings-update-notes").is_none());
+
+        // Enabled and idle: Check.
+        let rt = view(UpdateState::initial(), true);
+        assert!(rt.find("settings-update-check").is_some());
+        // Offered: Update, with the plain-text notes.
+        let rt = view(UpdateState::available("0.8.0", &notes), true);
+        assert!(rt.find("settings-update-download").is_some());
+        assert!(rt.find("settings-update-notes").is_some());
+        // Downloading: no button at all, and no percentage to get wrong.
+        let downloading = UpdateState::downloading(&UpdateState::available("0.8.0", &notes));
+        let rt = view(downloading, true);
+        assert!(rt.find("settings-update-download").is_none());
+        assert!(rt.find("settings-update-check").is_none());
+        // Ready: Restart now.
+        let ready = UpdateState::downloaded(&UpdateState::available("0.8.0", &notes), "0.8.0");
+        let rt = view(ready, true);
+        assert!(rt.find("settings-update-restart").is_some());
+        // An error can be retried.
+        let rt = view(
+            UpdateState::failed(&UpdateState::checking(), "offline"),
+            true,
+        );
+        assert!(rt.find("settings-update-check").is_some());
+        // Up to date can check again too.
+        let rt = view(UpdateState::none(), true);
+        assert!(rt.find("settings-update-check").is_some());
+    }
+
+    #[test]
+    fn the_update_events_never_touch_saved_settings() {
+        let mut ui = SettingsUi::new(Settings::default(), true);
+        for event in [
+            SettingsEvent::CheckUpdate,
+            SettingsEvent::DownloadUpdate,
+            SettingsEvent::RestartUpdate,
+        ] {
+            assert!(!ui.apply(&event));
         }
     }
 
