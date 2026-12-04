@@ -10,6 +10,7 @@
   const L = window.T3OverlayShell;
   const V = window.T3CardView;
   const P = window.T3Presence;
+  const C = window.T3ClickState;
   const SVG = 'http://www.w3.org/2000/svg';
 
   function icon(id) {
@@ -76,6 +77,7 @@
   }
 
   const HANDOFF_MS = 2500; // how long a finished live card waits for its completed card
+  const HIT_PAD = 8; // the shell's hit box grows by this, so -7px corner badges stay clickable
 
   // host: { setClickable(on), openApp(), openMenu(), openCard(id), dismissCard(id), openLive(),
   //         stopCard(token), sendFollowUp(token, text, mode), replyFocus(on), placed(),
@@ -93,6 +95,7 @@
       this.overShell = false;
       this.overStack = false; // the pointer is over the pet, pill or cards while the stack is open
       this.keysOn = false; // the card keys are bound right now (updateKeys)
+      this.placeTrack = C.placement(); // where place() last put the shell: a move under a parked pointer (#196)
       this.cardSwiping = false; // a card is being dragged sideways (#58)
       this.leaveTimer = 0;
       this.unread = 0;
@@ -256,6 +259,23 @@
       if (this.lastPt) this.pointer(this.lastPt.x, this.lastPt.y);
     }
 
+    // The rule for what the window should take: the pointer over the pet, or over the shell while
+    // the shell takes the pointer at all (src/shared/click-state.js, shared with the tests).
+    clickWant() {
+      return C.wanted({ overPet: this.overPet, overShell: this.overShell, takesPointer: this.presence.takesPointer });
+    }
+
+    // Ask again whether the window should take clicks and tell the host whatever the answer is
+    // (#196). The main process puts the window back to click-through on its own when the menu closes
+    // or the follow-up bar goes, and the pointer does not move then, so a pointer resting on a pill
+    // button used to leave the window click-through: hover and tooltips worked, clicks fell through.
+    // The pet's hover is recomputed too, since it has the same send-only-on-change guard.
+    resendClickable() {
+      if (this.lastPt) this.overShell = this.overShellAt(this.lastPt.x, this.lastPt.y);
+      if (this.pet.resendHover) this.overPet = this.pet.resendHover();
+      this.update(); // the state, the hold and the click flag, from the pointer as it stands
+    }
+
     // A card is being dragged sideways (#58). While it is, the window stays clickable (the pointer
     // can leave the shell) and the shell does not time out and close: the pet never starts chasing.
     cardDrag(on) {
@@ -273,7 +293,7 @@
         this.syncHold();
         this.overStack = this.state === 'expanded' && (this.overPet || this.overShell);
         this.updateKeys();
-        this.host.setClickable(this.overPet || (this.presence.takesPointer && this.overShell));
+        this.host.setClickable(this.clickWant());
       }
     }
 
@@ -454,7 +474,7 @@
         // bell (or an important update's own state) changes that (#101).
         if (!this.leaveTimer) this.leaveTimer = setTimeout(() => { this.leaveTimer = 0; this.set('leave'); }, L.LEAVE_MS);
       }
-      this.host.setClickable(this.overPet || (this.presence.takesPointer && this.overShell));
+      this.host.setClickable(this.clickWant());
       this.syncHold();
     }
 
@@ -510,7 +530,7 @@
       this.presence.set(view !== 'none');
       this.deckPres.set(view === 'deck');
       if (view === 'none') { this.overShell = false; this.overStack = false; this.updateKeys(); }
-      this.host.setClickable(this.overPet || (this.presence.takesPointer && this.overShell));
+      this.host.setClickable(this.clickWant());
       this.place();
       this.recheck(); // a deck that has just started to close no longer counts as under a parked pointer (#102)
     }
@@ -592,9 +612,10 @@
       if (!this.presence.rendered) return;
       const box = this.pet.petBox(true);
       const width = this.el.offsetWidth;
+      const height = this.el.offsetHeight;
       const p = L.place({
         box, w: this.pet.w, h: this.pet.h,
-        width, height: this.el.offsetHeight, reserve: this.reserve(),
+        width, height, reserve: this.reserve(),
       });
       if (this.el.dataset.side !== p.side) { this.el.dataset.side = p.side; this.labelBell(); }
       // The follow-up bar goes on the outer side of the front card (#137).
@@ -615,6 +636,16 @@
       if (this.chips.dataset.side !== side) this.chips.dataset.side = side;
       // The shell moved (with the pet, or on its own): the window's box has to cover it (#189).
       this.host.placed && this.host.placed();
+      // The shell can move under a pointer that stands still, and an open stack stays open while the
+      // pet walks away, so the pointer can end up off the shell (or on it) with no pointer move to
+      // say so (#196; the window now moves with the shell since #189, so this matters more). Only a
+      // move is looked at, and the test uses the rectangle just computed: no extra layout read.
+      const at = { left: Math.round(p.left), top: Math.round(p.top), width, height };
+      if (this.placeTrack.moved(at) && this.lastPt && !this.cardSwiping) {
+        const rect = { left: at.left, top: at.top, right: at.left + width, bottom: at.top + height };
+        const near = this.presence.takesPointer && L.contains(rect, this.lastPt.x, this.lastPt.y, HIT_PAD);
+        if (near !== this.overShell) this.recheck(); // the full test (chips included) has the last word
+      }
     }
 
     // The pointer is over the shell when it is over the shell's box (pad 8 so -7px corner badges
@@ -634,7 +665,7 @@
         stack: barPhase === 'out' ? at(this.cards.root.getBoundingClientRect()) : null,
         deckPhase, barPhase, edge: this.stack.dataset.bar,
       });
-      if (L.contains(rect, x, y, 8)) return true;
+      if (L.contains(rect, x, y, HIT_PAD)) return true;
       return this.view === 'deck' && !this.chips.hidden && L.contains(at(this.chips.getBoundingClientRect()), x, y, 4);
     }
 

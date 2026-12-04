@@ -10,9 +10,11 @@
   'use strict';
   const api = window.petAPI;
   const V = window.T3Viewport;
+  const C = window.T3ClickState;
   const body = document.body;
   const root = document.getElementById('root');
-  let clickable = false;
+  // What the main process was last told about clicks (#196): the rule is in src/shared/click-state.js.
+  const clickTrack = C.tracker();
   let shell = null;
   // The display the pet is laid out on, from main's `display` message: the work area's size (its
   // origin is 0,0 here) and its screen origin, which turns the box into screen DIP for setBounds.
@@ -24,9 +26,9 @@
 
   // The window takes clicks while the pointer is over the pet or the open pill and cards.
   function setClickable(on) {
-    if (on === clickable) return;
-    clickable = on;
-    api.setClickable(on);
+    const send = clickTrack.next(on);
+    if (send === undefined) return;
+    api.setClickable(send);
   }
 
   // ---- the window's box (#189) ---------------------------------------------------------
@@ -113,8 +115,10 @@
     sendFollowUp(token, text, mode) { api.sendFollowUp(token, text, mode); },
     // The follow-up bar (#137) needs the keyboard: the main process makes the window focusable and
     // focused while it is up and puts both back when it goes. Going down also puts the window back
-    // to click-through, so forget our clickable state; shell.replyFocus looks at the pointer again.
-    replyFocus(on) { if (!on) clickable = false; api.replyFocus(on); },
+    // to click-through, so forget what main was told: the shell recomputes the pointer right after
+    // this call (recheck and update) and the value it sends must reach main even if it is the same
+    // one as before (#196).
+    replyFocus(on) { if (!on) clickTrack.reset(); api.replyFocus(on); },
     // The shell placed itself (the pill, the deck or the dot moved): the window may have to follow.
     placed() { scheduleMeasure(); },
     // The shell reads window-local rects for its own hit test; this turns them into its coordinates.
@@ -141,13 +145,15 @@
   });
   api.on('menu', (m) => {
     if (!m) return;
-    // The main process put the window back to click-through; forget our clickable state so the
-    // next pointer move under the pet or shell arms it again (setClickable only sends a change).
+    // The main process put the window back to click-through; forget what it was told and ask the
+    // shell again, so a pointer parked on a pill button makes the window clickable at once rather
+    // than waiting for it to move (#196).
     if (!m.open) {
       const was = menu.isOpen;
       menu.close('remote');
-      clickable = false;
+      clickTrack.reset();
       if (was) scheduleMeasure(); // the window shrinks back (#189)
+      if (shell) shell.resendClickable();
       return;
     }
     reading = { following: m.following, gravity: m.gravity !== false, unread: m.unread, pets: m.pets || [], petKey: m.petKey };
