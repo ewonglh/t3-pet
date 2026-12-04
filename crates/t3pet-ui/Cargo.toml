@@ -8,7 +8,8 @@ description = "The overlay's look: cards and the pet, built with Rune."
 [dependencies]
 t3pet-core = { workspace = true }
 rune = { workspace = true }
-rune-kit = { workspace = true }
+serde_json = { workspace = true }
+image = { workspace = true }
 
 [lints]
 workspace = true

@@ -1,0 +1,1376 @@
+//! The overlay's whole view: the pet, the resting dot, the frosted pill, the card stack and the
+//! right-click menu, laid out in work-area coordinates and drawn through a viewport moved by
+//! `viewport_origin` so this pet-sized window shows only what is visible.
+//!
+//! Interactions are reported as [`OverlayEvent`]s to the app ([`view`] takes a sink); this crate
+//! owns no state machine and no T3 access.
+
+use rune::{
+    Color, Cursor, El, ImageFilter, LoopSpec, Phase, PointerPress, Shadow, TextStyle, WheelEvent,
+    col, el, icon, row, text,
+};
+use t3pet_core::cards::{
+    self, CardView, CompletedCardRef, DeckCard, LiveCard, LiveState, one_line, rel_time,
+    thought_line,
+};
+use t3pet_core::pet_model::{FRAME_H, FRAME_W};
+use t3pet_core::physics::{self, PetSimulation, RectF, ViewportBox};
+use t3pet_core::settings::ResolvedTheme;
+use t3pet_core::shell::{
+    self, ChipSide, MenuAction, MenuRow, PetChoice, Placement, RestDot, RestDotKind, ShellState,
+    ShellView, Side,
+};
+use t3pet_core::{ChangeReason, GazeFrame};
+
+use crate::icons;
+use crate::sprite::LoadedSprite;
+use crate::tokens::{
+    CARD_HEIGHT, CARD_WIDTH, DECK_GAP, DECK_HEIGHT, MENU_ITEM_HEIGHT, MENU_PAD, MENU_SEP_HEIGHT,
+    MENU_WIDTH, PILL_BUTTON, PILL_HEIGHT, PILL_WIDTH, RADIUS_CARD, RADIUS_PILL, ROUND_BTN,
+    STACK_STEP_FADE, STACK_STEP_SCALE, STACK_STEP_Y, ThemeTokens, glass_surface, pill_surface,
+};
+
+/// Everything the user can do to the overlay. `t3pet-app` turns these into actions.
+#[derive(Clone, Debug, PartialEq)]
+pub enum OverlayEvent {
+    PetPointerDown,
+    /// The pointer in work-area coordinates.
+    PetPointerMove(f32, f32),
+    PetPointerUp,
+    PetRightClick(f32, f32),
+    PetHover(bool),
+    OpenT3App,
+    ToggleStack,
+    OpenSettings,
+    ShellHover(bool),
+    OpenCard(String),
+    OpenLive,
+    DismissCard(String),
+    StepCard(i32),
+    BringCardToFront(usize),
+    SwipeStart,
+    SwipeMove(f32),
+    SwipeEnd(f32),
+    MenuPick(MenuAction),
+    /// The top-level row index, or `rows.len() + i` for a submenu row.
+    MenuHover(usize),
+    MenuSubmenu(bool),
+    MenuClose,
+}
+
+/// The right-click menu: which rows are drawn, where it is anchored and what is highlighted.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MenuState {
+    pub open: bool,
+    /// The press point, in work-area coordinates.
+    pub anchor: (f32, f32),
+    pub rows: Vec<MenuRow>,
+    pub selected: isize,
+    pub submenu: bool,
+    pub sub_rows: Vec<MenuRow>,
+    pub sub_selected: isize,
+}
+
+impl MenuState {
+    /// The rows `design/pet.css` draws, from the shared model. `pets` fills the Switch pet submenu.
+    pub fn build(
+        following: bool,
+        gravity: bool,
+        unread: u32,
+        pets: &[PetChoice],
+        chosen: Option<&str>,
+    ) -> (Vec<MenuRow>, Vec<MenuRow>) {
+        (
+            shell::menu_items(following, gravity, unread),
+            shell::pet_items(pets, chosen),
+        )
+    }
+
+    pub fn open_at(x: f32, y: f32, rows: Vec<MenuRow>, sub_rows: Vec<MenuRow>) -> Self {
+        let selected = shell::first_row(&rows, None).map_or(0, |i| i as isize);
+        Self {
+            open: true,
+            anchor: (x, y),
+            rows,
+            selected,
+            submenu: false,
+            sub_rows,
+            sub_selected: 0,
+        }
+    }
+}
+
+/// One frame's worth of overlay state. `t3pet-app` owns it, calls [`OverlayViewState::prepare`]
+/// once per frame, then [`view`].
+pub struct OverlayViewState {
+    pub sprite: LoadedSprite,
+    pub sim: PetSimulation,
+    pub shell: ShellState,
+    pub view: ShellView,
+    pub rest_dot: Option<RestDot>,
+    pub live: Option<LiveCard>,
+    /// Completed cards, newest first.
+    pub cards: Vec<CardView>,
+    /// Index of the front card in [`Self::deck`].
+    pub front: usize,
+    /// The front card's sideways drag, in DIP.
+    pub swipe_x: f32,
+    pub keys_active: bool,
+    pub menu: MenuState,
+    pub theme: ThemeTokens,
+    pub reduced_motion: bool,
+    pub viewport_origin: (f32, f32),
+    pub work: (f32, f32),
+    pub unread: usize,
+    pub now_ms: u64,
+    /// How opaque the ground shadow is this frame; [`Self::prepare`] sets it.
+    pub shadow_fade: f32,
+}
+
+impl OverlayViewState {
+    pub fn new(sprite: LoadedSprite) -> Self {
+        let mut sim = PetSimulation::new();
+        sim.set_sheet(Some(sprite.metrics.clone()));
+        sim.set_bounds(1440.0, 900.0, ChangeReason::Switch, 0.0);
+        sim.x = 720.0;
+        Self {
+            sprite,
+            sim,
+            shell: ShellState::Idle,
+            view: ShellView::None,
+            rest_dot: None,
+            live: None,
+            cards: Vec::new(),
+            front: 0,
+            swipe_x: 0.0,
+            keys_active: false,
+            menu: MenuState::default(),
+            theme: ThemeTokens::for_theme(ResolvedTheme::Light),
+            reduced_motion: false,
+            viewport_origin: (0.0, 0.0),
+            work: (1440.0, 900.0),
+            unread: 0,
+            now_ms: 0,
+            shadow_fade: 0.0,
+        }
+    }
+
+    pub fn deck(&self) -> Vec<DeckCard> {
+        let mut deck = Vec::with_capacity(self.cards.len() + 1);
+        if let Some(live) = &self.live {
+            deck.push(DeckCard::Live(live.clone()));
+        }
+        deck.extend(
+            self.cards
+                .iter()
+                .map(|card| DeckCard::Completed(CompletedCardRef::new(card.id.clone(), None))),
+        );
+        deck
+    }
+
+    /// The theme the stored palette was resolved for.
+    pub fn resolved_theme(&self) -> ResolvedTheme {
+        if self.theme.dark {
+            ResolvedTheme::Dark
+        } else {
+            ResolvedTheme::Light
+        }
+    }
+
+    pub fn front_index(&self) -> usize {
+        let len = self.cards.len() + usize::from(self.live.is_some());
+        if len == 0 { 0 } else { self.front.min(len - 1) }
+    }
+
+    pub fn card_view(&self, id: &str) -> Option<&CardView> {
+        self.cards.iter().find(|card| card.id == id)
+    }
+
+    /// Copies the active pet frame and redraws the ground shadow. Call before [`view`]; nothing
+    /// else in the view mutates, so a frame that changes no sprite costs two comparisons.
+    pub fn prepare(&mut self) {
+        let row = self.sim.frame.row;
+        let col = self.sim.frame.col;
+        let gaze: Option<GazeFrame> = self.sim.gaze;
+        self.sprite.sync(row, col, gaze);
+        let unit = self.sim.unit().max(1e-3);
+        // shortcut: the sitting shadow width (36 art px in pet.js) needs a sit pose the simulation
+        // does not expose; upgrade when a sit animation lands.
+        self.shadow_fade = self.sprite.shadow(30.0, self.sim.alt / unit);
+    }
+
+    fn pet_box(&self) -> t3pet_core::PetBox {
+        self.sim.pet_box(false)
+    }
+
+    fn art_scale(&self) -> f32 {
+        self.sim.unit() / 3.0
+    }
+
+    fn shadow_rect(&self) -> RectF {
+        let s = self.art_scale();
+        let b = self.pet_box();
+        let centre = (b.l + b.r) / 2.0;
+        RectF::new(
+            centre - 22.0 * s,
+            self.sim.ground_y() - 5.5 * s,
+            44.0 * s,
+            8.0 * s,
+        )
+    }
+
+    fn dot_rect(&self) -> RectF {
+        let b = self.pet_box();
+        let x = (b.l + b.r) / 2.0 - 5.0;
+        let y = (b.t - 16.0).max(2.0);
+        RectF::new(x, y, 10.0, 10.0)
+    }
+
+    fn shell_box(&self) -> (f32, f32) {
+        match self.view {
+            ShellView::Deck => (CARD_WIDTH, PILL_HEIGHT + DECK_GAP + DECK_HEIGHT),
+            _ => (PILL_WIDTH, PILL_HEIGHT),
+        }
+    }
+
+    fn layout(&self) -> ShellLayout {
+        let (width, height) = self.shell_box();
+        let (w, h) = self.work;
+        let reserve = shell::reserve_height(
+            PILL_HEIGHT,
+            shell::GAP,
+            CARD_HEIGHT,
+            STACK_STEP_Y,
+            cards::BEHIND as f32,
+            0.0,
+        );
+        let placement = shell::place(
+            self.pet_box(),
+            w,
+            h,
+            width,
+            height,
+            reserve,
+            shell::GAP,
+            shell::MARGIN,
+        );
+        let pill_shift = shell::pill_shift(
+            self.pet_box(),
+            w,
+            placement.left,
+            width,
+            PILL_WIDTH,
+            shell::MARGIN,
+        );
+        let total = self.cards.len() + usize::from(self.live.is_some());
+        let chips = if total >= 2 {
+            shell::chip_side(placement.left, width, w, shell::CHIP, shell::MARGIN)
+        } else {
+            ChipSide::Right
+        };
+        ShellLayout {
+            placement,
+            pill_shift,
+            chips,
+        }
+    }
+}
+
+/// One frame's shell placement, shared by drawing and by [`compute_overlay_box`].
+struct ShellLayout {
+    placement: Placement,
+    pill_shift: f32,
+    chips: ChipSide,
+}
+
+impl ShellLayout {
+    fn pill_top(&self) -> f32 {
+        match self.placement.side {
+            Side::Below => self.placement.top,
+            Side::Above => self.placement.top + DECK_HEIGHT + DECK_GAP,
+        }
+    }
+
+    fn deck_top(&self) -> f32 {
+        match self.placement.side {
+            Side::Below => self.placement.top + PILL_HEIGHT + DECK_GAP,
+            Side::Above => self.placement.top,
+        }
+    }
+
+    fn pill_rect(&self) -> RectF {
+        RectF::new(
+            self.placement.left + self.pill_shift,
+            self.pill_top(),
+            PILL_WIDTH,
+            PILL_HEIGHT,
+        )
+    }
+
+    fn deck_rect(&self) -> RectF {
+        RectF::new(
+            self.placement.left,
+            self.deck_top(),
+            CARD_WIDTH,
+            DECK_HEIGHT,
+        )
+    }
+
+    fn chips_rect(&self) -> RectF {
+        let deck = self.deck_rect();
+        let x = match self.chips {
+            ChipSide::Right => deck.x + deck.width + shell::GAP_CHIP,
+            ChipSide::Left => deck.x - CHIP_WIDTH - shell::GAP_CHIP,
+        };
+        let card_centre = match self.placement.side {
+            Side::Below => deck.y + CARD_HEIGHT / 2.0,
+            Side::Above => deck.y + deck.height - CARD_HEIGHT / 2.0,
+        };
+        RectF::new(x, card_centre - CHIP_HEIGHT / 2.0, CHIP_WIDTH, CHIP_HEIGHT)
+    }
+}
+
+/// The chip column's box: two 24px round chips, the count between them and 4px gaps.
+const CHIP_WIDTH: f32 = 34.0;
+const CHIP_HEIGHT: f32 = 68.0;
+
+// ---- the menu's geometry ------------------------------------------------------------------
+
+fn menu_height(rows: &[MenuRow]) -> f32 {
+    MENU_PAD * 2.0
+        + rows
+            .iter()
+            .map(|row| {
+                if row.sep {
+                    MENU_SEP_HEIGHT
+                } else {
+                    MENU_ITEM_HEIGHT
+                }
+            })
+            .sum::<f32>()
+}
+
+fn menu_rect(menu: &MenuState, work: (f32, f32)) -> RectF {
+    let height = menu_height(&menu.rows);
+    let max_x = (work.0 - 4.0 - MENU_WIDTH).max(4.0);
+    let max_y = (work.1 - 4.0 - height).max(4.0);
+    let x = menu.anchor.0.min(max_x).max(4.0);
+    let y = menu.anchor.1.min(max_y).max(4.0);
+    RectF::new(x, y, MENU_WIDTH, height)
+}
+
+fn menu_submenu_rect(menu: &MenuState, work: (f32, f32)) -> Option<RectF> {
+    if !menu.submenu || menu.sub_rows.is_empty() {
+        return None;
+    }
+    let panel = menu_rect(menu, work);
+    let index = menu
+        .rows
+        .iter()
+        .position(|row| row.id.as_deref() == Some("pet-menu"))?;
+    let mut top = panel.y + MENU_PAD;
+    for row in &menu.rows[..index] {
+        top += if row.sep {
+            MENU_SEP_HEIGHT
+        } else {
+            MENU_ITEM_HEIGHT
+        };
+    }
+    let height = menu_height(&menu.sub_rows);
+    let mut x = panel.x + panel.width - 4.0;
+    if x + MENU_WIDTH > work.0 - 4.0 {
+        x = panel.x - MENU_WIDTH + 4.0;
+    }
+    let y = top.clamp(4.0, (work.1 - 4.0 - height).max(4.0));
+    Some(RectF::new(x.max(4.0), y, MENU_WIDTH, height))
+}
+
+/// The exact union of everything visible this frame, padded by 8 DIP and kept inside the work
+/// area: the window's box.
+pub fn compute_overlay_box(v: &OverlayViewState, work_w: f32, work_h: f32) -> ViewportBox {
+    let mut rects = Vec::with_capacity(6);
+    let b = v.pet_box();
+    rects.push(RectF::new(b.l, b.t, b.r - b.l, b.b - b.t));
+    if v.shadow_fade > 0.0 {
+        rects.push(v.shadow_rect());
+    }
+    if v.view == ShellView::None {
+        if v.rest_dot.is_some() {
+            rects.push(v.dot_rect());
+        }
+    } else {
+        let layout = v.layout();
+        rects.push(layout.pill_rect());
+        if v.view == ShellView::Deck {
+            rects.push(layout.deck_rect());
+            if v.cards.len() + usize::from(v.live.is_some()) >= 2 {
+                rects.push(layout.chips_rect());
+            }
+        }
+    }
+    if v.menu.open {
+        rects.push(menu_rect(&v.menu, (work_w, work_h)));
+        if let Some(sub) = menu_submenu_rect(&v.menu, (work_w, work_h)) {
+            rects.push(sub);
+        }
+    }
+    let area = RectF::new(0.0, 0.0, work_w, work_h);
+    physics::viewport_box(&rects, area, physics::PAD).unwrap_or(RectF::new(0.0, 0.0, 1.0, 1.0))
+}
+
+// ---- drawing ------------------------------------------------------------------------------
+
+type Sink<S> = fn(&mut S, OverlayEvent);
+
+fn put(e: El, x: f32, y: f32, origin: (f32, f32)) -> El {
+    e.absolute(x - origin.0, y - origin.1)
+}
+
+/// The whole overlay for this state.
+pub fn view<S: 'static>(v: &OverlayViewState, on: Sink<S>) -> El {
+    let t = &v.theme;
+    let origin = v.viewport_origin;
+    let layout = v.layout();
+    let mut children = Vec::with_capacity(8);
+
+    if v.shadow_fade > 0.0 {
+        let r = v.shadow_rect();
+        children.push(
+            put(el().key("shadow"), r.x, r.y, origin)
+                .size(r.width, r.height)
+                .pixels(&v.sprite.shadow_pixels),
+        );
+    }
+
+    children.push(pet_sprite(v, on));
+    if v.view == ShellView::None
+        && let Some(dot) = &v.rest_dot
+    {
+        children.push(rest_dot(v, dot, t));
+    }
+    if v.view != ShellView::None {
+        children.push(pill(v, &layout, t, on));
+        if v.view == ShellView::Deck {
+            children.push(deck(v, &layout, t, on));
+        }
+    }
+    if v.menu.open {
+        children.extend(menu(v, t, on));
+    }
+
+    el().key("overlay").w_full().h_full().children(children)
+}
+
+fn pet_sprite<S: 'static>(v: &OverlayViewState, on: Sink<S>) -> El {
+    let s = v.art_scale();
+    let b = v.pet_box();
+    let frame_w = FRAME_W as f32 * s;
+    let frame_h = FRAME_H as f32 * s;
+    let left = (b.l + b.r) / 2.0 - frame_w / 2.0;
+    let feet = v.sim.ground_y() - v.sim.alt - v.sim.frame.offset_y * v.sim.unit();
+    let top = feet - (v.sprite.metrics.bounds.bottom as f32 + 1.0) * s;
+    let origin = v.viewport_origin;
+    let label = v
+        .rest_dot
+        .as_ref()
+        .map_or_else(|| "T3 Pet".to_owned(), |dot| dot.label.clone());
+    let filter = if (v.sim.scale - 1.0).abs() < f32::EPSILON {
+        ImageFilter::Linear
+    } else {
+        ImageFilter::Nearest
+    };
+    put(el().key("pet"), left, top, origin)
+        .size(frame_w, frame_h)
+        .pixels(&v.sprite.pet_pixels)
+        .image_filter(filter)
+        .hit()
+        .role("img")
+        .label(label)
+        .cursor(Cursor::Grab)
+        .on_drag::<S>(move |state, drag, _| match drag.phase {
+            Phase::Down => on(state, OverlayEvent::PetPointerDown),
+            Phase::Move => {
+                let [x, y] = drag.window_point();
+                on(
+                    state,
+                    OverlayEvent::PetPointerMove(x + origin.0, y + origin.1),
+                );
+            }
+            Phase::Up => on(state, OverlayEvent::PetPointerUp),
+        })
+        .on_secondary_press::<S>(move |state, point: PointerPress, _| {
+            on(
+                state,
+                OverlayEvent::PetRightClick(point.x + origin.0, point.y + origin.1),
+            );
+        })
+        .on_hover_change::<S>(move |state, inside, _| on(state, OverlayEvent::PetHover(inside)))
+}
+
+fn rest_dot(v: &OverlayViewState, dot: &RestDot, t: &ThemeTokens) -> El {
+    let r = v.dot_rect();
+    let colour = match dot.kind {
+        RestDotKind::Waiting => t.waiting_foreground,
+        RestDotKind::Unread | RestDotKind::Working => t.accent_glass,
+    };
+    // The breathing loop is left out: a dot that holds still is the reduced-motion look anyway.
+    put(el().key("rest-dot"), r.x, r.y, v.viewport_origin)
+        .size(r.width, r.height)
+        .radius(RADIUS_PILL)
+        .fill(colour)
+        .box_shadow(Shadow {
+            spread: 2.0,
+            color: t.popover,
+            ..Shadow::default()
+        })
+        .box_shadow(Shadow {
+            y: 2.0,
+            blur: 6.0,
+            color: Color::BLACK.alpha(0.30),
+            ..Shadow::default()
+        })
+}
+
+fn pill<S: 'static>(
+    v: &OverlayViewState,
+    layout: &ShellLayout,
+    t: &ThemeTokens,
+    on: Sink<S>,
+) -> El {
+    let r = layout.pill_rect();
+    let unread = v.unread;
+    let live_state = v.live.as_ref().map(|live| live.state);
+
+    let open = pill_button(t, &icons::EXTERNAL_LINK, "Open T3 Code")
+        .on_press_tx::<S>(move |state, _| on(state, OverlayEvent::OpenT3App));
+
+    let mut bell = pill_button(t, &icons::BELL, "Show completed threads")
+        .expanded(v.view == ShellView::Deck)
+        .on_press_tx::<S>(move |state, _| on(state, OverlayEvent::ToggleStack));
+    match live_state {
+        Some(LiveState::Waiting) => {
+            bell = pill_button(t, &icons::ALERT_CIRCLE, "Show completed threads")
+                .expanded(v.view == ShellView::Deck)
+                .child(icon(&icons::ALERT_CIRCLE, 17.0).color(t.waiting_foreground))
+                .on_press_tx::<S>(move |state, _| on(state, OverlayEvent::ToggleStack));
+        }
+        Some(LiveState::Working) => {
+            // The spinner keeps turning under reduced motion: a still icon read as finished (#197).
+            bell = pill_button(t, &icons::LOADER, "Show completed threads")
+                .expanded(v.view == ShellView::Deck)
+                .child(
+                    el().size(17.0, 17.0)
+                        .looping(LoopSpec::rotation(1.0))
+                        .child(icon(&icons::LOADER, 17.0).color(t.muted_foreground)),
+                )
+                .on_press_tx::<S>(move |state, _| on(state, OverlayEvent::ToggleStack));
+        }
+        _ => {}
+    }
+    if unread > 0 && v.view != ShellView::Deck {
+        let count = if unread > 99 {
+            "99+".to_owned()
+        } else {
+            unread.to_string()
+        };
+        bell = bell.child(
+            el().key("badge")
+                .absolute(PILL_BUTTON - 14.0, -4.0)
+                .h(16.0)
+                .min_w(16.0)
+                .px(4.0)
+                .radius(RADIUS_PILL)
+                .fill(t.badge_bg)
+                .center()
+                .child(
+                    text(count)
+                        .font(TextStyle::new(10.0, 600.0))
+                        .color(t.badge_fg),
+                ),
+        );
+    }
+
+    let gear = pill_button(t, &icons::SETTINGS, "Settings")
+        .on_press_tx::<S>(move |state, _| on(state, OverlayEvent::OpenSettings));
+
+    let body = row()
+        .size(PILL_WIDTH, PILL_HEIGHT)
+        .px(4.0)
+        .gap(2.0)
+        .center_y()
+        .children([open, separator(t, 1), bell, separator(t, 2), gear]);
+    pill_surface(put(el().key("pill"), r.x, r.y, v.viewport_origin), t)
+        .size(r.width, r.height)
+        .hit()
+        .role("toolbar")
+        .label("Pet actions")
+        .on_hover_change::<S>(move |state, inside, _| on(state, OverlayEvent::ShellHover(inside)))
+        .child(body)
+}
+
+fn pill_button(t: &ThemeTokens, glyph: &'static rune::Icon, label: &str) -> El {
+    el().size(PILL_BUTTON, PILL_BUTTON)
+        .radius(RADIUS_PILL)
+        .center()
+        .hover_fill(t.pill_hover)
+        .role("button")
+        .label(label.to_owned())
+        .child(icon(glyph, 17.0).color(t.foreground))
+}
+
+fn separator(t: &ThemeTokens, at: usize) -> El {
+    el().key(format!("sep-{at}"))
+        .size(1.0, 16.0)
+        .mx(2.0)
+        .fill(t.pill_divider)
+}
+
+fn deck<S: 'static>(
+    v: &OverlayViewState,
+    layout: &ShellLayout,
+    t: &ThemeTokens,
+    on: Sink<S>,
+) -> El {
+    let cards = v.deck();
+    let front = v.front_index();
+    let origin = v.viewport_origin;
+    let below = layout.placement.side == Side::Below;
+
+    // Back to front, so each peeking edge is painted under the card in front of it.
+    let mut order: Vec<usize> = (0..cards.len()).collect();
+    order.sort_by_key(|&i| {
+        let depth = match cards::depth(i, front) {
+            cards::DeckLevel::Front(d) => d as usize,
+            cards::DeckLevel::Passed | cards::DeckLevel::Far => usize::MAX,
+        };
+        std::cmp::Reverse(depth)
+    });
+
+    let mut children = Vec::with_capacity(order.len());
+    for i in order {
+        let level = cards::depth(i, front);
+        let depth = match level {
+            cards::DeckLevel::Front(d) => d as usize,
+            cards::DeckLevel::Passed | cards::DeckLevel::Far => continue,
+        };
+        children.push(deck_card(
+            v, &cards[i], i, depth, front, layout, t, below, origin, on,
+        ));
+    }
+
+    let mut deck = put(
+        el().key("deck"),
+        layout.deck_rect().x,
+        layout.deck_rect().y,
+        origin,
+    )
+    .size(CARD_WIDTH, DECK_HEIGHT)
+    .hit()
+    .role("list")
+    .label("Completed threads")
+    .on_wheel::<S>(move |state, wheel: WheelEvent, _| {
+        if wheel.dy == 0.0 {
+            return false;
+        }
+        on(
+            state,
+            OverlayEvent::StepCard(if wheel.dy > 0.0 { 1 } else { -1 }),
+        );
+        true
+    })
+    .on_hover_change::<S>(move |state, inside, _| on(state, OverlayEvent::ShellHover(inside)))
+    .children(children);
+
+    if cards.len() >= 2 {
+        deck = deck.child(chips(v, layout, t, cards.len(), front, on));
+    }
+    deck
+}
+
+#[allow(clippy::too_many_arguments)] // one card's placement is one call's worth of context
+fn deck_card<S: 'static>(
+    v: &OverlayViewState,
+    card: &DeckCard,
+    index: usize,
+    depth: usize,
+    front: usize,
+    layout: &ShellLayout,
+    t: &ThemeTokens,
+    below: bool,
+    origin: (f32, f32),
+    on: Sink<S>,
+) -> El {
+    let deck = layout.deck_rect();
+    let offset = depth as f32 * STACK_STEP_Y;
+    let top = if below {
+        deck.y + offset
+    } else {
+        deck.y + deck.height - CARD_HEIGHT - offset
+    };
+    let swipe = if index == front { v.swipe_x } else { 0.0 };
+    let card_el = put(el().key(format!("card-{}", card.id())), deck.x, top, origin)
+        .size(CARD_WIDTH, CARD_HEIGHT)
+        .offset(swipe, 0.0)
+        .scale(1.0 - depth as f32 * STACK_STEP_SCALE)
+        .origin(0.5, if below { 0.0 } else { 1.0 })
+        .opacity(1.0 - depth as f32 * STACK_STEP_FADE);
+
+    if depth > 0 {
+        // A peeking card shows only its glass edge; pressing it brings it to the front.
+        return glass_surface(card_el, t, RADIUS_CARD, false)
+            .hit()
+            .on_press_tx::<S>(move |state, _| on(state, OverlayEvent::BringCardToFront(index)));
+    }
+
+    let id = card.id().to_owned();
+    let mut surface =
+        glass_surface(card_el, t, RADIUS_CARD, false).hover_fill(t.card_hover_surface);
+    surface = match card {
+        DeckCard::Live(live) => {
+            let open_live = live.thread_id.is_some();
+            surface
+                .role("listitem")
+                .label(format!("Live: {}", live.title))
+                .on_press_tx::<S>(move |state, _| {
+                    if open_live {
+                        on(state, OverlayEvent::OpenLive);
+                    }
+                })
+        }
+        DeckCard::Completed(_) => {
+            let view = v.card_view(&id);
+            let label = match view {
+                Some(c) if c.status == cards::RunOutcome::Failed => {
+                    format!("Failed: {}", c.title)
+                }
+                Some(c) => format!("Completed: {}", c.title),
+                None => "Completed thread".to_owned(),
+            };
+            let open = id.clone();
+            let dismiss = id.clone();
+            surface = surface
+                .role("listitem")
+                .label(label)
+                .on_press_tx::<S>(move |state, _| on(state, OverlayEvent::OpenCard(open.clone())))
+                .on_drag::<S>(move |state, drag, _| match drag.phase {
+                    Phase::Down => on(state, OverlayEvent::SwipeStart),
+                    Phase::Move => on(state, OverlayEvent::SwipeMove(drag.dx)),
+                    Phase::Up => on(state, OverlayEvent::SwipeEnd(drag.dx)),
+                })
+                .child(
+                    round_button(t, &icons::X, "Dismiss")
+                        .absolute(-7.0, -7.0)
+                        .on_press_tx::<S>(move |state, _| {
+                            on(state, OverlayEvent::DismissCard(dismiss.clone()))
+                        }),
+                );
+            surface
+        }
+    };
+    surface.child(card_body(v, card, t))
+}
+
+fn card_body(v: &OverlayViewState, card: &DeckCard, t: &ThemeTokens) -> El {
+    let (status_icon, status_colour, status_word) = match card {
+        DeckCard::Live(live) if live.state == LiveState::Waiting => (
+            &icons::ALERT_CIRCLE,
+            t.waiting_foreground,
+            "Needs your input",
+        ),
+        DeckCard::Live(_) => (&icons::LOADER, t.muted_foreground, "Working…"),
+        DeckCard::Completed(reference) => {
+            let failed = v
+                .card_view(&reference.id)
+                .is_some_and(|c| c.status == cards::RunOutcome::Failed);
+            if failed {
+                (&icons::X_CIRCLE, t.error_foreground, "Failed")
+            } else {
+                (&icons::CHECK_CIRCLE, t.success_foreground, "Completed")
+            }
+        }
+    };
+
+    let status = el().size(18.0, 18.0).center();
+    let status = match card {
+        DeckCard::Live(live) if live.state == LiveState::Working => status.child(
+            el().size(18.0, 18.0)
+                .looping(LoopSpec::rotation(1.0))
+                .child(icon(status_icon, 18.0).color(status_colour)),
+        ),
+        _ => status.child(icon(status_icon, 18.0).color(status_colour)),
+    };
+
+    let (title, detail) = match card {
+        DeckCard::Live(live) => {
+            let thought = live
+                .thought
+                .as_deref()
+                .map(thought_line)
+                .filter(|line| !line.is_empty());
+            let word = if live.state == LiveState::Waiting || thought.is_none() {
+                status_word.to_owned()
+            } else {
+                thought.unwrap_or_default()
+            };
+            let mut extras = Vec::new();
+            if live.subagents > 0 {
+                extras.push(format!(
+                    "{} subagent{}",
+                    live.subagents,
+                    if live.subagents == 1 { "" } else { "s" }
+                ));
+            }
+            if live.more > 0 {
+                extras.push(format!("+{} more", live.more));
+            }
+            (live.title.clone(), (word, extras))
+        }
+        DeckCard::Completed(reference) => {
+            let snippet = v
+                .card_view(&reference.id)
+                .map(|c| c.snippet.clone())
+                .unwrap_or_default();
+            (String::new(), (snippet, Vec::new()))
+        }
+    };
+
+    let title_text = match card {
+        DeckCard::Live(_) => one_line(&title, 34),
+        DeckCard::Completed(reference) => v
+            .card_view(&reference.id)
+            .map(|c| one_line(&c.title, 34))
+            .unwrap_or_default(),
+    };
+    let (detail_text, extras) = detail;
+    let failed = matches!(card, DeckCard::Completed(_)) && status_word == "Failed";
+
+    let mut line1 = row().gap(6.0).center_y();
+    if !title_text.is_empty() {
+        line1 = line1.child(
+            text(title_text)
+                .font(TextStyle::new(13.0, 600.0))
+                .color(t.card_foreground()),
+        );
+    }
+    match card {
+        DeckCard::Live(_) => {
+            if !detail_text.is_empty() {
+                line1 = line1.child(
+                    text(one_line(&detail_text, 52))
+                        .font(TextStyle::new(12.5, 400.0))
+                        .color(t.muted_foreground),
+                );
+            }
+            for extra in extras {
+                line1 = line1.child(
+                    text(extra)
+                        .font(TextStyle::new(12.5, 400.0))
+                        .color(t.muted_foreground.alpha(0.75)),
+                );
+            }
+        }
+        DeckCard::Completed(_) if failed => {
+            line1 = line1.child(
+                text("Failed")
+                    .font(TextStyle::new(12.5, 600.0))
+                    .color(t.error_foreground),
+            );
+        }
+        DeckCard::Completed(_) => {}
+    }
+
+    let mut column = col().grow(1.0).gap(3.0).max_w(284.0);
+    column = column.child(line1);
+    if matches!(card, DeckCard::Completed(_)) && !detail_text.is_empty() {
+        column = column.child(
+            text(one_line(&detail_text, 52))
+                .font(TextStyle::new(12.5, 400.0))
+                .color(t.muted_foreground),
+        );
+    }
+
+    let mut main = row()
+        .size(CARD_WIDTH, CARD_HEIGHT)
+        .pl(14.0)
+        .pr(16.0)
+        .gap(8.0)
+        .center_y()
+        .hit()
+        .child(status)
+        .child(column);
+
+    if let DeckCard::Completed(reference) = card
+        && let Some(view) = v.card_view(&reference.id)
+    {
+        main = main.child(
+            el().w(44.0).justify_end().child(
+                text(rel_time(view.completed_at, v.now_ms))
+                    .font(TextStyle::new(11.0, 400.0))
+                    .color(t.muted_foreground),
+            ),
+        );
+    }
+    main
+}
+
+fn round_button(t: &ThemeTokens, glyph: &'static rune::Icon, label: &str) -> El {
+    el().size(ROUND_BTN, ROUND_BTN)
+        .radius(RADIUS_PILL)
+        .center()
+        .fill(t.popover)
+        .border(1.0, t.card_border)
+        .shadow(2.0, 6.0, Color::BLACK.alpha(0.25))
+        .hit()
+        .role("button")
+        .label(label.to_owned())
+        .child(icon(glyph, 12.0).color(t.foreground))
+}
+
+fn chips<S: 'static>(
+    v: &OverlayViewState,
+    layout: &ShellLayout,
+    t: &ThemeTokens,
+    total: usize,
+    front: usize,
+    on: Sink<S>,
+) -> El {
+    let rect = layout.chips_rect();
+    let active = v.keys_active;
+    let border = if active {
+        t.accent_glass
+    } else {
+        t.card_border
+    };
+    let count = format!("{} / {}", front + 1, total);
+    let chip = |glyph: &'static rune::Icon, label: &str| {
+        el().size(ROUND_BTN, ROUND_BTN)
+            .radius(RADIUS_PILL)
+            .center()
+            .fill(t.popover)
+            .border(1.0, border)
+            .hover_fill(t.pill_hover)
+            .hit()
+            .role("button")
+            .label(label.to_owned())
+            .child(icon(glyph, 12.0).color(t.foreground))
+    };
+    put(col(), rect.x, rect.y, v.viewport_origin)
+        .size(rect.width, rect.height)
+        .items_center()
+        .gap(4.0)
+        .role("group")
+        .label("Browse completed threads")
+        .child(
+            chip(&icons::ARROW_UP, "Previous card")
+                .on_press_tx::<S>(move |state, _| on(state, OverlayEvent::StepCard(-1))),
+        )
+        .child(
+            text(count)
+                .font(TextStyle::new(10.0, 600.0))
+                .color(if active { t.accent_glass } else { t.foreground }),
+        )
+        .child(
+            chip(&icons::ARROW_DOWN, "Next card")
+                .on_press_tx::<S>(move |state, _| on(state, OverlayEvent::StepCard(1))),
+        )
+}
+
+// ---- the menu -----------------------------------------------------------------------------
+
+fn menu<S: 'static>(v: &OverlayViewState, t: &ThemeTokens, on: Sink<S>) -> Vec<El> {
+    let origin = v.viewport_origin;
+    let (w, h) = v.work;
+    let backdrop = put(el().key("menu-backdrop"), 0.0, 0.0, origin)
+        .size(w, h)
+        .hit()
+        .role("presentation")
+        .on_background_press_tx::<S>(move |state, _| on(state, OverlayEvent::MenuClose));
+
+    let rect = menu_rect(&v.menu, v.work);
+    let panel = glass_surface(
+        put(col().key("menu"), rect.x, rect.y, origin),
+        t,
+        RADIUS_CARD,
+        false,
+    )
+    .size(rect.width, rect.height)
+    .py(MENU_PAD)
+    .hit()
+    .role("menu")
+    .label("Pet menu")
+    .children(menu_rows(v, &v.menu.rows, 0, t, on));
+
+    let mut out = vec![backdrop, panel];
+    if let Some(sub) = menu_submenu_rect(&v.menu, v.work) {
+        out.push(
+            glass_surface(
+                put(col().key("menu-sub"), sub.x, sub.y, origin),
+                t,
+                RADIUS_CARD,
+                false,
+            )
+            .size(sub.width, sub.height)
+            .py(MENU_PAD)
+            .hit()
+            .role("menu")
+            .label("Switch pet")
+            .children(menu_rows(v, &v.menu.sub_rows, v.menu.rows.len(), t, on)),
+        );
+    }
+    out
+}
+
+fn menu_rows<S: 'static>(
+    v: &OverlayViewState,
+    rows: &[MenuRow],
+    offset: usize,
+    t: &ThemeTokens,
+    on: Sink<S>,
+) -> Vec<El> {
+    let selected = if offset == 0 {
+        v.menu.selected
+    } else {
+        v.menu.sub_selected
+    };
+    rows.iter()
+        .enumerate()
+        .map(|(i, row)| {
+            if row.sep {
+                return el().h(1.0).my(4.0).mx(6.0).fill(t.border);
+            }
+            let highlighted = selected == (i as isize);
+            let mut item = el()
+                .key(format!("menu-row-{offset}-{i}"))
+                .h(MENU_ITEM_HEIGHT)
+                .px(8.0)
+                .gap(8.0)
+                .center_y()
+                .radius(8.0)
+                .role(if row.toggle {
+                    "menuitemcheckbox"
+                } else {
+                    "menuitem"
+                })
+                .checked(row.checked)
+                .label(row.label.clone().unwrap_or_default());
+            if highlighted {
+                item = item.fill(t.control_hover());
+            } else {
+                item = item.hover_fill(t.control_hover());
+            }
+            if let Some(glyph) = row.icon.as_deref().and_then(icons::for_menu) {
+                item = item.child(icon(glyph, 16.0).color(t.muted_foreground));
+            }
+            item = item.child(
+                el().grow(1.0).child(
+                    text(row.label.clone().unwrap_or_default())
+                        .font(TextStyle::new(13.0, 400.0))
+                        .color(t.card_foreground()),
+                ),
+            );
+            if row.checked {
+                item = item.child(icon(&icons::CHECK, 16.0).color(t.foreground));
+            }
+            if let Some(hint) = &row.hint {
+                item = item.child(
+                    text(hint.clone())
+                        .font(TextStyle::new(11.0, 400.0))
+                        .color(t.muted_foreground),
+                );
+            }
+            if row.id.as_deref() == Some("pet-menu") {
+                item = item
+                    .child(icon(&icons::CHEVRON_RIGHT, 14.0).color(t.muted_foreground))
+                    .expanded(v.menu.submenu);
+            }
+            let action = shell::menu_action(row);
+            let is_submenu = row.id.as_deref() == Some("pet-menu");
+            let open = v.menu.submenu;
+            let hover_index = offset + i;
+            item.hit()
+                .on_press_tx::<S>(move |state, _| match (&action, is_submenu) {
+                    (Some(action), false) => on(state, OverlayEvent::MenuPick(action.clone())),
+                    (_, true) => on(state, OverlayEvent::MenuSubmenu(!open)),
+                    _ => {}
+                })
+                .on_hover::<S>(move |state| on(state, OverlayEvent::MenuHover(hover_index)))
+        })
+        .collect()
+}
+
+// ---- demo scenes --------------------------------------------------------------------------
+
+/// A fixed sample state for each UI scene, so Phase 3B can snapshot the overlay headlessly.
+pub fn demo_state(scene: &str) -> OverlayViewState {
+    let mut state = OverlayViewState::new(LoadedSprite::pip());
+    state.now_ms = 1_700_000_000_000;
+    state.sim.cursor = t3pet_core::physics::Cursor {
+        x: 300.0,
+        y: 400.0,
+        has: true,
+        moved_at: 0.0,
+    };
+    state.sim.x = 720.0;
+    state.sim.alt = 0.0;
+    state.sim.frame.row = 0;
+    state.rest_dot = shell::rest_dot(Some("working"), 2);
+    state.cards = demo_cards(state.now_ms);
+
+    match scene {
+        "idle" => {}
+        "working" => {
+            state.shell = ShellState::Hovered;
+            state.view = ShellView::Pill;
+            state.rest_dot = None;
+            state.live = Some(demo_live(LiveState::Working));
+            state.sim.frame.row = 7;
+        }
+        "waiting" => {
+            state.shell = ShellState::Hovered;
+            state.view = ShellView::Pill;
+            state.rest_dot = None;
+            state.live = Some(demo_live(LiveState::Waiting));
+            state.sim.frame.row = 6;
+        }
+        "expanded-stack" => {
+            state.shell = ShellState::Expanded;
+            state.view = ShellView::Deck;
+            state.rest_dot = None;
+            state.keys_active = true;
+            state.cards.truncate(4);
+        }
+        "context-menu" => {
+            state.view = ShellView::Pill;
+            state.shell = ShellState::Hovered;
+            let (rows, sub) = MenuState::build(true, false, 2, &[], None);
+            state.menu = MenuState::open_at(843.0, 573.0, rows, sub);
+        }
+        _ => panic!("unknown demo scene {scene}"),
+    }
+    state.prepare();
+    let b = compute_overlay_box(&state, state.work.0, state.work.1);
+    state.viewport_origin = (b.x, b.y);
+    state
+}
+
+fn demo_live(state: LiveState) -> LiveCard {
+    LiveCard {
+        state,
+        title: "Fix the flaky card spinner".to_owned(),
+        thread_id: Some("thread-1".to_owned()),
+        more: 2,
+        subagents: 1,
+        thread_ids: vec!["thread-1".to_owned(), "thread-2".to_owned()],
+        thought: Some("Checking the frame timing".to_owned()),
+    }
+}
+
+fn demo_cards(now: u64) -> Vec<CardView> {
+    let sample = [
+        (
+            "run-1",
+            "Fix the flaky card spinner",
+            cards::RunOutcome::Completed,
+            "The spinner now keeps its phase between updates.",
+            2,
+            false,
+        ),
+        (
+            "run-2",
+            "Port the status poller to Rust",
+            cards::RunOutcome::Completed,
+            "Read-only SQLite, 250 ms poll, one worker thread.",
+            18,
+            false,
+        ),
+        (
+            "run-3",
+            "Release v0.6.3",
+            cards::RunOutcome::Failed,
+            "The tag push was rejected because the branch moved.",
+            240,
+            true,
+        ),
+        (
+            "run-4",
+            "Design the glass card stack",
+            cards::RunOutcome::Completed,
+            "Four layers, 7px apart, 2% smaller and 22% fainter each.",
+            2_000,
+            true,
+        ),
+    ];
+    sample
+        .iter()
+        .map(|(id, title, status, snippet, minutes, read)| CardView {
+            id: (*id).to_owned(),
+            title: (*title).to_owned(),
+            status: *status,
+            completed_at: now.saturating_sub(minutes * 60_000),
+            snippet: (*snippet).to_owned(),
+            read: *read,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Cx, Env, Runtime};
+
+    /// The overlay's real view, with a state that ignores events: a headless frame runs the same
+    /// element tree, Taffy layout and hit lists the app would.
+    struct Demo {
+        state: OverlayViewState,
+    }
+
+    fn demo_view(s: &Demo, _: &mut Cx<Demo>) -> El {
+        view(&s.state, |_: &mut Demo, _: OverlayEvent| {})
+    }
+
+    #[test]
+    fn every_demo_scene_lays_out_headlessly() {
+        for scene in [
+            "idle",
+            "working",
+            "waiting",
+            "expanded-stack",
+            "context-menu",
+        ] {
+            let mut rt = Runtime::new(
+                Demo {
+                    state: demo_state(scene),
+                },
+                demo_view,
+                (1100.0, 800.0),
+                Env::new(true, 1.0),
+            );
+            rt.frame(0.0);
+            assert_eq!(rt.state.state.view, demo_state(scene).view);
+        }
+    }
+
+    fn rect_of(rt: &Runtime<Demo>, key: &str) -> [f32; 4] {
+        rt.elements()
+            .into_iter()
+            .find(|info| info.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("no element keyed {key}"))
+            .rect
+    }
+
+    #[test]
+    fn the_pet_pill_deck_and_cards_land_where_the_layout_says() {
+        let state = demo_state("expanded-stack");
+        let (ox, oy) = state.viewport_origin;
+        let layout = state.layout();
+        let deck = layout.deck_rect();
+        let pill = layout.pill_rect();
+        let mut rt = Runtime::new(
+            Demo {
+                state: demo_state("expanded-stack"),
+            },
+            demo_view,
+            (1100.0, 800.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+
+        // The pet's frame is 192 art px wide at scale 1, feet on the ground.
+        let pet = rect_of(&rt, "pet");
+        assert!((pet[2] - 192.0).abs() < 0.5, "pet width {pet:?}");
+        assert!((pet[3] - 208.0).abs() < 0.5, "pet height {pet:?}");
+
+        let deck_rect = rect_of(&rt, "deck");
+        assert!((deck_rect[0] - (deck.x - ox)).abs() < 0.5);
+        assert!((deck_rect[1] - (deck.y - oy)).abs() < 0.5);
+        assert!((deck_rect[2] - CARD_WIDTH).abs() < 0.5);
+
+        let pill_rect = rect_of(&rt, "pill");
+        assert!((pill_rect[0] - (pill.x - ox)).abs() < 0.5);
+        assert!((pill_rect[1] - (pill.y - oy)).abs() < 0.5);
+
+        assert!(
+            rect_of(&rt, "card-run-1")[3] > 0.0,
+            "the front card is laid out"
+        );
+    }
+
+    #[test]
+    fn the_menu_and_its_submenu_stay_inside_the_work_area() {
+        let mut state = demo_state("context-menu");
+        state.menu.submenu = true;
+        let menu = menu_rect(&state.menu, state.work);
+        let sub = menu_submenu_rect(&state.menu, state.work).unwrap();
+        for rect in [menu, sub] {
+            assert!(rect.x >= 0.0 && rect.right() <= state.work.0);
+            assert!(rect.y >= 0.0 && rect.bottom() <= state.work.1);
+        }
+        let mut rt = Runtime::new(
+            Demo { state },
+            demo_view,
+            (1100.0, 800.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        assert!(rect_of(&rt, "menu")[3] > 0.0);
+        assert!(rect_of(&rt, "menu-sub")[3] > 0.0);
+    }
+
+    #[test]
+    fn every_demo_scene_builds_and_has_a_box() {
+        for scene in [
+            "idle",
+            "working",
+            "waiting",
+            "expanded-stack",
+            "context-menu",
+        ] {
+            let state = demo_state(scene);
+            assert!(state.viewport_origin.0 >= 0.0);
+            let b = compute_overlay_box(&state, state.work.0, state.work.1);
+            assert!(b.width >= 1.0 && b.height >= 1.0);
+            assert!(b.x >= 0.0 && b.y >= 0.0);
+            assert!(b.right() <= state.work.0 && b.bottom() <= state.work.1);
+        }
+    }
+
+    #[test]
+    fn the_stack_scene_shows_four_cards_and_the_menu_opens() {
+        let stack = demo_state("expanded-stack");
+        assert_eq!(stack.view, ShellView::Deck);
+        assert_eq!(stack.deck().len(), 4);
+        let menu = demo_state("context-menu");
+        assert!(menu.menu.open);
+        assert!(!menu.menu.rows.is_empty());
+    }
+
+    #[test]
+    fn the_box_holds_the_pet_and_the_open_stack() {
+        let state = demo_state("expanded-stack");
+        let b = compute_overlay_box(&state, state.work.0, state.work.1);
+        let layout = state.layout();
+        let deck = layout.deck_rect();
+        assert!(b.x <= deck.x && b.right() >= deck.right());
+        assert!(b.y <= deck.y && b.bottom() >= deck.bottom());
+        let pet = state.pet_box();
+        assert!(b.x <= pet.l && b.right() >= pet.r);
+    }
+
+    #[test]
+    fn stepping_and_keeping_the_front_stay_in_range() {
+        let mut state = demo_state("expanded-stack");
+        state.front = 3;
+        assert_eq!(state.front_index(), 3);
+        state.cards.truncate(1);
+        assert_eq!(state.front_index(), 0);
+    }
+
+    #[test]
+    fn a_menu_near_the_edge_is_kept_inside_the_work_area() {
+        let mut state = demo_state("context-menu");
+        state.menu.anchor = (1435.0, 895.0);
+        let rect = menu_rect(&state.menu, state.work);
+        assert!(rect.right() <= state.work.0);
+        assert!(rect.bottom() <= state.work.1);
+    }
+}

@@ -17,7 +17,7 @@
 
 use rune::{
     App, AppSpec, Color, Cx, El, KeyPolicy, OverlayInput, OverlayOptions, OverlayPlacement,
-    OverlaySpec, TextStyle, el, text, tok,
+    OverlaySpec, TextStyle, col, el, text, tok,
 };
 
 use t3pet_core::PetState;
@@ -28,7 +28,7 @@ const OVERLAY_SIZE: (f32, f32) = (280.0, 104.0);
 /// Where the overlay sits, in points from the primary display's top-left.
 const OVERLAY_AT: (f32, f32) = (120.0, 120.0);
 
-/// The label on the card. The pet's real presence arrives with the sprite work.
+/// The label on the card, shown while the smoke app has nothing else to say.
 const LABEL: &str = "Pip ready";
 
 /// What the smoke app remembers between frames.
@@ -56,14 +56,24 @@ fn card(s: &Smoke) -> El {
     } else {
         format!("{} · {count}", s.state.label())
     };
-    t3pet_ui::card("pip-card", LABEL)
-        .hit()
-        .on_press(|s: &mut Smoke| s.presses += 1)
-        .child(
-            text(subtitle)
-                .font(TextStyle::new(12.0, 450.0))
-                .color(Color::WHITE.alpha(0.7)),
-        )
+    t3pet_ui::tokens::glass_surface(
+        col().key("pip-card").px(18.0).py(14.0).gap(3.0),
+        &t3pet_ui::tokens::ThemeTokens::dark(),
+        18.0,
+        false,
+    )
+    .hit()
+    .on_press(|s: &mut Smoke| s.presses += 1)
+    .child(
+        text(LABEL)
+            .font(TextStyle::new(14.0, 600.0))
+            .color(Color::WHITE),
+    )
+    .child(
+        text(subtitle)
+            .font(TextStyle::new(12.0, 450.0))
+            .color(Color::WHITE.alpha(0.7)),
+    )
 }
 
 /// The overlay's view. Its root draws no fill, so everything the card leaves clear stays
