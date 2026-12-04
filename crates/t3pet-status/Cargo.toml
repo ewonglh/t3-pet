@@ -9,7 +9,9 @@ description = "Reads T3's state, read-only, behind one interface."
 t3pet-core = { workspace = true }
 serde = { workspace = true }
 rusqlite = { workspace = true }
-# The poll loop runs on a multi-threaded runtime; the query work stays off the render thread.
+# Kept (unused) so Cargo.lock stays put while sibling crates change in parallel: Phase 2's poll
+# loop is a plain std thread, and the WebSocket live source after Phase 3 decides whether tokio
+# earns its place. Drop this and `serde` then if it does not.
 tokio = { workspace = true }
 
 [lints]

@@ -1,79 +1,57 @@
 //! Reads T3's state.
 //!
 //! All knowledge of T3's internals lives here: every table, column and file name stays in this
-//! crate, behind [`StatusSource`], so a change in a T3 update is a one-crate fix. Nothing outside
-//! imports anything else from here.
+//! crate, so a change in a T3 update is a one-crate fix. [`SqliteStatusPoller`] is the entry point;
+//! the app only consumes its [`StatusEvent`]s.
 //!
-//! **T3 data is read-only.** Databases are opened with
-//! [`OpenFlags::SQLITE_OPEN_READ_ONLY`], and only the two files T3 owns are named:
-//! `~/.t3/userdata/statev2.sqlite` and `~/.t3/userdata/environment-id`. Nothing else under
-//! `~/.t3/userdata` (especially `secrets`) is read, listed or logged.
-//!
-//! Phase 0 fixes the shape only: no table is queried yet.
+//! **T3 data is read-only.** Databases are opened with [`OpenFlags::SQLITE_OPEN_READ_ONLY`] and
+//! `PRAGMA query_only`, and only the two files T3 owns are named: `~/.t3/userdata/statev2.sqlite`
+//! and `~/.t3/userdata/environment-id`. Nothing else under `~/.t3/userdata` (especially `secrets`)
+//! is read, listed or logged.
 
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags};
-use serde::{Deserialize, Serialize};
 
-use t3pet_core::PetState;
+mod environment;
+mod poller;
+mod queries;
 
-/// A change worth waking the overlay for. One enum keeps the interface small: the UI reacts to
-/// events rather than reading T3 itself.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StatusEvent {
-    /// The pet's visible state changed.
-    Activity { state: PetState },
-    /// A thread's run finished, so a card may be added to the stack.
-    RunCompleted { thread_id: String, title: String },
-    /// T3 switched between live and offline mode.
-    Mode { live: bool },
+pub use environment::{environment_id_path, read_environment_id, read_environment_id_from};
+pub use poller::{SourceMode, SqliteStatusPoller, StatusEvent};
+pub use queries::{ActivityStatus, LOOKBACK_MS, Queries, RECENT_MS};
+
+/// `~/.t3/userdata`, the only folder this crate reads from.
+pub(crate) fn userdata_dir() -> PathBuf {
+    std::env::home_dir()
+        .unwrap_or_default()
+        .join(".t3")
+        .join("userdata")
 }
 
-/// The two files this crate may read, resolved from a home directory so tests never touch a real
-/// profile.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct T3Paths {
-    pub state_db: PathBuf,
-    pub environment_id: PathBuf,
-}
-
-impl T3Paths {
-    /// `~/.t3/userdata/statev2.sqlite` and `~/.t3/userdata/environment-id` under `home`.
-    pub fn under(home: impl AsRef<Path>) -> Self {
-        let userdata = home.as_ref().join(".t3").join("userdata");
-        Self {
-            state_db: userdata.join("statev2.sqlite"),
-            environment_id: userdata.join("environment-id"),
-        }
-    }
-
-    /// Whether both files exist, so a caller can fall back to the offline source quietly.
-    pub fn present(&self) -> bool {
-        self.state_db.is_file() && self.environment_id.is_file()
+/// `~/.t3/userdata/statev2.sqlite`, or `T3_STATE_DB` when that is set.
+pub fn default_state_db() -> PathBuf {
+    match std::env::var_os("T3_STATE_DB") {
+        Some(path) => PathBuf::from(path),
+        None => userdata_dir().join("statev2.sqlite"),
     }
 }
-
-/// A T3 environment id, which thread links embed. Kept as its own type so it cannot be confused
-/// with a thread id.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct EnvironmentId(pub String);
 
 /// Opens a T3 database read-only. Writes to `~/.t3` are never allowed, so this is the only way
 /// this crate opens one.
 pub fn open_read_only(path: impl AsRef<Path>) -> rusqlite::Result<Connection> {
-    Connection::open_with_flags(
+    let conn = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-}
-
-/// One poll of T3: returns what changed since the last poll. A source owns its connection and
-/// its cursor; the renderer only consumes events.
-pub trait StatusSource {
-    fn poll(&mut self) -> Vec<StatusEvent>;
+    )?;
+    // query_only is belt and braces on top of the read-only flag; the timeout keeps a poll from
+    // failing while T3 is mid-write; the 64 MB page cache took a poll from ~73 ms to ~15 ms (#177).
+    conn.execute_batch(
+        "PRAGMA query_only = ON; PRAGMA busy_timeout = 250; PRAGMA cache_size = -65536;",
+    )?;
+    Ok(conn)
 }
 
 #[cfg(test)]
@@ -93,16 +71,16 @@ mod tests {
     }
 
     #[test]
-    fn paths_sit_under_dot_t3_userdata() {
-        let paths = T3Paths::under("C:/Users/Example");
-        assert!(paths.state_db.ends_with("statev2.sqlite"));
-        assert!(paths.environment_id.ends_with("environment-id"));
-        assert!(paths.state_db.parent().unwrap().ends_with("userdata"));
+    fn the_default_state_db_sits_under_dot_t3_userdata() {
+        let path = default_state_db();
+        assert!(path.ends_with("statev2.sqlite"));
+        assert!(path.parent().unwrap().ends_with("userdata"));
         assert_eq!(
-            paths
-                .state_db
-                .parent()
-                .unwrap()
+            userdata_dir().file_name().unwrap().to_str(),
+            Some("userdata")
+        );
+        assert_eq!(
+            userdata_dir()
                 .parent()
                 .unwrap()
                 .file_name()
@@ -114,7 +92,7 @@ mod tests {
 
     #[test]
     fn only_the_two_named_files_are_ever_addressed() {
-        let paths = T3Paths::under("/home/example");
+        let paths = [default_state_db(), environment_id_path()];
         let text = format!("{paths:?}");
         assert!(
             !text.contains("secrets"),

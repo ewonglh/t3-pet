@@ -1,70 +1,41 @@
-//! Windows platform glue: the cursor the pet tracks, the tray menu, and (later) the native
-//! overlay window styles.
+//! Windows platform glue: the cursor the pet tracks, the notification-area icon and menu, and the
+//! hand-offs to T3 Code and the shell.
 //!
-//! t3-pet is Windows 11 only, so everything here may assume Win32. The non-Windows arms exist so
-//! `cargo check` and `cargo test` still run when the workspace is opened on another machine, and
-//! they return "no answer" rather than a fake one.
+//! t3-pet is Windows 11 only, so the crate is empty on anything else rather than carrying stubs
+//! that pretend to answer.
 
+#![cfg(windows)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use t3pet_core::PetState;
+pub mod single_instance;
+pub mod tray;
+pub mod win32;
 
-/// A cursor position in desktop pixels, with the primary display's top-left as the origin and
-/// positive y pointing down (the space `t3pet_core::Point` uses).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CursorPosition {
-    pub x: i32,
-    pub y: i32,
-}
+pub use single_instance::SingleInstance;
+pub use tray::{TrayCommand, TrayHandle, TrayState, tray_icon_from_sheet};
+pub use win32::{
+    MonitorInfo, cursor_pos, foreground_rect, lend_foreground, monitors, open_protocol_app,
+    open_url, set_app_user_model_id, system_uses_dark_theme,
+};
 
-/// Where the pointer is now, or `None` when Windows will not say (a service session, a locked
-/// desktop). The overlay polls this on its animation tick rather than hooking the mouse, which is
-/// what the Electron version does too.
-#[cfg(windows)]
-pub fn cursor_position() -> Option<CursorPosition> {
-    let mut point = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
-    // SAFETY: `GetCursorPos` reads no memory and writes exactly one `POINT` through the pointer
-    // given; `point` is a live local of that type, so the write stays inside it. The return value
-    // says whether the desktop allowed the read.
-    let ok = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point) };
-    (ok != 0).then_some(CursorPosition {
-        x: point.x,
-        y: point.y,
-    })
-}
+/// A NUL-terminated UTF-16 copy of `text`, the form every Win32 `W` call takes.
+pub(crate) fn wide(text: &str) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
 
-/// Non-Windows builds have no cursor to read here; the app is Windows 11 only anyway.
-#[cfg(not(windows))]
-pub fn cursor_position() -> Option<CursorPosition> {
-    None
-}
-
-/// What the tray menu asks the app to do. Phase 0 defines the vocabulary; the menu and its icons
-/// arrive with the settings work.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TrayCommand {
-    /// Open the settings window.
-    Settings,
-    /// Force a state, for testing without a live T3.
-    ForceState(PetState),
-    /// Follow the cursor with the pet's head.
-    FollowCursor(bool),
-    /// Open a pet folder by its name.
-    ChoosePet,
-    /// Quit the app.
-    Quit,
+    std::ffi::OsStr::new(text)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::wide;
 
     #[test]
-    fn asking_for_the_cursor_never_panics() {
-        let position = cursor_position();
-        if let Some(position) = position {
-            // A desktop can be any size, but not negative in extent.
-            assert!(position.x.abs() < i32::MAX && position.y.abs() < i32::MAX);
-        }
+    fn wide_strings_end_in_a_single_nul() {
+        assert_eq!(wide(""), vec![0]);
+        assert_eq!(wide("t3"), vec![b't' as u16, b'3' as u16, 0]);
+        assert_eq!(wide("é").last(), Some(&0));
     }
 }

@@ -3938,6 +3938,7 @@ dependencies = [
 name = "t3pet-platform"
 version = "0.7.0-alpha.1"
 dependencies = [
+ "image",
  "muda",
  "t3pet-core",
  "tray-icon",
