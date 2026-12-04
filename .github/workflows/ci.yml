@@ -1,0 +1,48 @@
+name: ci
+
+# Checks the Rust workspace. The app is Windows-only (Win32, DX12, MSVC), so there is no Linux or
+# macOS job. The snapshots are rendered headlessly and kept as an artifact, even when a step fails.
+on:
+  push:
+    branches:
+      - main
+      - feat/rust-rune-rewrite
+  pull_request: {}
+  workflow_dispatch: {}
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      # rust-toolchain.toml pins stable-x86_64-pc-windows-msvc, which is the runner's own stable
+      # host toolchain; rustfmt and clippy are the only extras.
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache the Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check the formatting
+        run: cargo fmt --all --check
+
+      - name: Lint
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Render the scene snapshots
+        run: pwsh -File scripts/snap-scenes.ps1
+
+      - name: Upload the snapshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snaps
+          path: target/snaps
+          if-no-files-found: warn

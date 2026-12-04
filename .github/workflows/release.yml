@@ -1,9 +1,10 @@
 name: release
 
-# Builds the Windows installer on a v* tag and attaches it to a draft GitHub release.
-# The tag itself is made by a maintainer when a milestone closes (see AGENTS.md, "Milestones and
-# versions" and docs/release.md); this workflow never creates tags or publishes a release. The
-# release stays a draft until someone reviews the notes and the attached files.
+# Builds the per-user installer, the portable zip the updater downloads, and the scene snapshots on
+# a v* tag, then attaches the installer and the zip to a draft GitHub release. The tag is made by a
+# maintainer when a milestone closes (AGENTS.md, "Milestones and versions", and docs/release.md);
+# this workflow never makes a tag and never publishes. The release stays a draft until someone
+# reviews the notes and the attached files.
 on:
   push:
     tags:
@@ -11,7 +12,7 @@ on:
   workflow_dispatch: {} # run by hand against a branch, to try the build without a tag
 
 permissions:
-  contents: write # create the draft release and upload the installer
+  contents: write # create the draft release and upload the files
 
 jobs:
   build:
@@ -20,41 +21,77 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
 
-      - name: Set up Node
-        uses: actions/setup-node@v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
         with:
-          node-version: '24'
-          cache: npm
+          components: rustfmt, clippy
 
-      - name: Install
-        run: npm ci
+      - name: Cache the Rust build
+        uses: Swatinem/rust-cache@v2
+
+      # The same checks as ci.yml, so a tag cannot ship what a pull request would have failed.
+      - name: Check the formatting
+        run: cargo fmt --all --check
+
+      - name: Lint
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Test
-        run: npm test
+        run: cargo test --workspace
 
+      - name: Render the scene snapshots
+        run: pwsh -File scripts/snap-scenes.ps1
+
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --locked --version 0.11.8
+
+      - name: Build the release binary
+        run: cargo build -p t3pet-app --release
+
+      # The per-user NSIS installer, dist\t3pet-app_<version>_x64-setup.exe. build.rs writes
+      # build\icon.ico from Pip's sheet on the way.
       - name: Build the installer
-        run: npm run dist
+        run: cargo packager -p t3pet-app --release
 
-      - name: Upload the installer as a workflow artifact
+      # self_update's GitHub backend picks the asset whose name contains the full target triple
+      # (crates/t3pet-app/src/update.rs), so the zip is named after it, with t3pet-app.exe at its
+      # root. The installer is not used for updates.
+      - name: Make the portable updater zip
+        shell: pwsh
+        run: |
+          Compress-Archive -Path target\release\t3pet-app.exe `
+            -DestinationPath target\t3pet-app-x86_64-pc-windows-msvc.zip -Force
+
+      - name: Upload the installer and the zip as workflow artifacts
         uses: actions/upload-artifact@v4
         with:
           name: t3-pet-installer
           path: |
             dist/*.exe
-            dist/latest.yml
+            target/t3pet-app-x86_64-pc-windows-msvc.zip
 
-      # Draft release on a tag. The installer name carries the version (t3-pet Setup 0.1.0.exe), so
-      # it is globbed rather than spelled out, and nothing here publishes: the draft waits for a human.
-      - name: Attach the installer to a draft release
+      - name: Upload the snapshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snaps
+          path: target/snaps
+          if-no-files-found: warn
+
+      # Draft release on a v* tag only: a workflow_dispatch run builds and uploads the artifacts
+      # above but creates no release. The installer name carries the version, so it is globbed
+      # rather than spelled out. Nothing here publishes: the draft waits for a human.
+      - name: Attach the installer and the zip to a draft release
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $installer = Get-ChildItem dist -Filter '*.exe' | Where-Object { $_.Name -notlike '*__uninstaller*' } | Select-Object -First 1
+          $installer = Get-ChildItem dist -Filter '*setup.exe' | Select-Object -First 1
           if (-not $installer) { throw 'no installer in dist' }
-          gh release create $env:GITHUB_REF_NAME $installer.FullName dist/latest.yml `
+          gh release create $env:GITHUB_REF_NAME $installer.FullName `
+            target\t3pet-app-x86_64-pc-windows-msvc.zip `
             --draft `
             --title "t3-pet $env:GITHUB_REF_NAME" `
-            --notes "Windows installer, built from $env:GITHUB_SHA. See docs/release.md before publishing." `
+            --notes "Windows installer and portable zip, built from $env:GITHUB_SHA. See docs/release.md before publishing." `
             --repo $env:GITHUB_REPOSITORY
