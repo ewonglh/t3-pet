@@ -35,6 +35,37 @@ Each T3 thread with a finished turn gets one card in the stack beyond the pill, 
 - This is why the stack is recent work you have not cleared away, not a log of every finished run. Settling is T3 Code's own idea of "done and moved on", so a thread it settled on its own also drops out.
 - Dismissing a card (the x) hides the card and saves that in `cards.json`; it does **not** settle the thread in T3 Code. Settling from the pet needs a connection to T3 Code's server, which comes with the Live data milestone (see `docs/live-data.md`). Until then, to settle a thread properly, do it in T3 Code.
 
+## Snoozed threads (#111)
+
+T3 Code lets you snooze a thread: it is put to sleep until a time you pick, or until you wake it by hand (T3 writes `9999-12-31T23:59:59.000Z`, "indefinite"). The pet follows the same rules as T3 Code's own client (`packages/client-runtime/src/state/threadSettled.ts`, ported in `src/shared/snooze.js`), on both status paths.
+
+- **Asleep: hidden, like a settled thread.** No card, not counted as unread, and never the live card even while it works in the background.
+- **A hand-raise wakes it early.** Any one of these ends the snooze before its timer:
+  - a pending approval or other runtime request (`pendingRuntimeRequest.kind` other than `user_input`, which covers `auth_refresh` too);
+  - a question newer than the snooze (a `user_input` request created after `snoozedAt`). A question that was already there when you snoozed means "ask me later", so it does not wake it;
+  - a message waiting from a guest (`pendingGuestMessageCount` above zero);
+  - a run that failed after the snooze (`status` `failed` and `latestRunCompletedAt` after `snoozedAt`).
+  - A **completed** run does not wake it: a long-running snoozed thread keeps finishing background work and stays hidden until its timer.
+- **Woke: the card comes back, with a chip.** The thread's latest card returns to the front of the stack, unread even if you had read or dismissed it before the snooze, and shows a small sun and the word **Woke**.
+- **A wake while the pet is running opens the stack**, the same way a newly finished run does. The last 24 hours are replayed at start-up, so a wake from before the pet started restores the card without opening the stack.
+- **The chip clears** when you open or dismiss the card, when Mark all read runs, or when you visit the thread in T3 Code (`lastVisitedAt` at or after the wake time). A wake T3 Code was already visited for comes back quietly, with no chip, and a card you had dismissed stays dismissed.
+- **Timing.** T3 Code sends nothing when a timer passes, so the pet sets a timer for the earliest future `snoozedUntil` and re-checks then. An indefinite snooze is left alone until a hand-raise or a visit.
+
+**Which T3 field the rules read.** T3 Code's client works from its own `EnvironmentThreadShell`, which has a few fields the v2 wire shell (`OrchestrationV2ThreadShell`) and the projection table do not. The pet maps each from what is actually there:
+
+| Rule needs | Live v2 shell | `payload_json` / projection row |
+|---|---|---|
+| a pending approval | `pendingRuntimeRequest.kind` is set and is not `user_input` (so `auth_refresh` counts too) | latest `pending` row of `orchestration_v2_projection_runtime_requests`, its `kind` |
+| a pending question, and when | `pendingRuntimeRequest.kind === 'user_input'`, `pendingRuntimeRequest.createdAt` | same row's `kind` and `created_at` |
+| a subagent request | not on the wire shape; subagent shells are not listed, so the pet leaves it false and the child's own request shows | not read (the child thread is its own row) |
+| a guest message | `pendingGuestMessageCount` | `$.pendingGuestMessageCount` |
+| a run failure, and when | `status === 'failed'`, `latestRunCompletedAt` (a run that is no longer failing reads `idle`/`completed`, so it is not a failure) | latest run by `requested_at`: `status` and `completed_at` |
+| a completed run | `status === 'completed'`, `latestRunCompletedAt` (never a wake) | latest run: `status`, `completed_at` |
+| the snooze itself | `snoozedUntil`, `snoozedAt` | `$.snoozedUntil`, `$.snoozedAt` |
+| the visit that clears the chip | `lastVisitedAt` | `$.lastVisitedAt` |
+
+`hasPendingApprovals`, `hasPendingUserInput`, `pendingUserInputAt`, `pendingSubagentRequest`, and the `runtime`/`latestRun` objects from T3's client type are not on the wire shell; the table's left swap is the replacement. The shell has no "subagent request" signal the pet can see, and the projection table carries no guest count in a column, only inside `payload_json`.
+
 ## What a card shows
 
 - A green tick (completed) or a red cross (failed).

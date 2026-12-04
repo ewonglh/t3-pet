@@ -47,11 +47,13 @@
   // `prevIds` are the ids the shell already had; `since` is when it started watching. A card that
   // was not there before and finished after `since` is a new event: a run that has just completed
   // or failed. The replay at start-up (the last 24 hours) finished before `since`, so it never
-  // opens anything. Returns the card's id, or null.
+  // opens anything. A woken card is dated by its wake (#111), so a wake that happens while the pet
+  // runs opens the stack like a finished run, and one restored at start-up does not.
   function newCardId(prevIds, list, since) {
     for (const c of list) {
       if (!c || c.live || prevIds.has(c.id)) continue;
-      if (typeof c.completedAt === 'number' && c.completedAt > since) return c.id;
+      const at = typeof c.wokeAt === 'number' && c.wokeAt > c.completedAt ? c.wokeAt : c.completedAt;
+      if (typeof at === 'number' && at > since) return c.id;
     }
     return null;
   }

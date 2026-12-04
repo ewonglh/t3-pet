@@ -7,6 +7,7 @@
 // `Request` and gets `Chunk` frames followed by one `Exit`.
 'use strict';
 const { parseTime, RECENT_MS } = require('./queries');
+const S = require('../shared/snooze');
 
 // ORCHESTRATION_PROTOCOL_VERSION: the server answers 426 without it. See docs/live-data.md.
 const PROTOCOL = 2;
@@ -237,7 +238,8 @@ function isSettled(shell) {
 const idOf = (shell) => (typeof shell.threadId === 'string' ? shell.threadId : typeof shell.id === 'string' ? shell.id : '');
 
 // What the pet needs from one ThreadShell, in one place. Anything missing is treated as absent, so
-// a shell from a newer or older T3 build degrades to "no data" rather than throwing.
+// a shell from a newer or older T3 build degrades to "no data" rather than throwing. The snooze
+// facts come from the same shell (docs/live-data.md) and are read at `now` by snoozeOf below.
 function threadOf(shell) {
   const threadId = idOf(shell);
   const status = typeof shell.status === 'string' ? shell.status : 'idle';
@@ -259,22 +261,56 @@ function threadOf(shell) {
     archived: !!shell.archivedAt,
     deleted: !!shell.deletedAt,
     settled: isSettled(shell),
+    // Asleep (#111): the snooze facts are kept as they came and read again whenever the model is
+    // looked at, because the timer passes with no frame from the shell to say so.
+    snoozeFacts: S.fromShell(shell),
   };
 }
 
-// A thread that can show on the pet or the live card: not archived, deleted, settled, or a
-// subagent's. A subagent waiting on you is the exception, the same as in the poller.
-function isLive(thread) {
+// A thread's snooze state right now (#111). Kept out of the thread record itself because it changes
+// as a timer passes, with no frame from the shell to say so, so the model asks again each time.
+const snoozeOf = (thread, now) => (thread ? S.stateOf(thread.snoozeFacts || S.facts(), { now }) : S.stateOf(S.facts(), { now }));
+
+// A thread that can show on the pet or the live card: not archived, deleted, settled, asleep, or a
+// subagent's. An asleep thread is hidden like a settled one; a woken one (a hand-raise) shows as
+// usual. A subagent waiting on you is the exception, the same as in the poller.
+function isLive(thread, now = Date.now()) {
   if (!thread.threadId || thread.archived || thread.deleted || thread.settled) return false;
+  if (snoozeOf(thread, now).asleep) return false;
   return !thread.parent;
+}
+
+// The card a wake brings back (#111): the thread's latest card, back at the front and unread, with
+// its "Woke" chip. Its time is the wake's, so the deck sorts and reads it as the news it is (see
+// snooze.wokeCard).
+function wokeCardOf(thread, wokeAt) {
+  if (!thread || !thread.threadId || !thread.completedAt || wokeAt == null) return null;
+  return S.wokeCard({
+    runId: thread.runId, threadId: thread.threadId, title: thread.title,
+    status: thread.status === 'failed' ? 'failed' : 'completed', completedAt: thread.completedAt,
+  }, wokeAt);
+}
+
+// A thread's latest turn as a plain card record ({ runId, threadId, title, status, completedAt }),
+// or null. The card store turns one into a card when the thread wakes.
+function cardOf(thread) {
+  if (!thread || !thread.threadId || !thread.completedAt) return null;
+  return {
+    runId: thread.runId || `${thread.threadId}:${thread.completedAt}`,
+    threadId: thread.threadId,
+    title: thread.title,
+    status: thread.status === 'failed' ? 'failed' : 'completed',
+    completedAt: thread.completedAt,
+  };
 }
 
 // The shell list as the pet's status: a snapshot, then deltas. Activity follows the poller's
 // priority (waiting > error > done > working > idle); the live card follows the poller's rule too
 // (the latest waiting thread, else the latest running one). `order` is most recently updated first.
 class ShellModel {
-  constructor({ recentMs = RECENT_MS } = {}) {
+  constructor({ recentMs = RECENT_MS, now = Date.now } = {}) {
     this.recentMs = recentMs;
+    this.now = now;
     this.reset();
   }
 
@@ -315,7 +351,7 @@ class ShellModel {
         const before = this.threads.get(thread.threadId) || null;
         this.threads.set(thread.threadId, thread);
         this.touch(thread.threadId);
-        return this.finished(before, thread);
+        return this.finished(before, thread, this.now());
       }
       case 'thread.removed': {
         if (Number.isFinite(item.sequence)) this.sequence = Math.max(this.sequence, item.sequence);
@@ -347,9 +383,10 @@ class ShellModel {
   }
 
   // A thread whose latest run just ended, as the poller's onRunCompleted reports one. The snippet
-  // is empty: the answer text is in T3's message table, which the poller reads.
-  finished(before, thread) {
-    if (!isLive(thread) || !CARD_STATUS.has(thread.status) || !thread.completedAt) return null;
+  // is empty: the answer text is in T3's message table, which the poller reads. An asleep thread
+  // gets no card, the same as a settled one (#111); a woken one does.
+  finished(before, thread, now = Date.now()) {
+    if (!isLive(thread, now) || !CARD_STATUS.has(thread.status) || !thread.completedAt) return null;
     if (before && before.runId === thread.runId && before.completedAt === thread.completedAt
       && before.status === thread.status) return null;
     return {
@@ -362,13 +399,32 @@ class ShellModel {
     };
   }
 
-  // In recency order, live threads only.
-  liveThreads() {
-    return this.order.map((id) => this.threads.get(id)).filter((t) => t && isLive(t));
+  // In recency order, live threads only (asleep threads left out: #111).
+  liveThreads(now = Date.now()) {
+    return this.order.map((id) => this.threads.get(id)).filter((t) => t && isLive(t, now));
+  }
+
+  // Every thread that has ever been snoozed, with its facts, its state right now, and the thread as
+  // a card when its latest run can supply one (for a wake to bring the card back, #111). The shell
+  // sends no frame when a timer passes, so this is read again then.
+  snoozedThreads(now = Date.now()) {
+    const out = [];
+    for (const id of this.order) {
+      const t = this.threads.get(id);
+      if (!t || !t.snoozeFacts || t.snoozeFacts.snoozedUntil == null) continue;
+      out.push({
+        threadId: t.threadId,
+        title: t.title,
+        facts: t.snoozeFacts,
+        state: S.stateOf(t.snoozeFacts, { now }),
+        run: cardOf(t), // the thread as a card; a wake supplies its own time
+      });
+    }
+    return out;
   }
 
   activity(now = Date.now()) {
-    const threads = this.liveThreads();
+    const threads = this.liveThreads(now);
     const waiting = threads.filter((t) => t.waiting && LIVE_STATUS.has(t.status));
     const running = threads.filter((t) => LIVE_STATUS.has(t.status));
     const recent = threads.filter((t) => CARD_STATUS.has(t.status) && t.completedAt
@@ -433,6 +489,9 @@ module.exports = {
   interruptFrame,
   isLive,
   isSettled,
+  snoozeOf,
+  wokeCardOf,
+  cardOf,
   DEFAULT_DISPATCH_MODE,
   dispatchModeOf,
   DELIVERY_INTENTS,

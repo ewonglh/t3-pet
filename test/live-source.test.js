@@ -330,8 +330,10 @@ function fakePoller() {
     onActivityChange: (h) => { e.on('activity', h); return () => e.off('activity', h); },
     onRunCompleted: (h) => { e.on('run', h); return () => e.off('run', h); },
     onModeChange: (h) => { e.on('mode', h); return () => e.off('mode', h); },
+    onSnoozeChange: (h) => { e.on('snooze', h); return () => e.off('snooze', h); },
     setActivity(s) { e.emit('activity', s); },
     setMode(m) { this.mode = m; e.emit('mode', m); },
+    setSnooze(s) { e.emit('snooze', s); },
   };
 }
 
@@ -375,4 +377,61 @@ test('while the live source is connected its status wins; when it drops, the pol
     assert.equal(src.lastActivity.threadId, 'p'); // back to the poller's status
     assert.ok(phases.includes('connected'));
   })();
+});
+
+// Snooze (#111): the live source reports a thread that went to sleep or woke, and sets a timer for
+// the earliest snoozedUntil so a passing timer is noticed without a frame from the shell.
+test('snooze: a thread going to sleep and waking is reported once, and a timer is set', async () => {
+  let now = Date.now();
+  const { src, transport, clock } = live({ now: () => now });
+  const events = [];
+  src.onSnoozeChange((e) => events.push(e));
+  src.start();
+  await flush();
+  const h = transport.last;
+  const until = new Date(now + 3600000).toISOString();
+  const snoozedAt = new Date(now - 1000).toISOString();
+  h.push(snapshot([{ threadId: 'a', title: 'Sleepy', status: 'idle', latestRunId: 'ra', latestRunCompletedAt: snoozedAt, snoozedUntil: until, snoozedAt }]));
+  h.push({ _tag: 'Chunk', requestId: 1, values: [{ kind: 'synchronized' }] });
+  assert.equal(events.length, 1);
+  assert.equal(events[0].threadId, 'a');
+  assert.equal(events[0].asleep, true);
+  assert.ok(events[0].run && events[0].run.runId === 'ra');
+  // A timer is set for the earliest snooze (about an hour out).
+  const timer = clock.timers.find((t) => !t.cancelled && t.ms > 3000000);
+  assert.ok(timer, 'a wake timer was scheduled');
+
+  // The timer fires: the thread wakes, and one wake event comes out, with the timer as when.
+  now = Date.parse(until) + 1000;
+  timer.cancelled = true; // a real timer is spent once it fires
+  timer.fn();
+  const wake = events.find((e) => e.asleep === false && e.wokeAt);
+  assert.ok(wake);
+  assert.equal(wake.wokeAt, until);
+  assert.equal(wake.seen, false);
+  // No more wake timers: nothing is still snoozed.
+  assert.equal(clock.timers.filter((t) => !t.cancelled && t.ms > 3000000).length, 0);
+});
+
+test('snooze: a hand-raise wakes it straight away, at its own time', async () => {
+  const { src, transport, clock } = live();
+  const events = [];
+  src.onSnoozeChange((e) => events.push(e));
+  src.start();
+  await flush();
+  const h = transport.last;
+  const now = Date.now();
+  const until = new Date(now + 3600000).toISOString();
+  const snoozedAt = new Date(now - 1000).toISOString();
+  h.push(snapshot([{ threadId: 'a', title: 'Sleepy', status: 'running', activeRunId: 'ra', snoozedUntil: until, snoozedAt }]));
+  h.push({ _tag: 'Chunk', requestId: 1, values: [{ kind: 'synchronized' }] });
+  // A fresh failure raises its hand: the thread wakes now, before its timer.
+  const failedAt = new Date(now + 500).toISOString();
+  h.push({ _tag: 'Chunk', requestId: 1, values: [{ kind: 'thread.updated', sequence: 3, thread: {
+    threadId: 'a', title: 'Sleepy', status: 'failed', latestRunId: 'ra', latestRunCompletedAt: failedAt, snoozedUntil: until, snoozedAt,
+  } }] });
+  const wake = events.find((e) => e.asleep === false && e.wokeAt === failedAt);
+  assert.ok(wake);
+  assert.equal(wake.run.status, 'failed');
+  void clock;
 });

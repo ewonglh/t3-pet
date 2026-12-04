@@ -7,7 +7,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { StatusSource } = require('./status-source');
-const { computeStatus, finishedRuns, latestTitle } = require('./queries');
+const { computeStatus, finishedRuns, latestTitle, snoozeState } = require('./queries');
+const S = require('../shared/snooze');
 const { unpackedPath } = require('./unpacked');
 
 function defaultDbPath() {
@@ -40,6 +41,7 @@ class PollingStatusSource extends StatusSource {
     this.stopped = false;
     this.lastActivity = undefined; // JSON of the last activity we emitted
     this.knownRuns = null; // run ids seen on the last poll; null until the first poll
+    this.snooze = S.createSnoozeWatcher(); // #111: what was asleep or woken on the last poll
   }
 
   // Emit only when the activity changed.
@@ -115,8 +117,12 @@ class PollingStatusSource extends StatusSource {
   tickNative() {
     try {
       if (!this.db) this.db = new this.DatabaseSync(this.dbPath, { readOnly: true });
-      const status = computeStatus(this.db);
-      const runs = finishedRuns(this.db);
+      const now = Date.now();
+      // Snooze first (#111): an asleep thread is not a card or the live thread, and both reads
+      // filter it out; a wake makes its card come back.
+      this.publishSnooze(snoozeState(this.db, now), now);
+      const status = computeStatus(this.db, now);
+      const runs = finishedRuns(this.db, now);
       this.latestTitle = latestTitle(this.db) || this.latestTitle;
       this.lastError = '';
       this.setMode('live');
@@ -130,6 +136,14 @@ class PollingStatusSource extends StatusSource {
       this.publishActivity(null);
       this.schedule(3000);
     }
+  }
+
+  // The snoozed threads, and what changed since the last poll (#111): one 'snooze' event per thread
+  // that went to sleep, woke, or stopped being snoozed. The DB poller is the fallback source, so a
+  // wake seen here is still a wake.
+  publishSnooze(threads, now = Date.now()) {
+    const events = this.snooze.observe(threads, { now });
+    for (const e of events) this.emit('snooze', e);
   }
 
   closeDb() {
@@ -176,6 +190,7 @@ class PollingStatusSource extends StatusSource {
       this.lastError = '';
       if (msg.latestTitle) this.latestTitle = msg.latestTitle;
       this.setMode('live');
+      this.publishSnooze(msg.snoozes || [], Date.now());
       this.publishRuns(msg.runs || []);
       this.publishActivity(msg.status);
     } else {

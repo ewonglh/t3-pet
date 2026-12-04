@@ -26,6 +26,15 @@
 //   onModeChange(handler)      handler('starting' | 'live' | 'demo' | 'error')
 //     live = reading T3 normally, demo = no T3 data found, error = data found but unreadable.
 //
+//   onSnoozeChange(handler)    handler({ threadId, title, asleep, wokeAt, seen, lastVisitedAt, run })
+//     Snoozed ("asleep") threads (#111), the same rule on both paths (src/shared/snooze.js). asleep
+//     true: hide the thread's card, it is not unread and is never the live card. asleep false with
+//     wokeAt (ISO): it woke, so its card comes back; seen says T3 Code was already visited at or
+//     after the wake, so the card returns with no "Woke" chip. run is the thread as a card
+//     ({ runId, threadId, title, status, completedAt }) or null. asleep false with no wokeAt: the
+//     thread is no longer snoozed; clear its card state. lastVisitedAt (ISO or null) is the
+//     thread's visit time, so the chip can be cleared on any visit.
+//
 // Also: start(), stop(), setInterval(ms) to change the polling cadence while running, and the
 // read-only properties `mode` and `latestTitle`.
 'use strict';
@@ -45,6 +54,7 @@ class StatusSource extends EventEmitter {
   onActivityChange(handler) { return this.subscribe('activity', handler); }
   onRunCompleted(handler) { return this.subscribe('run-completed', handler); }
   onModeChange(handler) { return this.subscribe('mode', handler); }
+  onSnoozeChange(handler) { return this.subscribe('snooze', handler); }
 
   subscribe(event, handler) {
     this.on(event, handler);

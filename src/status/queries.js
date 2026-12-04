@@ -1,6 +1,7 @@
 // Turns T3 Code's state DB into one pet status. Read-only: only SELECTs, on a connection the
 // caller opened with readOnly. Shared by the in-process reader and poll-child.js.
 'use strict';
+const S = require('../shared/snooze');
 
 const RECENT_MS = 6000; // how long "done" / "error" stays up after a run finishes
 const STALE_RUN_MS = 6 * 60 * 60 * 1000; // ignore "running" rows left behind by a crash
@@ -18,6 +19,37 @@ const settledNow = (alias) => `(json_extract(${alias}.payload_json, '$.settledAt
     OR json_extract(${alias}.payload_json, '$.settledAt') > json_extract(${alias}.payload_json, '$.unsettledAt')))`;
 const notSettled = (has) => (has ? `AND NOT ${settledNow('t')}` : '');
 
+// Snoozed ("asleep") threads (#111): T3 Code hides a thread until a timer (or a hand-raise) wakes
+// it. The pet treats one like a settled thread. The rules are the same ones the live path uses
+// (src/shared/snooze.js); SQL cannot express them (they compare several timestamps and a request
+// kind), so the few threads that have a snooze are read as facts and filtered here. The map is
+// rebuilt on each poll. A build without the runtime-request kind column reads a NULL there, which
+// counts as no request, so older schemas keep working.
+const snoozeSql = (hasKind) => `SELECT t.thread_id, t.title,
+    json_extract(t.payload_json, '$.snoozedUntil') AS snoozed_until,
+    json_extract(t.payload_json, '$.snoozedAt') AS snoozed_at,
+    json_extract(t.payload_json, '$.lastVisitedAt') AS last_visited_at,
+    json_extract(t.payload_json, '$.updatedAt') AS updated_at,
+    json_extract(t.payload_json, '$.latestRunCompletedAt') AS latest_run_completed_at,
+    json_extract(t.payload_json, '$.pendingGuestMessageCount') AS guest_count,
+    (SELECT ${hasKind ? 'q.kind' : 'NULL'} FROM orchestration_v2_projection_runtime_requests q
+      WHERE q.thread_id = t.thread_id AND q.status = 'pending'
+        -- Only a live run can wait on you: T3 leaves orphaned pending rows behind.
+        AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs rr WHERE rr.thread_id = q.thread_id AND rr.status = 'running')
+      ORDER BY q.created_at DESC LIMIT 1) AS request_kind,
+    (SELECT q.created_at FROM orchestration_v2_projection_runtime_requests q
+      WHERE q.thread_id = t.thread_id AND q.status = 'pending'
+        AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs rr WHERE rr.thread_id = q.thread_id AND rr.status = 'running')
+      ORDER BY q.created_at DESC LIMIT 1) AS request_created_at,
+    (SELECT r.run_id FROM orchestration_v2_projection_runs r
+      WHERE r.thread_id = t.thread_id ORDER BY r.requested_at DESC LIMIT 1) AS run_id,
+    (SELECT r.status FROM orchestration_v2_projection_runs r
+      WHERE r.thread_id = t.thread_id ORDER BY r.requested_at DESC LIMIT 1) AS run_status,
+    (SELECT r.completed_at FROM orchestration_v2_projection_runs r
+      WHERE r.thread_id = t.thread_id ORDER BY r.requested_at DESC LIMIT 1) AS run_completed_at
+  FROM orchestration_v2_projection_threads t
+  WHERE json_extract(t.payload_json, '$.snoozedUntil') IS NOT NULL`;
+
 // Subagents: T3 links each subagent's thread to the thread that started it. A subagent is part of
 // its parent's work, so its own runs never become a card, a "done" flash or the live thread, and a
 // parent counts as working while any of its subagents runs. A subagent waiting on you is the
@@ -27,7 +59,7 @@ const SUBAGENTS = 'orchestration_v2_projection_subagents';
 const SUB_DONE = `('completed', 'failed', 'cancelled', 'interrupted', 'rolled_back')`;
 const notSubagent = (has, col) => (has ? `AND NOT EXISTS (SELECT 1 FROM ${SUBAGENTS} c WHERE c.child_thread_id = ${col})` : '');
 
-const sqlFor = (hasSubagents, hasPayload) => ({
+const sqlFor = (hasSubagents, hasPayload, canSnooze = false, hasKind = false) => ({
   running: `SELECT r.thread_id, r.requested_at, t.title FROM orchestration_v2_projection_runs r
     LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
     WHERE r.status = 'running' AND (${LIVE}) ${notSubagent(hasSubagents, 'r.thread_id')} ${notSettled(hasPayload)} ORDER BY r.requested_at DESC`,
@@ -61,11 +93,17 @@ const sqlFor = (hasSubagents, hasPayload) => ({
     WHERE run_id = ? AND role = 'assistant' AND streaming = 0
       AND json_extract(payload_json, '$.text') IS NOT NULL
     ORDER BY created_at DESC LIMIT 1`,
+  ...(canSnooze ? { snoozes: snoozeSql(hasKind) } : {}),
 });
 
 const LOOKBACK_MS = 24 * 60 * 60 * 1000; // how far back completed runs are reported at start-up
 const MAX_CARD_RUNS = 20;
 const SNIPPET_MAX = 160;
+
+const hasTable = (db, name) => !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name);
+const hasColumn = (db, table, column) => {
+  try { return db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column); } catch { return false; }
+};
 
 const cache = new WeakMap();
 function stmts(db) {
@@ -73,11 +111,15 @@ function stmts(db) {
   if (!s) {
     // Prepared on first use, so a query only needs the tables it reads. A build without the
     // payload_json column (or the subagents table) falls back to the older, unfiltered queries.
-    const hasTable = !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(SUBAGENTS);
-    const hasPayload = db.prepare('PRAGMA table_info(orchestration_v2_projection_threads)').all()
-      .some((c) => c.name === 'payload_json');
+    const hasSubagents = hasTable(db, SUBAGENTS);
+    const hasPayload = hasColumn(db, 'orchestration_v2_projection_threads', 'payload_json');
+    // Snoozes need the payload plus the two tables their facts come from; a DB with only some of
+    // those (an old build, the tests) keeps working without the filter.
+    const canSnooze = hasPayload && hasTable(db, 'orchestration_v2_projection_runs')
+      && hasTable(db, 'orchestration_v2_projection_runtime_requests');
+    const hasKind = canSnooze && hasColumn(db, 'orchestration_v2_projection_runtime_requests', 'kind');
     s = {};
-    for (const [k, sql] of Object.entries(sqlFor(hasTable, hasPayload))) {
+    for (const [k, sql] of Object.entries(sqlFor(hasSubagents, hasPayload, canSnooze, hasKind))) {
       let stmt = null;
       Object.defineProperty(s, k, { get: () => stmt || (stmt = db.prepare(sql)) });
     }
@@ -96,13 +138,38 @@ function parseTime(v) {
   return Date.parse(s);
 }
 
+// The snoozed threads: their facts, their state by the shared rule, and the thread as a card when
+// its latest run can supply one (for a wake to bring the card back). One query, over the snoozed
+// threads only, so a database with no snoozes costs nothing extra.
+function snoozeState(db, now = Date.now()) {
+  const s = stmts(db);
+  if (!s.snoozes) return [];
+  return s.snoozes.all().map((row) => {
+    const facts = S.fromRow(row);
+    const state = S.stateOf(facts, { now });
+    const completedAt = parseTime(row.run_completed_at);
+    const run = row.run_id && Number.isFinite(completedAt)
+      ? { runId: row.run_id, threadId: row.thread_id, title: row.title || '', status: row.run_status === 'failed' ? 'failed' : 'completed', completedAt }
+      : null;
+    return { threadId: row.thread_id, title: row.title || '', facts, state, run };
+  });
+}
+
+// The threads that are asleep right now, by the same rules the live path uses (#111): their ids,
+// for filtering runs and activity.
+function asleepThreads(db, now = Date.now()) {
+  return new Set(snoozeState(db, now).filter((t) => t.state.asleep).map((t) => t.threadId));
+}
+
 // Priority: waiting on you > error > done > working > idle.
 function computeStatus(db, now = Date.now()) {
   const s = stmts(db);
-  const pending = s.pending.all();
+  const asleep = asleepThreads(db, now);
+  const keep = (rows) => (asleep.size ? rows.filter((r) => !asleep.has(r.thread_id)) : rows);
+  const pending = keep(s.pending.all());
   const fresh = (v) => !(now - parseTime(v) > STALE_RUN_MS);
-  const busy = s.busy ? s.busy.all().filter((r) => fresh(r.started_at)) : [];
-  const own = s.running.all().filter((r) => fresh(r.requested_at));
+  const busy = s.busy ? keep(s.busy.all()).filter((r) => fresh(r.started_at)) : [];
+  const own = keep(s.running.all()).filter((r) => fresh(r.requested_at));
   // A parent whose own run has ended but whose subagents are still going is still working.
   const running = [
     ...own,
@@ -110,7 +177,7 @@ function computeStatus(db, now = Date.now()) {
       .map((b) => ({ thread_id: b.thread_id, requested_at: b.started_at, title: b.title })),
   ].sort((a, b) => parseTime(b.requested_at) - parseTime(a.requested_at));
   const subagents = new Map(busy.map((b) => [b.thread_id, b.n]));
-  const recent = s.finished.all().filter((r) => {
+  const recent = keep(s.finished.all()).filter((r) => {
     const t = parseTime(r.completed_at);
     return t && now - t <= RECENT_MS && now - t > -60000;
   });
@@ -176,17 +243,21 @@ function answerSnippet(db, runId) {
 }
 
 // Finished runs for cards, newest first, in the shape onRunCompleted emits. Only runs whose
-// thread is live (not archived or deleted) and that finished within the look-back window.
+// thread is live (not archived or deleted) and that finished within the look-back window. A run on
+// an asleep thread is left out, as a settled one is (#111); a woken thread's card shows as usual.
 function finishedRuns(db, now = Date.now()) {
   const since = new Date(now - LOOKBACK_MS).toISOString();
-  return stmts(db).cards.all(since, MAX_CARD_RUNS).map((r) => ({
-    runId: r.run_id,
-    threadId: r.thread_id,
-    title: r.title || '',
-    status: r.status === 'failed' ? 'failed' : 'completed',
-    completedAt: parseTime(r.completed_at),
-    snippet: answerSnippet(db, r.run_id),
-  }));
+  const asleep = asleepThreads(db, now);
+  return stmts(db).cards.all(since, MAX_CARD_RUNS)
+    .filter((r) => !asleep.has(r.thread_id))
+    .map((r) => ({
+      runId: r.run_id,
+      threadId: r.thread_id,
+      title: r.title || '',
+      status: r.status === 'failed' ? 'failed' : 'completed',
+      completedAt: parseTime(r.completed_at),
+      snippet: answerSnippet(db, r.run_id),
+    }));
 }
 
 // Most recent thread title, used as the bubble caption for demo hotkeys. Settled threads are
@@ -208,4 +279,4 @@ function latestTitle(db) {
   }
 }
 
-module.exports = { computeStatus, finishedRuns, makeSnippet, latestTitle, LOOKBACK_MS, parseTime, RECENT_MS };
+module.exports = { asleepThreads, computeStatus, finishedRuns, makeSnippet, latestTitle, snoozeState, LOOKBACK_MS, parseTime, RECENT_MS };

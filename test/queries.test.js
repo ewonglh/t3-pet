@@ -4,7 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { DatabaseSync } = require('node:sqlite');
-const { computeStatus, finishedRuns, latestTitle } = require('../src/status/queries');
+const { computeStatus, finishedRuns, latestTitle, snoozeState } = require('../src/status/queries');
 
 const NOW = Date.parse('2026-11-25T10:00:00Z');
 const iso = (msAgo) => new Date(NOW - msAgo).toISOString();
@@ -196,4 +196,78 @@ test('settled: latestTitle skips settled threads', () => {
   addSettledThread(db, 'th-1', 'Older active', {});
   addSettledThread(db, 'th-2', 'Newer but settled', { settledAgo: 1000 });
   assert.equal(latestTitle(db), 'Older active');
+});
+
+// Snoozed threads (#111): T3 stores snoozedUntil / snoozedAt (and lastVisitedAt) in payload_json,
+// as it does settledAt. An asleep thread is hidden like a settled one; a hand-raise wakes it.
+function makeSnoozeDb() {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`
+    CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, title TEXT, archived_at TEXT, deleted_at TEXT, payload_json TEXT);
+    CREATE TABLE orchestration_v2_projection_runs (run_id TEXT, thread_id TEXT, status TEXT, requested_at TEXT, completed_at TEXT);
+    CREATE TABLE orchestration_v2_projection_runtime_requests (thread_id TEXT, created_at TEXT, status TEXT, kind TEXT);
+    CREATE TABLE orchestration_v2_projection_messages (run_id TEXT, role TEXT, streaming INTEGER, created_at TEXT, payload_json TEXT);
+  `);
+  return db;
+}
+const addSnoozeThread = (db, id, title, payload = {}) =>
+  db.prepare('INSERT INTO orchestration_v2_projection_threads (thread_id, title, payload_json) VALUES (?, ?, ?)').run(id, title, JSON.stringify(payload));
+const later = (ms) => new Date(NOW + ms).toISOString();
+
+test('snooze: an asleep thread is not a card, nor the live card', () => {
+  const db = makeSnoozeDb();
+  addSnoozeThread(db, 'th-sleep', 'Asleep', { snoozedUntil: later(3600000), snoozedAt: iso(1000) });
+  addSnoozeThread(db, 'th-awake', 'Awake', {});
+  runOn(db, 'r1', 'th-sleep', 'running', 5000, null); // a stale running row
+  runOn(db, 'r2', 'th-sleep', 'completed', 60000, 2000);
+  runOn(db, 'r3', 'th-awake', 'completed', 60000, 3000);
+  assert.deepEqual(finishedRuns(db, NOW).map((r) => r.runId), ['r3']);
+  const s = computeStatus(db, NOW);
+  assert.equal(s.state, 'done');
+  assert.equal(s.threadId, 'th-awake');
+  assert.deepEqual(s.live, null);
+});
+
+test('snooze: a passed timer wakes it, so its card is back', () => {
+  const db = makeSnoozeDb();
+  addSnoozeThread(db, 'th-1', 'Woke', { snoozedUntil: iso(1000), snoozedAt: iso(90000) });
+  runOn(db, 'r1', 'th-1', 'completed', 60000, 2000);
+  assert.deepEqual(finishedRuns(db, NOW).map((r) => r.runId), ['r1']);
+});
+
+test('snooze: a pending approval raises its hand early and shows at once', () => {
+  const db = makeSnoozeDb();
+  addSnoozeThread(db, 'th-1', 'Approval', { snoozedUntil: later(3600000), snoozedAt: iso(90000) });
+  runOn(db, 'r1', 'th-1', 'running', 5000, null);
+  db.prepare('INSERT INTO orchestration_v2_projection_runtime_requests VALUES (?, ?, ?, ?)').run('th-1', iso(1000), 'pending', 'command');
+  const s = computeStatus(db, NOW);
+  assert.equal(s.state, 'waiting');
+  assert.equal(s.live.threadId, 'th-1');
+});
+
+test('snooze: a completed run does not wake it', () => {
+  const db = makeSnoozeDb();
+  addSnoozeThread(db, 'th-1', 'Still asleep', { snoozedUntil: later(3600000), snoozedAt: iso(90000) });
+  runOn(db, 'r1', 'th-1', 'completed', 50000, 2000);
+  assert.deepEqual(finishedRuns(db, NOW).map((r) => r.runId), []);
+});
+
+test('snooze: snoozeState reports asleep, woken and the run to show', () => {
+  const db = makeSnoozeDb();
+  addSnoozeThread(db, 'th-1', 'Asleep', { snoozedUntil: later(3600000), snoozedAt: iso(90000), lastVisitedAt: iso(1800000) });
+  runOn(db, 'r1', 'th-1', 'completed', 60000, 2000);
+  const [t] = snoozeState(db, NOW);
+  assert.equal(t.threadId, 'th-1');
+  assert.equal(t.state.asleep, true);
+  assert.equal(t.title, 'Asleep');
+  assert.equal(t.run.runId, 'r1');
+  assert.equal(t.run.status, 'completed');
+  // A wake the user has already visited in T3 is 'seen', so the card comes back without a chip.
+  addSnoozeThread(db, 'th-2', 'Woke and seen', { snoozedUntil: later(3600000), snoozedAt: iso(90000), lastVisitedAt: later(1000) });
+  runOn(db, 'r2', 'th-2', 'failed', 60000, 2000);
+  db.prepare('INSERT INTO orchestration_v2_projection_runtime_requests VALUES (?, ?, ?, ?)').run('th-2', later(500), 'pending', 'command');
+  const two = snoozeState(db, NOW);
+  const woke = two.find((x) => x.threadId === 'th-2');
+  assert.equal(woke.state.asleep, false);
+  assert.equal(woke.state.chip, false);
 });

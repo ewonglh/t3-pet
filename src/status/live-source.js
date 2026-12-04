@@ -14,6 +14,7 @@
 const { randomUUID } = require('node:crypto');
 const { StatusSource } = require('./status-source');
 const F = require('./ws-frames');
+const S = require('../shared/snooze');
 
 const DEFAULT_BASE_URL = 'http://127.0.0.1:3773'; // T3 Code's local server
 const TICKET_PATH = '/api/auth/websocket-ticket/rpc';
@@ -155,6 +156,10 @@ class LiveStatusSource extends StatusSource {
     this.calls = new Map(); // request id -> { resolve, reject } for request/response calls
     this.lastActivity = undefined;
     this.lastError = '';
+    // Snooze (#111): the timer for the earliest future snoozedUntil, since the shell sends no frame
+    // when one passes, and the last state seen per thread so a wake is reported once.
+    this.wakeTimer = null;
+    this.snooze = S.createSnoozeWatcher();
   }
 
   get paired() { return !!this.token; }
@@ -176,6 +181,8 @@ class LiveStatusSource extends StatusSource {
     this.stopped = true;
     this.unschedule(this.retryTimer);
     this.retryTimer = null;
+    this.unschedule(this.wakeTimer);
+    this.wakeTimer = null;
     this.dropConnection();
     this.setMode('starting');
   }
@@ -265,7 +272,35 @@ class LiveStatusSource extends StatusSource {
       this.setMode('live');
       this.log('[t3-live] shell synchronised; status is live');
     }
+    this.publishSnooze();
     this.publishActivity();
+  }
+
+  // Snooze (#111): report each thread that went to sleep or woke, and set a timer for the earliest
+  // snoozedUntil still in the future, because the shell sends nothing when one passes. A wake seen
+  // here is news (the card stack may open for it); the ones the watcher reports on its first
+  // observation carry their own age, so the stack can tell a start-up replay from a live wake.
+  publishSnooze() {
+    const now = this.now();
+    const events = this.snooze.observe(this.model.snoozedThreads(now), { now });
+    for (const e of events) this.emit('snooze', e);
+    this.scheduleWake(now);
+  }
+
+  // A timer for when the earliest snooze still in the future passes, so the thread can be re-checked
+  // then. A timer that never fires (an indefinite snooze) is left alone. The re-check publishes the
+  // new state, which sets the next timer.
+  scheduleWake(now = this.now()) {
+    this.unschedule(this.wakeTimer);
+    this.wakeTimer = null;
+    if (this.stopped || !this.ready) return;
+    const until = S.nextWakeIn(this.model.snoozedThreads(now).map((t) => t.facts), { now });
+    if (until == null) return;
+    // setTimeout gives up past about 24.8 days (it fires at once), so an indefinite snooze never
+    // reaches here (nextWakeIn skips it) and anything further off is re-checked in a day's chunks.
+    const wait = Math.max(50, Math.min(until + 25, 24 * 60 * 60 * 1000));
+    this.wakeTimer = this.schedule(() => { this.wakeTimer = null; this.publishSnooze(); this.publishActivity(); }, wait);
+    this.wakeTimer?.unref?.();
   }
 
   onDown(err) {

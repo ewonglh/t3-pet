@@ -4,7 +4,7 @@
 // {"ok":false,"error":"..."}. The cadence starts at POLL_MS and can be changed at any time by a
 // JSON line on stdin, {"intervalMs": 30000} (see PollingStatusSource.setInterval).
 'use strict';
-const { computeStatus, finishedRuns, latestTitle } = require('./queries');
+const { computeStatus, finishedRuns, latestTitle, snoozeState } = require('./queries');
 
 const dbPath = process.argv[2];
 const POLL_MS = 1000;
@@ -23,8 +23,10 @@ function tick() {
   timer = setTimeout(tick, intervalMs); // schedule first, so one slow read cannot stack ticks
   try {
     if (!db) db = new DatabaseSync(dbPath, { readOnly: true });
-    const status = computeStatus(db);
-    process.stdout.write(JSON.stringify({ ok: true, status, runs: finishedRuns(db), latestTitle: latestTitle(db) }) + '\n');
+    const now = Date.now();
+    const snoozes = snoozeState(db, now);
+    const status = computeStatus(db, now);
+    process.stdout.write(JSON.stringify({ ok: true, status, runs: finishedRuns(db, now), snoozes, latestTitle: latestTitle(db) }) + '\n');
   } catch (e) {
     try { db && db.close(); } catch {}
     db = null;

@@ -215,6 +215,13 @@
         tag.setAttribute('aria-hidden', 'true');
         line.append(tag);
       }
+      // A woken card (#111): a small sun and "Woke" say the thread came back from a snooze, not a
+      // new turn. The sun is decorative; the word is read with the card's other text.
+      if (!live && t.wokeAt) {
+        const woke = mk('span', 'is-woke');
+        woke.append(icon('sun'), mk('span', 'is-woke__word', 'Woke'));
+        line.append(woke);
+      }
       if (!live && t.snippet) line.append(mk('span', 'card__snippet', t.snippet));
       body.append(line);
       main.append(sr, st, body);
