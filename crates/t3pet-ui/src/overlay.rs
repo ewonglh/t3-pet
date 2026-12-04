@@ -911,12 +911,14 @@ fn card_body(v: &OverlayViewState, card: &DeckCard, t: &ThemeTokens) -> El {
     let (detail_text, extras) = detail;
     let failed = matches!(card, DeckCard::Completed(_)) && status_word == "Failed";
 
-    let mut line1 = row().gap(6.0).center_y();
+    // Char caps alone cannot fit proportional text: every line also cuts with "…" at the card edge.
+    let mut line1 = row().gap(6.0).center_y().min_w(0.0);
     if !title_text.is_empty() {
         line1 = line1.child(
             text(title_text)
                 .font(TextStyle::new(13.0, 600.0))
-                .color(t.card_foreground()),
+                .color(t.card_foreground())
+                .truncate(),
         );
     }
     match card {
@@ -925,14 +927,16 @@ fn card_body(v: &OverlayViewState, card: &DeckCard, t: &ThemeTokens) -> El {
                 line1 = line1.child(
                     text(one_line(&detail_text, 52))
                         .font(TextStyle::new(12.5, 400.0))
-                        .color(t.muted_foreground),
+                        .color(t.muted_foreground)
+                        .truncate(),
                 );
             }
             for extra in extras {
                 line1 = line1.child(
                     text(extra)
                         .font(TextStyle::new(12.5, 400.0))
-                        .color(t.muted_foreground.alpha(0.75)),
+                        .color(t.muted_foreground.alpha(0.75))
+                        .truncate(),
                 );
             }
         }
@@ -946,13 +950,14 @@ fn card_body(v: &OverlayViewState, card: &DeckCard, t: &ThemeTokens) -> El {
         DeckCard::Completed(_) => {}
     }
 
-    let mut column = col().grow(1.0).gap(3.0).max_w(284.0);
+    let mut column = col().grow(1.0).gap(3.0).max_w(284.0).min_w(0.0);
     column = column.child(line1);
     if matches!(card, DeckCard::Completed(_)) && !detail_text.is_empty() {
         column = column.child(
             text(one_line(&detail_text, 52))
                 .font(TextStyle::new(12.5, 400.0))
-                .color(t.muted_foreground),
+                .color(t.muted_foreground)
+                .truncate(),
         );
     }
 
