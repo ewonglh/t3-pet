@@ -8,6 +8,29 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod cards;
+pub mod pet_model;
+pub mod physics;
+pub mod settings;
+pub mod shell;
+pub mod thread_link;
+
+pub use cards::{
+    CardStore, CompletedRun, DeckCard, HANDOFF_MS, LiveCard, LiveState, RunOutcome, thought_line,
+};
+pub use pet_model::{AnimKind, LoadedPet, PetAnim, PetError, PetImage, SheetScan};
+pub use physics::{
+    ChangeReason, DisplayRect, GazeFrame, GazeKind, Mode, PetBox, PetSimulation, PressKind, RectF,
+    SheetMetrics, Status, ViewportBox,
+};
+pub use settings::{
+    DisplayMode, FollowUpBehavior, IdleDelay, Keymap, PetScale, Section, Settings, ThemeChoice,
+    WindowSize, read_settings, resolve_theme, write_settings,
+};
+pub use shell::{
+    ChipSide, MenuRow, NoteBlock, RestDot, ShellEvent, ShellState, ShellView, Side, UpdateState,
+};
+
 /// The crate version, so the app can say what it was built from.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

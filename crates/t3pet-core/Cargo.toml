@@ -7,8 +7,6 @@ description = "Shared state and value types for t3-pet."
 
 [dependencies]
 serde = { workspace = true }
-
-[dev-dependencies]
 serde_json = { workspace = true }
 
 [lints]
