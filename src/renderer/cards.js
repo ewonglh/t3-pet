@@ -5,6 +5,7 @@
   'use strict';
   const V = window.T3CardView;
   const F = window.T3FollowUp;
+  const S = window.T3SpinPhase;
   const SVG = 'http://www.w3.org/2000/svg';
   const TICK_MS = 30 * 1000; // how often relative times refresh
 
@@ -189,6 +190,9 @@
       main.type = 'button';
       const label = live ? (waiting ? 'Needs your input' : 'Working') : failed ? 'Failed' : 'Completed';
       const st = icon(live ? (waiting ? 'circle-alert' : 'loader-circle') : failed ? 'circle-x' : 'circle-check', 'card__status');
+      // #197: this icon is new on every fill, and the CSS spin would start it at 0° again, so a
+      // live card that updates often looks static. Start it mid-turn instead (src/shared/spin-phase.js).
+      if (live && !waiting) st.style.animationDelay = S.delay(performance.now());
       st.setAttribute('aria-hidden', 'true'); // the status is spoken through the hidden span below
       // Screen-reader text (#30): the status icon's aria-label sat on a span with no role, so only
       // "2 / 4" was announced. A hidden span inside the card's button carries the status as a word;
