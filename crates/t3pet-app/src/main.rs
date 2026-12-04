@@ -9,8 +9,9 @@
 //!
 //! `T3PET_SCENE` picks the scene and `T3PET_THEME` picks `dark` (default) or `light`. Overlay
 //! scenes: `idle`, `working`, `waiting`, `expanded-stack`, `context-menu`. Settings scenes:
-//! `settings-general`, `settings-pets`, `settings-browse`, `settings-cards`, `settings-keyboard`,
-//! `settings-about`. `scripts/snap-scenes.ps1` renders every scene in both themes.
+//! `settings-general`, `settings-pets`, `settings-browse` (gallery), `settings-browse-list`,
+//! `settings-cards`, `settings-keyboard`, `settings-about`. `scripts/snap-scenes.ps1` renders
+//! every scene in both themes.
 //!
 //! `T3PET_OPEN_SETTINGS=1` opens the settings window at start-up, for checking it without the tray.
 

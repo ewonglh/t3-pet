@@ -17,6 +17,7 @@ use t3pet_core::settings::{
 };
 use t3pet_core::shell::{TrayAction, UpdateState};
 use t3pet_petdex::catalogue::{self as petdex, CataloguePet};
+use t3pet_petdex::thumbnails::THUMB;
 
 use crate::icons;
 use crate::tokens::{
@@ -53,6 +54,12 @@ const BROWSE_ROW_H: f32 = 48.0;
 const BROWSE_THUMB: f32 = 32.0;
 /// The Browse list's viewport; tall enough for eight rows without taking the whole pane.
 const BROWSE_LIST_H: f32 = 320.0;
+/// The Browse gallery: three tiles per row with a 96px preview each.
+const GALLERY_COLS: usize = 3;
+const GALLERY_THUMB: f32 = 96.0;
+const GALLERY_TILE_H: f32 = 204.0;
+const GALLERY_GAP: f32 = 8.0;
+const GALLERY_ROW_H: f32 = GALLERY_TILE_H + GALLERY_GAP;
 
 /// The settings window's panes, in sidebar order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,6 +173,27 @@ pub enum PetKind {
     Object,
 }
 
+/// How the Browse tab draws the catalogue: large previews in a grid, or one row per pet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BrowseLayout {
+    /// Three large tiles per row.
+    #[default]
+    Gallery,
+    /// A dense list with a small thumbnail.
+    List,
+}
+
+impl BrowseLayout {
+    pub const ALL: [BrowseLayout; 2] = [BrowseLayout::Gallery, BrowseLayout::List];
+
+    fn label(self) -> &'static str {
+        match self {
+            BrowseLayout::Gallery => "Gallery",
+            BrowseLayout::List => "List",
+        }
+    }
+}
+
 impl PetKind {
     pub const ALL: [PetKind; 4] = [
         PetKind::All,
@@ -201,6 +229,8 @@ pub struct BrowseState {
     pub query: String,
     pub query_edit: TextEdit,
     pub kind: PetKind,
+    /// The list or gallery; session state, deliberately not saved.
+    pub layout: BrowseLayout,
     pub loading: bool,
     pub error: Option<String>,
     /// The slug being downloaded, if any.
@@ -218,6 +248,7 @@ impl Default for BrowseState {
             query: String::new(),
             query_edit: TextEdit::new(""),
             kind: PetKind::All,
+            layout: BrowseLayout::Gallery,
             loading: false,
             error: None,
             installing: None,
@@ -285,6 +316,8 @@ pub enum SettingsEvent {
     BrowseChanged,
     BrowseClear,
     SetBrowseKind(PetKind),
+    /// Gallery or List; view only, nothing saved.
+    SetBrowseLayout(BrowseLayout),
     RefreshCatalogue,
     InstallPet(String),
     OpenPetdex(String),
@@ -494,6 +527,7 @@ impl SettingsUi {
                     self.browse.refilter();
                 }
             }
+            SettingsEvent::SetBrowseLayout(layout) => self.browse.layout = *layout,
             SettingsEvent::RefreshCatalogue
             | SettingsEvent::InstallPet(_)
             | SettingsEvent::OpenPetdex(_)
@@ -1369,6 +1403,23 @@ fn browse<S: 'static>(s: &SettingsUi, on: Sink<S>, edit: fn(&mut S) -> &mut Text
         }),
         on,
     );
+    let layouts = segmented(
+        t,
+        &BrowseLayout::ALL.map(|layout| {
+            (
+                layout.label(),
+                b.layout == layout,
+                SettingsEvent::SetBrowseLayout(layout),
+            )
+        }),
+        on,
+    );
+    let filters = row()
+        .w_full()
+        .gap(8.0)
+        .child(kinds)
+        .child(el().grow(1.0))
+        .child(layouts);
 
     let status = if let Some(error) = &b.error {
         text(format!("Could not load the catalogue: {error}")).color(t.error_foreground)
@@ -1384,6 +1435,25 @@ fn browse<S: 'static>(s: &SettingsUi, on: Sink<S>, edit: fn(&mut S) -> &mut Text
         text(format!("{} of {} pets", b.filtered.len(), b.pets.len())).color(t.muted_foreground)
     };
 
+    let list = match b.layout {
+        BrowseLayout::Gallery => browse_gallery(s, on),
+        BrowseLayout::List => browse_list(s, on),
+    };
+
+    col()
+        .key("settings-browse")
+        .w_full()
+        .gap(10.0)
+        .child(top)
+        .child(filters)
+        .child(status.font(HINT))
+        .child(list)
+}
+
+/// The dense Browse list: one virtualised row per pet.
+fn browse_list<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
+    let t = &s.theme;
+    let b = &s.browse;
     let installed = s
         .pets
         .iter()
@@ -1437,7 +1507,7 @@ fn browse<S: 'static>(s: &SettingsUi, on: Sink<S>, edit: fn(&mut S) -> &mut Text
             }
             false
         });
-    let list = col()
+    col()
         .key("settings-browse-list")
         .w_full()
         .h(BROWSE_LIST_H)
@@ -1445,16 +1515,246 @@ fn browse<S: 'static>(s: &SettingsUi, on: Sink<S>, edit: fn(&mut S) -> &mut Text
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .child(rows);
+        .child(rows)
+}
 
-    col()
-        .key("settings-browse")
+/// The number of gallery rows: three pets per row, with a short last row kept.
+fn gallery_rows(len: usize) -> usize {
+    len.div_ceil(GALLERY_COLS)
+}
+
+/// The slugs a gallery row shows: up to three, clipped at the end of the catalogue.
+fn gallery_row_slugs(pets: &[CataloguePet], filtered: &[usize], row_index: usize) -> Vec<String> {
+    filtered
+        .iter()
+        .skip(row_index * GALLERY_COLS)
+        .take(GALLERY_COLS)
+        .filter_map(|index| pets.get(*index))
+        .map(|pet| pet.slug.clone())
+        .collect()
+}
+
+/// The virtualised gallery: three tiles per row, the row mapping to up to three thumbnails.
+fn browse_gallery<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
+    let b = &s.browse;
+    let installed = s
+        .pets
+        .iter()
+        .filter_map(|pet| pet.key.clone())
+        .collect::<Vec<_>>();
+    let chosen = s.chosen.clone();
+    let installing = b.installing.clone();
+    let pets = b.pets.clone();
+    let filtered = b.filtered.clone();
+    let key_pets = pets.clone();
+    let key_filtered = filtered.clone();
+    let seen_pets = pets.clone();
+    let seen_filtered = filtered.clone();
+    let thumbs = b.thumbs.clone();
+    let theme = s.theme;
+    let rows = col()
+        .key("settings-browse-grid")
         .w_full()
-        .gap(10.0)
-        .child(top)
-        .child(kinds)
-        .child(status.font(HINT))
-        .child(list)
+        .growth(rune::GrowthSpec::default())
+        .virtual_rows(
+            gallery_rows(filtered.len()),
+            GALLERY_ROW_H,
+            move |_: &S, row| {
+                key_filtered
+                    .get(row * GALLERY_COLS)
+                    .and_then(|index| key_pets.get(*index))
+                    .map_or_else(
+                        || format!("settings-browse-row-{row}"),
+                        |pet| format!("settings-browse-row-{}", pet.slug),
+                    )
+                    .into()
+            },
+            move |_: &S, row| {
+                gallery_row(
+                    &theme,
+                    row,
+                    &pets,
+                    &filtered,
+                    &thumbs,
+                    &installed,
+                    chosen.as_deref(),
+                    installing.as_deref(),
+                    on,
+                )
+            },
+        )
+        .on_visible_rows(move |state: &mut S, range: std::ops::Range<usize>| {
+            let mut slugs = Vec::new();
+            for row in range {
+                slugs.extend(gallery_row_slugs(&seen_pets, &seen_filtered, row));
+            }
+            if !slugs.is_empty() {
+                on(state, SettingsEvent::ThumbsVisible(slugs));
+            }
+            false
+        });
+    col()
+        .key("settings-browse-gallery")
+        .w_full()
+        .h(BROWSE_LIST_H)
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(rows)
+}
+
+/// One gallery row: up to three tiles, with empty slots keeping the widths equal on the last row.
+#[allow(clippy::too_many_arguments)] // one row is one tile's worth of state
+fn gallery_row<S: 'static>(
+    t: &ThemeTokens,
+    row_index: usize,
+    pets: &[CataloguePet],
+    filtered: &[usize],
+    thumbs: &HashMap<String, Pixels>,
+    installed: &[String],
+    chosen: Option<&str>,
+    installing: Option<&str>,
+    on: Sink<S>,
+) -> El {
+    let mut line = row()
+        .w_full()
+        .h(GALLERY_ROW_H)
+        .gap(GALLERY_GAP)
+        .items_start();
+    for slot in 0..GALLERY_COLS {
+        let pet = filtered
+            .get(row_index * GALLERY_COLS + slot)
+            .and_then(|index| pets.get(*index));
+        line = match pet {
+            Some(pet) => line.child(gallery_tile(
+                t,
+                pet,
+                thumbs.get(&pet.slug),
+                installed,
+                chosen,
+                installing,
+                on,
+            )),
+            None => line.child(el().grow(1.0).min_w(0.0)),
+        };
+    }
+    line
+}
+
+fn gallery_tile<S: 'static>(
+    t: &ThemeTokens,
+    pet: &CataloguePet,
+    thumb: Option<&Pixels>,
+    installed: &[String],
+    chosen: Option<&str>,
+    installing: Option<&str>,
+    on: Sink<S>,
+) -> El {
+    let is_installed = installed.iter().any(|key| key == &pet.slug);
+    let is_chosen = chosen == Some(pet.slug.as_str());
+    let slug = pet.slug.clone();
+    let name = pet.name.clone();
+    let image = match thumb {
+        Some(pixels) => el()
+            .size(GALLERY_THUMB, GALLERY_THUMB)
+            .radius(8.0)
+            .pixels(pixels)
+            .image_filter(rune::ImageFilter::Linear),
+        None => el()
+            .size(GALLERY_THUMB, GALLERY_THUMB)
+            .radius(8.0)
+            .fill(t.control_surface),
+    };
+    let mut controls = row().w_full().gap(6.0).center_y();
+    if installing == Some(pet.slug.as_str()) {
+        controls = controls.child(
+            text("Installing…")
+                .font(SMALL)
+                .color(t.muted_foreground)
+                .truncate(),
+        );
+    } else if is_installed {
+        let label = if is_chosen { "In use" } else { "Use" };
+        let mut button = el()
+            .h(24.0)
+            .px(10.0)
+            .center()
+            .radius(6.0)
+            .role("button")
+            .label(label)
+            .fill(t.control_surface)
+            .child(text(label).font(SMALL).color(t.foreground));
+        if !is_chosen {
+            button =
+                button
+                    .hover_fill(t.control_surface_hover)
+                    .on_press_tx::<S>(move |state, tx| {
+                        on(state, SettingsEvent::PickPet(Some(slug.clone())));
+                        tx.instant();
+                    });
+        }
+        controls = controls.child(button);
+    } else {
+        controls = controls.child(
+            el().h(24.0)
+                .px(10.0)
+                .center()
+                .radius(6.0)
+                .role("button")
+                .label(format!("Install {name}"))
+                .fill(t.control_surface)
+                .hover_fill(t.control_surface_hover)
+                .on_press_tx::<S>(move |state, tx| {
+                    on(state, SettingsEvent::InstallPet(slug.clone()));
+                    tx.instant();
+                })
+                .child(text("Install").font(SMALL).color(t.foreground)),
+        );
+    }
+    if petdex::pet_page_url(&pet.slug).is_some() {
+        let slug = pet.slug.clone();
+        controls = controls.child(
+            round_icon(
+                t,
+                &icons::EXTERNAL_LINK,
+                "Open on Petdex",
+                t.muted_foreground,
+            )
+            .on_press_tx::<S>(move |state, tx| {
+                on(state, SettingsEvent::OpenPetdex(slug.clone()));
+                tx.instant();
+            }),
+        );
+    }
+    let by = if pet.by.is_empty() {
+        "Petdex".to_owned()
+    } else {
+        pet.by.clone()
+    };
+    col()
+        .key(format!("settings-browse-{}", pet.slug))
+        .grow(1.0)
+        .min_w(0.0)
+        .h(GALLERY_TILE_H)
+        .padding(10.0)
+        .gap(6.0)
+        .radius(8.0)
+        .border(1.0, t.border)
+        .fill(t.popover)
+        .hover_fill(t.control_surface_hover)
+        .role("group")
+        .label(name.clone())
+        .child(row().w_full().justify_center().child(image))
+        .child(text(name).font(LABEL).color(t.foreground).truncate())
+        .child(
+            text(format!("{by} · {}", pet.kind))
+                .font(SMALL)
+                .color(t.muted_foreground)
+                .truncate(),
+        )
+        .child(el().grow(1.0))
+        .child(controls)
 }
 
 fn browse_row<S: 'static>(
@@ -2427,9 +2727,10 @@ fn remove_dialog<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
         .child(panel)
 }
 
-/// A flat-colour 32 square, so the Browse snapshot proves the thumbnail slot without image files.
+/// A flat-colour 128 square, so the Browse snapshots prove the thumbnail slots without image
+/// files. Both the list and the gallery scale it down themselves.
 fn solid_thumb(colour: [u8; 4]) -> Pixels {
-    let side = BROWSE_THUMB as usize;
+    let side = THUMB as usize;
     let mut rgba = Vec::with_capacity(side * side * 4);
     for _ in 0..side * side {
         rgba.extend_from_slice(&colour);
@@ -2457,14 +2758,19 @@ pub fn demo_state(scene: &str, theme: ResolvedTheme) -> SettingsUi {
     settings.pet_fps.insert(":builtin".to_owned(), 12);
     let mut ui = SettingsUi::new(settings, system_dark);
     ui.pane = match scene {
-        "settings-pets" | "settings-browse" => Pane::Pets,
+        "settings-pets" | "settings-browse" | "settings-browse-list" => Pane::Pets,
         "settings-cards" => Pane::Cards,
         "settings-keyboard" => Pane::Keyboard,
         "settings-about" => Pane::About,
         _ => Pane::General,
     };
-    if scene == "settings-browse" {
+    if scene.starts_with("settings-browse") {
         ui.pet_tab = PetTab::Browse;
+        ui.browse.layout = if scene == "settings-browse-list" {
+            BrowseLayout::List
+        } else {
+            BrowseLayout::Gallery
+        };
         ui.browse.query_edit.replace_text("b");
         ui.browse.query = "b".to_owned();
         ui.browse.set_pets(vec![
@@ -2712,6 +3018,7 @@ mod tests {
             ("settings-general", Pane::General, ROW_LOGIN),
             ("settings-pets", Pane::Pets, ROW_FOLLOW),
             ("settings-browse", Pane::Pets, "settings-browse-boba"),
+            ("settings-browse-list", Pane::Pets, "settings-browse-boba"),
             ("settings-cards", Pane::Cards, ROW_POLL),
             (
                 "settings-keyboard",
@@ -2814,6 +3121,11 @@ mod tests {
     fn the_browse_tab_lists_and_filters_the_catalogue() {
         let mut ui = demo_state("settings-browse", ResolvedTheme::Dark);
         assert_eq!(ui.pet_tab, PetTab::Browse);
+        assert_eq!(
+            ui.browse.layout,
+            BrowseLayout::Gallery,
+            "previews by default"
+        );
         assert_eq!(ui.browse.pets.len(), 3);
         assert_eq!(
             ui.browse.filtered.len(),
@@ -2832,6 +3144,38 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("settings-browse-brass-lamp").is_some());
         assert!(rt.find("settings-browse-boba").is_none());
+    }
+
+    #[test]
+    fn gallery_rows_hold_three_slugs_and_a_short_last_row() {
+        let pet = |slug: &str| CataloguePet {
+            slug: slug.to_owned(),
+            name: slug.to_owned(),
+            kind: "character".to_owned(),
+            by: String::new(),
+            sheet: String::new(),
+            json: String::new(),
+        };
+        let pets = vec![pet("a"), pet("b"), pet("c"), pet("d")];
+        let filtered = vec![0, 1, 2, 3];
+        assert_eq!(gallery_rows(0), 0);
+        assert_eq!(gallery_rows(3), 1);
+        assert_eq!(gallery_rows(4), 2);
+        assert!(gallery_row_slugs(&pets, &[], 0).is_empty());
+        assert_eq!(gallery_row_slugs(&pets, &filtered, 0), ["a", "b", "c"]);
+        assert_eq!(gallery_row_slugs(&pets, &filtered, 1), ["d"]);
+        assert!(gallery_row_slugs(&pets, &filtered, 2).is_empty());
+        // The filter's positions decide the tiles, not the pet order.
+        assert_eq!(gallery_row_slugs(&pets, &[3, 1], 0), ["d", "b"]);
+    }
+
+    #[test]
+    fn the_browse_layout_toggle_is_view_only() {
+        let mut ui = SettingsUi::new(Settings::default(), true);
+        assert_eq!(ui.browse.layout, BrowseLayout::Gallery);
+        assert!(!ui.apply(&SettingsEvent::SetBrowseLayout(BrowseLayout::List)));
+        assert_eq!(ui.browse.layout, BrowseLayout::List);
+        assert!(!ui.apply(&SettingsEvent::SetBrowseLayout(BrowseLayout::Gallery)));
     }
 
     #[test]

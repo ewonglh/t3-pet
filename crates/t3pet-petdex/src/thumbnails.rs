@@ -1,15 +1,16 @@
 //! Browse thumbnails: frame 0 of a catalogue pet's spritesheet, cut to a small square and kept
 //! next to the catalogue cache so scrolling back costs no network.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use image::imageops::FilterType;
 use t3pet_core::pet_model::{FRAME_H, FRAME_W};
 
 use crate::catalogue::{self, CataloguePet};
 
-/// The square the Browse rows draw.
-pub const THUMB: u32 = 32;
+/// The cached square: the Browse list draws it at 32 and the gallery at 96, so one download
+/// serves both.
+pub const THUMB: u32 = 128;
 
 /// One decoded thumbnail, straight-alpha RGBA8, rows top first.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,10 +21,10 @@ pub struct Thumbnail {
 }
 
 /// The cached thumbnail for `pet`, or frame 0 of its sheet cut and then cached. Reads and writes
-/// `<cache_dir>/<slug>.png`; a cache write failure is ignored, so the view still gets its image.
+/// [`cache_path`]; a cache write failure is ignored, so the view still gets its image.
 pub fn thumbnail(pet: &CataloguePet, cache_dir: &Path) -> Result<Thumbnail, String> {
     let slug = catalogue::safe_slug(&pet.slug).ok_or("that pet name is not allowed")?;
-    let path = cache_dir.join(format!("{slug}.png"));
+    let path = cache_path(cache_dir, slug);
     if let Ok(bytes) = std::fs::read(&path)
         && let Ok(thumb) = decode_rgba(&bytes)
     {
@@ -38,6 +39,12 @@ pub fn thumbnail(pet: &CataloguePet, cache_dir: &Path) -> Result<Thumbnail, Stri
         let _ = std::fs::write(&path, png);
     }
     Ok(thumb)
+}
+
+/// Where one pet's thumbnail lives. The size is in the name so a smaller cached copy from an
+/// older build is never drawn blurry in the gallery.
+fn cache_path(cache_dir: &Path, slug: &str) -> PathBuf {
+    cache_dir.join(format!("{slug}-{THUMB}.png"))
 }
 
 /// The first 192 by 208 frame of a sheet, resized to [`THUMB`] square as RGBA8. A sheet smaller
@@ -125,7 +132,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("t3pet-thumb-cache-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let thumb = decode_thumbnail(&sheet_png()).unwrap();
-        std::fs::write(dir.join("boba.png"), encode_png(&thumb).unwrap()).unwrap();
+        std::fs::write(cache_path(&dir, "boba"), encode_png(&thumb).unwrap()).unwrap();
         let pet = CataloguePet {
             slug: "boba".to_owned(),
             name: "Boba".to_owned(),
