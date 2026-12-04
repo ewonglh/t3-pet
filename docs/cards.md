@@ -47,7 +47,7 @@ T3 Code lets you snooze a thread: it is put to sleep until a time you pick, or u
   - a message waiting from a guest (`pendingGuestMessageCount` above zero);
   - a run that failed after the snooze (`status` `failed` and `latestRunCompletedAt` after `snoozedAt`).
   - A **completed** run does not wake it: a long-running snoozed thread keeps finishing background work and stays hidden until its timer.
-- **Woke: the card comes back, with a chip.** The thread's latest card returns to the front of the stack, unread even if you had read or dismissed it before the snooze, and shows a small sun and the word **Woke**.
+- **Woke: the card comes back, with a chip.** The thread's latest card returns to the front of the stack, unread even if you had read or dismissed it before the snooze, and shows a small alarm clock and the word **Woke**.
 - **A wake while the pet is running opens the stack**, the same way a newly finished run does. The last 24 hours are replayed at start-up, so a wake from before the pet started restores the card without opening the stack.
 - **The chip clears** when you open or dismiss the card, when Mark all read runs, or when you visit the thread in T3 Code (`lastVisitedAt` at or after the wake time). A wake T3 Code was already visited for comes back quietly, with no chip, and a card you had dismissed stays dismissed.
 - **Timing.** T3 Code sends nothing when a timer passes, so the pet sets a timer for the earliest future `snoozedUntil` and re-checks then. An indefinite snooze is left alone until a hand-raise or a visit.

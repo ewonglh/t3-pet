@@ -136,7 +136,7 @@
 .stack .card:not([data-d="0"]) .card__follow { opacity: 0; pointer-events: none; }
 /* "Queued" or "Steered", in place of "Working…" for about 2 s after a send. */
 .card__line .is-live.is-notice { color: var(--foreground); }
-/* A woken card (#111): a small sun and "Woke", in the waiting amber so it reads as work that came
+/* A woken card (#111): a small alarm clock and "Woke", in the waiting amber so it reads as work that came
    back to you. The live card never has one. */
 .card__line .is-woke {
   display: inline-flex; align-items: center; gap: 4px; margin-inline-end: var(--space-2);
