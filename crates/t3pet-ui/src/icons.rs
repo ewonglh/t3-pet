@@ -152,6 +152,53 @@ lucide!(
     "message-square",
     r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#,
 );
+lucide!(
+    SEARCH,
+    "search",
+    r#"<path d="m21 21-4.34-4.34"/>"#,
+    r#"<circle cx="11" cy="11" r="8"/>"#,
+);
+lucide!(
+    PAW_PRINT,
+    "paw-print",
+    r#"<circle cx="11" cy="4" r="2"/>"#,
+    r#"<circle cx="18" cy="8" r="2"/>"#,
+    r#"<circle cx="20" cy="16" r="2"/>"#,
+    r#"<path d="M9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.045Q6.52 17.48 4.46 16.84A3.5 3.5 0 0 1 5.5 10Z"/>"#,
+);
+lucide!(
+    LAYERS,
+    "layers",
+    r#"<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/>"#,
+    r#"<path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/>"#,
+    r#"<path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/>"#,
+);
+lucide!(
+    KEYBOARD,
+    "keyboard",
+    r#"<path d="M10 8h.01"/>"#,
+    r#"<path d="M12 12h.01"/>"#,
+    r#"<path d="M14 8h.01"/>"#,
+    r#"<path d="M16 12h.01"/>"#,
+    r#"<path d="M18 8h.01"/>"#,
+    r#"<path d="M6 8h.01"/>"#,
+    r#"<path d="M7 16h10"/>"#,
+    r#"<path d="M8 12h.01"/>"#,
+    r#"<rect width="20" height="16" x="2" y="4" rx="2"/>"#,
+);
+lucide!(
+    INFO,
+    "info",
+    r#"<circle cx="12" cy="12" r="10"/>"#,
+    r#"<path d="M12 16v-4"/>"#,
+    r#"<path d="M12 8h.01"/>"#,
+);
+lucide!(
+    ROTATE_CCW,
+    "rotate-ccw",
+    r#"<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>"#,
+    r#"<path d="M3 3v5h5"/>"#,
+);
 
 /// The icon named by a menu row's `icon` field (`t3pet_core::shell::menu_items`).
 pub fn for_menu(name: &str) -> Option<&'static Icon> {

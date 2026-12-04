@@ -28,6 +28,8 @@ pub enum KeyMsg {
 pub enum BackendIn {
     TrayCommand(TrayCommand),
     TrayState(Box<TrayState>),
+    /// A new poll interval from the settings window.
+    Poll(u64),
     Stop,
 }
 
@@ -85,6 +87,7 @@ pub fn spawn_backend(
                             }
                         }
                     }
+                    Ok(BackendIn::Poll(ms)) => poller.set_poll_ms(ms),
                     Ok(BackendIn::Stop) => break,
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,

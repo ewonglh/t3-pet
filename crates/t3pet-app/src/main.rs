@@ -7,8 +7,10 @@
 //! cargo run -p t3pet-app -- --snap target/snaps/idle.png --tree target/snaps/idle.json
 //! ```
 //!
-//! `T3PET_SCENE` picks the scene (`idle`, `working`, `waiting`, `expanded-stack`, `context-menu`)
-//! and `T3PET_THEME` picks `dark` (default) or `light`.
+//! `T3PET_SCENE` picks the scene (`idle`, `working`, `waiting`, `expanded-stack`, `context-menu`,
+//! `settings-general`, `settings-pets`) and `T3PET_THEME` picks `dark` (default) or `light`.
+//!
+//! `T3PET_OPEN_SETTINGS=1` opens the settings window at start-up, for checking it without the tray.
 
 #![forbid(unsafe_code)]
 // A debug build keeps its console for the log lines; a release build is a desktop pet with no
@@ -17,6 +19,7 @@
 
 mod backend;
 mod pet;
+mod settings_window;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,20 +28,24 @@ use std::sync::mpsc;
 
 use rune::{
     App, AppHandle, AppSpec, Cx, DisplayTarget, El, NativeDisplayId, OverlayHandle, OverlayInput,
-    OverlayLevel, OverlayOptions, OverlayPlacement, OverlaySpec, Shortcut, ShortcutId, Tx, el,
+    OverlayLevel, OverlayOptions, OverlayPlacement, OverlaySpec, Shortcut, ShortcutId, Tx,
+    WindowOptions, WindowSpec, el,
 };
 use t3pet_core::Keymap;
 use t3pet_core::cards::{CAP, CardStore};
 use t3pet_core::pet_model::{list_pets, pet_roots};
 use t3pet_core::settings::{self, ResolvedTheme};
 use t3pet_platform::{
-    SingleInstance, TrayHandle, cursor_pos, monitors, set_app_user_model_id, tray_icon_from_sheet,
+    SingleInstance, TrayHandle, cursor_pos, monitors, set_app_user_model_id,
+    system_uses_dark_theme, tray_icon_from_sheet,
 };
 use t3pet_status::{default_state_db, read_environment_id};
 use t3pet_ui::overlay::{self, OverlayEvent, OverlayViewState, compute_overlay_box};
+use t3pet_ui::settings::{SETTINGS_SIZE, SettingsEvent, SettingsUi};
 
 use backend::{BackendIn, KeyMsg};
 use pet::{Pet, apply_fps, load_chosen, work_area_placement};
+use settings_window::SettingsWindow;
 
 const PIP_SHEET: &[u8] = include_bytes!("../../../assets/pets/pip/spritesheet.png");
 
@@ -134,22 +141,39 @@ fn host_view(_: &Host, _: &mut Cx<Host>) -> El {
     el().key("root").w_full().h_full()
 }
 
-/// One headless scene.
+/// One headless scene: the overlay, or the settings window.
+enum SnapKind {
+    Overlay(OverlayViewState),
+    Settings(SettingsUi),
+}
+
 struct Snap {
-    vs: OverlayViewState,
+    kind: SnapKind,
 }
 
 fn snap_init() -> Snap {
     Snap {
-        vs: overlay::demo_state("expanded-stack"),
+        kind: SnapKind::Overlay(overlay::demo_state("expanded-stack")),
     }
 }
 
 fn snap_view(snap: &Snap, _: &mut Cx<Snap>) -> El {
-    overlay::view(&snap.vs, snap_sink)
+    match &snap.kind {
+        SnapKind::Overlay(vs) => overlay::view(vs, snap_sink),
+        SnapKind::Settings(ui) => {
+            t3pet_ui::settings::view(ui, snap_settings_sink, |snap: &mut Snap| {
+                match &mut snap.kind {
+                    SnapKind::Settings(ui) => &mut ui.query_edit,
+                    SnapKind::Overlay(_) => unreachable!("a settings view has settings state"),
+                }
+            })
+        }
+    }
 }
 
 fn snap_sink(_: &mut Snap, _: OverlayEvent) {}
+
+fn snap_settings_sink(_: &mut Snap, _: SettingsEvent) {}
 
 fn main() {
     if rune::is_headless() {
@@ -165,16 +189,24 @@ fn headless() {
         Ok("light") => ResolvedTheme::Light,
         _ => ResolvedTheme::Dark,
     };
-    let mut vs = overlay::demo_state_with_theme(&scene, theme);
-    let b = compute_overlay_box(&vs, vs.work.0, vs.work.1);
-    vs.viewport_origin = (b.x, b.y);
-    let size = (b.width.max(1.0), b.height.max(1.0));
+    let (size, kind) = if scene.starts_with("settings-") {
+        (
+            SETTINGS_SIZE,
+            SnapKind::Settings(t3pet_ui::settings::demo_state(&scene, theme)),
+        )
+    } else {
+        let mut vs = overlay::demo_state_with_theme(&scene, theme);
+        let b = compute_overlay_box(&vs, vs.work.0, vs.work.1);
+        vs.viewport_origin = (b.x, b.y);
+        ((b.width.max(1.0), b.height.max(1.0)), SnapKind::Overlay(vs))
+    };
     let spec = AppSpec::new("t3-pet", size, snap_init, snap_view);
-    App::new(spec).init(move || Snap { vs }).run();
+    App::new(spec).init(move || Snap { kind }).run();
 }
 
 fn windowed() {
     set_app_user_model_id("dev.t3.pet");
+    rune::set_app_id("dev.t3.pet");
 
     let data_dir = data_dir();
     let _ = std::fs::create_dir_all(&data_dir);
@@ -206,8 +238,10 @@ fn windowed() {
         .ok()
         .filter(|spec| !spec.is_empty());
     let mut chosen = load_chosen(env_pet.as_deref().or(settings.pet.as_deref()));
+    let fps_defaults = chosen.sprite.metrics.fps.clone();
     apply_fps(&mut chosen.sprite, &chosen.name, chosen.builtin, &settings);
     let chosen_key = chosen.key.take();
+    let pet_builtin = chosen.builtin;
     let pet_name = chosen.name;
     let sprite = chosen.sprite;
 
@@ -232,8 +266,10 @@ fn windowed() {
         settings.clone(),
         chosen_key,
         pet_name,
+        pet_builtin,
+        fps_defaults,
         cards,
-        settings_path,
+        settings_path.clone(),
         installed,
         env_id,
         displays.clone(),
@@ -270,6 +306,48 @@ fn windowed() {
         }),
         pet,
     );
+
+    // The settings window is a second window of the same app, hidden until the gear, the menu or
+    // the tray opens it. Closing it hides it; the pet keeps running.
+    let mut settings_app = App::new(AppSpec {
+        on_key: Some(settings_window::on_key),
+        ..AppSpec::new(
+            "T3 Pet settings",
+            SETTINGS_SIZE,
+            || unreachable!("the settings state is built by App::init"),
+            settings_window::view,
+        )
+    });
+    let settings_handle = settings_app.handle();
+    let init_window = settings_handle.clone();
+    let init_overlay = overlay.clone();
+    let init_path = settings_path.clone();
+    let init_settings = settings.clone();
+    let system_dark = system_uses_dark_theme();
+    settings_app = settings_app.init(move || {
+        SettingsWindow::new(
+            init_settings.clone(),
+            system_dark,
+            init_overlay.clone(),
+            init_path.clone(),
+            init_window.clone(),
+        )
+    });
+    let settings_spec = WindowSpec::from_app("settings", settings_app).options(WindowOptions {
+        visible: false,
+        min_size: Some((720.0, 520.0)),
+        ..Default::default()
+    });
+    let (settings_window, _) = app.window(settings_spec);
+    let attached = settings_window.clone();
+    overlay.update(move |pet, _| pet.attach_settings(attached.clone()));
+    if std::env::var("T3PET_OPEN_SETTINGS").is_ok_and(|value| value == "1") {
+        let opening = settings_window.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            opening.open();
+        });
+    }
 
     let host_handle = app.handle();
     let app_for_pet = app.handle();

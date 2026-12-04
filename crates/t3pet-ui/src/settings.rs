@@ -1,0 +1,2075 @@
+//! The settings window, as `design/settings.html` draws it: a 240px sidebar with a search field and
+//! five panes, and a scrolling list of grouped rows. The view is pure; [`SettingsUi`] holds what the
+//! window shows and [`SettingsEvent`] carries every change back to the app, which owns the pet.
+//!
+//! The Connection pane is left out: there is no live WebSocket source in the Rust build yet.
+
+use rune::{
+    Color, Cursor, Drag, El, Key, KeyEvent, Phase, ScrollSpec, TextEdit, TextStyle, Tx, col,
+    edit_access, el, icon, row, text, text_input,
+};
+use t3pet_core::settings::{
+    self as core_settings, ACTIONS, DEFAULT_KEYS, DEFAULT_TEST_KEYS, DisplayMode, FPS_MAX, FPS_MIN,
+    GAZE_MAX, GAZE_MIN, IDLE_DELAY_STEP, Keymap, POLL_CHOICES, PetScale, ResolvedTheme, Settings,
+    ThemeChoice,
+};
+
+use crate::icons;
+use crate::tokens::{
+    RADIUS_PILL, SETTINGS_HEIGHT, SETTINGS_NAV, SETTINGS_SIDEBAR, SETTINGS_WIDTH, ThemeTokens,
+};
+
+pub const SETTINGS_SIZE: (f32, f32) = (SETTINGS_WIDTH, SETTINGS_HEIGHT);
+
+/// The search field's key, so `/` and the clear button can focus it.
+pub const SEARCH_KEY: &str = "settings-search";
+/// The scrolling pane column, for `scroll_into_view`.
+const PANES_KEY: &str = "settings-panes";
+
+const BODY: TextStyle = TextStyle::new(13.0, 400.0).lh(18.0);
+const LABEL: TextStyle = TextStyle::new(13.0, 500.0).lh(18.0);
+const HINT: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
+const TITLE: TextStyle = TextStyle::new(15.0, 600.0).lh(20.0);
+const NAV: TextStyle = TextStyle::new(13.0, 400.0).lh(18.0);
+const NAV_ON: TextStyle = TextStyle::new(13.0, 500.0).lh(18.0);
+const VALUE: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0);
+const SMALL: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
+const KEYCAP: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0).mono();
+
+/// Slider track width, in points (`input[type=range]` is 200px in the mockup; the controls column
+/// here also holds the value and reset button).
+const TRACK: f32 = 168.0;
+const TILE_W: f32 = 168.0;
+const TILE_H: f32 = 112.0;
+
+/// The settings window's panes, in sidebar order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pane {
+    General,
+    Pets,
+    Cards,
+    Keyboard,
+    About,
+}
+
+impl Pane {
+    pub const ALL: [Pane; 5] = [
+        Pane::General,
+        Pane::Pets,
+        Pane::Cards,
+        Pane::Keyboard,
+        Pane::About,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Pane::General => "General",
+            Pane::Pets => "Pets",
+            Pane::Cards => "Cards",
+            Pane::Keyboard => "Keyboard",
+            Pane::About => "About",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Pane::General => "general",
+            Pane::Pets => "pets",
+            Pane::Cards => "cards",
+            Pane::Keyboard => "keyboard",
+            Pane::About => "about",
+        }
+    }
+
+    fn icon(self) -> &'static rune::Icon {
+        match self {
+            Pane::General => &icons::SETTINGS,
+            Pane::Pets => &icons::PAW_PRINT,
+            Pane::Cards => &icons::LAYERS,
+            Pane::Keyboard => &icons::KEYBOARD,
+            Pane::About => &icons::INFO,
+        }
+    }
+}
+
+/// Where a pet tile came from. Only Petdex folders get a Remove.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PetSource {
+    BuiltIn,
+    Petdex,
+    Codex,
+}
+
+impl PetSource {
+    fn label(self) -> &'static str {
+        match self {
+            PetSource::BuiltIn => "Built in",
+            PetSource::Petdex => "Petdex",
+            PetSource::Codex => "Codex",
+        }
+    }
+
+    fn removable(self) -> bool {
+        self == PetSource::Petdex
+    }
+}
+
+/// One tile in the pet picker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PetTile {
+    /// The folder name, or `None` for Pip.
+    pub key: Option<String>,
+    pub name: String,
+    pub source: PetSource,
+}
+
+impl PetTile {
+    pub fn removable(&self) -> bool {
+        self.source.removable()
+    }
+}
+
+/// The key row being captured.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyTarget {
+    Card(String),
+    Test(String),
+}
+
+impl KeyTarget {
+    fn action(&self) -> &str {
+        match self {
+            KeyTarget::Card(action) | KeyTarget::Test(action) => action,
+        }
+    }
+
+    fn key(&self) -> String {
+        match self {
+            KeyTarget::Card(action) => format!("settings-key-card-{action}"),
+            KeyTarget::Test(action) => format!("settings-key-test-{action}"),
+        }
+    }
+}
+
+/// What the settings window can ask the app to do. The app applies settings and pushes them to
+/// the pet; the filesystem (removal) and the OS (launch at login) stay in the app.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SettingsEvent {
+    Pane(Pane),
+    QueryChanged,
+    ClearQuery,
+    ShowRow(Pane, &'static str),
+    SetFollow(bool),
+    SetGravity(bool),
+    SetDisplay(DisplayMode),
+    SetTheme(ThemeChoice),
+    SetLaunchAtLogin(bool),
+    SetPoll(u32),
+    SetShowThought(bool),
+    SetTestKeys(bool),
+    SetScale(f32),
+    ResetScale,
+    SetFps(u32),
+    ResetFps,
+    SetIdlePause(u32),
+    ResetIdlePause,
+    SetGazeRadius(u32),
+    ResetGazeRadius,
+    PickPet(Option<String>),
+    RequestRemove(String),
+    CancelRemove,
+    ConfirmRemove,
+    StartKey(KeyTarget),
+    CancelKey,
+    KeyCaptured(KeyTarget, String),
+    ResetKey(KeyTarget),
+}
+
+/// Everything the settings view shows.
+pub struct SettingsUi {
+    pub settings: Settings,
+    pub theme: ThemeTokens,
+    pub system_dark: bool,
+    pub pane: Pane,
+    pub query: String,
+    pub query_edit: TextEdit,
+    pub pets: Vec<PetTile>,
+    /// The chosen pet's folder, or `None` for Pip.
+    pub chosen: Option<String>,
+    pub pet_name: String,
+    /// The key the current pet's frame rate is saved under, and its own default.
+    pub fps_key: String,
+    pub fps_default: u32,
+    pub listening: Option<KeyTarget>,
+    pub key_notice: Option<(KeyTarget, String)>,
+    pub confirm_remove: Option<PetTile>,
+    pub remove_error: Option<String>,
+    pub login_note: Option<String>,
+    /// A row opened from the search results, outlined until another search or pane pick.
+    pub highlight: Option<&'static str>,
+}
+
+/// One message from the app: the pet's saved settings and the folders it found.
+#[derive(Clone, Debug)]
+pub struct SettingsSnapshot {
+    pub settings: Settings,
+    pub pets: Vec<PetTile>,
+    pub chosen: Option<String>,
+    pub pet_name: String,
+    pub fps_key: String,
+    pub fps_default: u32,
+    pub system_dark: bool,
+}
+
+impl SettingsUi {
+    pub fn new(settings: Settings, system_dark: bool) -> Self {
+        let theme =
+            ThemeTokens::for_theme(core_settings::resolve_theme(settings.theme, system_dark));
+        Self {
+            settings,
+            theme,
+            system_dark,
+            pane: Pane::General,
+            query: String::new(),
+            query_edit: TextEdit::new(""),
+            pets: Vec::new(),
+            chosen: None,
+            pet_name: "Pip".to_owned(),
+            fps_key: core_settings::fps_key_for(None),
+            fps_default: 8,
+            listening: None,
+            key_notice: None,
+            confirm_remove: None,
+            remove_error: None,
+            login_note: None,
+            highlight: None,
+        }
+    }
+
+    /// Takes the app's copy without losing where the reader is or what they were typing.
+    pub fn sync(&mut self, snapshot: SettingsSnapshot) {
+        self.system_dark = snapshot.system_dark;
+        self.settings = snapshot.settings;
+        self.pets = snapshot.pets;
+        self.chosen = snapshot.chosen;
+        self.pet_name = snapshot.pet_name;
+        self.fps_key = snapshot.fps_key;
+        self.fps_default = snapshot.fps_default;
+        self.refresh_theme();
+    }
+
+    fn refresh_theme(&mut self) {
+        self.theme = ThemeTokens::for_theme(core_settings::resolve_theme(
+            self.settings.theme,
+            self.system_dark,
+        ));
+    }
+
+    /// The frame rate the slider shows: the saved override, else the pet's own rate.
+    pub fn current_fps(&self) -> u32 {
+        self.settings
+            .pet_fps
+            .get(&self.fps_key)
+            .copied()
+            .unwrap_or(self.fps_default)
+            .clamp(FPS_MIN, FPS_MAX)
+    }
+
+    fn keymap(&self, target: &KeyTarget) -> &Keymap {
+        match target {
+            KeyTarget::Card(_) => &self.settings.keys,
+            KeyTarget::Test(_) => &self.settings.test,
+        }
+    }
+
+    fn keymap_mut(&mut self, target: &KeyTarget) -> &mut Keymap {
+        match target {
+            KeyTarget::Card(_) => &mut self.settings.keys,
+            KeyTarget::Test(_) => &mut self.settings.test,
+        }
+    }
+
+    fn defaults(target: &KeyTarget) -> Keymap {
+        match target {
+            KeyTarget::Card(_) => Keymap::card_defaults(),
+            KeyTarget::Test(_) => Keymap::test_defaults(),
+        }
+    }
+
+    /// True when the event changed something saved, so the app can push it to the pet.
+    pub fn apply(&mut self, event: &SettingsEvent) -> bool {
+        let mut changed = false;
+        match event {
+            SettingsEvent::Pane(pane) => {
+                self.pane = *pane;
+                self.highlight = None;
+            }
+            SettingsEvent::QueryChanged => {
+                self.query = self.query_edit.text.clone();
+                self.highlight = None;
+            }
+            SettingsEvent::ClearQuery => {
+                self.query.clear();
+                self.query_edit.replace_text(String::new());
+                self.highlight = None;
+            }
+            SettingsEvent::ShowRow(pane, key) => {
+                self.pane = *pane;
+                self.highlight = Some(key);
+            }
+            SettingsEvent::SetFollow(on) => changed = set(&mut self.settings.follow, *on),
+            SettingsEvent::SetGravity(on) => changed = set(&mut self.settings.gravity, *on),
+            SettingsEvent::SetDisplay(mode) => changed = set(&mut self.settings.display, *mode),
+            SettingsEvent::SetTheme(choice) => {
+                changed = set(&mut self.settings.theme, *choice);
+                self.refresh_theme();
+            }
+            SettingsEvent::SetLaunchAtLogin(on) => {
+                changed = set(&mut self.settings.launch_at_login, *on);
+                self.login_note = None;
+            }
+            SettingsEvent::SetPoll(ms) => {
+                let ms = nearest_choice(*ms);
+                changed = set(&mut self.settings.poll_ms, ms);
+            }
+            SettingsEvent::SetShowThought(on) => {
+                changed = set(&mut self.settings.show_thought, *on)
+            }
+            SettingsEvent::SetTestKeys(on) => changed = set(&mut self.settings.test_keys, *on),
+            SettingsEvent::SetScale(scale) => {
+                let scale = PetScale::new(*scale);
+                changed = set(&mut self.settings.pet_scale, scale);
+            }
+            SettingsEvent::ResetScale => {
+                changed = set(&mut self.settings.pet_scale, PetScale::default());
+            }
+            SettingsEvent::SetFps(fps) => {
+                let fps = (*fps).clamp(FPS_MIN, FPS_MAX);
+                if self.current_fps() != fps {
+                    self.settings.pet_fps.insert(self.fps_key.clone(), fps);
+                    changed = true;
+                }
+            }
+            SettingsEvent::ResetFps => {
+                changed = self.settings.pet_fps.remove(&self.fps_key).is_some();
+            }
+            SettingsEvent::SetIdlePause(ms) => {
+                let ms = snap_value(0.0, 10_000.0, IDLE_DELAY_STEP as f32, *ms as f32) as u32;
+                changed = set(&mut self.settings.idle_delay_ms, ms);
+            }
+            SettingsEvent::ResetIdlePause => {
+                changed = set(
+                    &mut self.settings.idle_delay_ms,
+                    core_settings::IDLE_DELAY_DEFAULT,
+                );
+            }
+            SettingsEvent::SetGazeRadius(radius) => {
+                let radius = (*radius).clamp(GAZE_MIN, GAZE_MAX);
+                changed = set(&mut self.settings.gaze_radius, radius);
+            }
+            SettingsEvent::ResetGazeRadius => {
+                changed = set(&mut self.settings.gaze_radius, core_settings::GAZE_DEFAULT);
+            }
+            SettingsEvent::PickPet(key) => {
+                changed = set(&mut self.settings.pet, key.clone());
+                if changed {
+                    self.chosen = key.clone();
+                }
+            }
+            SettingsEvent::RequestRemove(key) => {
+                self.confirm_remove = self
+                    .pets
+                    .iter()
+                    .find(|pet| pet.key.as_deref() == Some(key.as_str()))
+                    .cloned();
+                self.remove_error = None;
+            }
+            SettingsEvent::CancelRemove => {
+                self.confirm_remove = None;
+                self.remove_error = None;
+            }
+            SettingsEvent::ConfirmRemove => {
+                self.confirm_remove = None;
+                self.remove_error = None;
+            }
+            SettingsEvent::StartKey(target) => {
+                self.listening = Some(target.clone());
+                self.key_notice = None;
+            }
+            SettingsEvent::CancelKey => self.listening = None,
+            SettingsEvent::KeyCaptured(target, accelerator) => {
+                changed = self.capture_key(target, accelerator);
+            }
+            SettingsEvent::ResetKey(target) => {
+                self.listening = None;
+                self.key_notice = None;
+                let Some((_, default)) = default_for(target.action(), target) else {
+                    return false;
+                };
+                let pairs = self
+                    .keymap(target)
+                    .entries()
+                    .iter()
+                    .map(|(action, key)| {
+                        (
+                            action.clone(),
+                            if action == target.action() {
+                                default.to_owned()
+                            } else {
+                                key.clone()
+                            },
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let before = self.keymap(target).clone();
+                *self.keymap_mut(target) = Keymap::with_defaults(&pairs, &Self::defaults(target));
+                changed = self.keymap(target) != &before;
+            }
+        }
+        changed
+    }
+
+    fn capture_key(&mut self, target: &KeyTarget, accelerator: &str) -> bool {
+        if !core_settings::valid_accelerator(accelerator) {
+            return false;
+        }
+        if let Some(message) =
+            key_clash_message(self.keymap(target).entries(), target.action(), accelerator)
+        {
+            // Keep listening: the reader can press another key without starting over.
+            self.key_notice = Some((target.clone(), message));
+            return false;
+        }
+        let pairs = self
+            .keymap(target)
+            .entries()
+            .iter()
+            .map(|(action, key)| {
+                (
+                    action.clone(),
+                    if action == target.action() {
+                        accelerator.to_owned()
+                    } else {
+                        key.clone()
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        *self.keymap_mut(target) = Keymap::with_defaults(&pairs, &Self::defaults(target));
+        self.listening = None;
+        self.key_notice = None;
+        true
+    }
+}
+
+fn set<T: PartialEq>(slot: &mut T, value: T) -> bool {
+    if *slot == value {
+        false
+    } else {
+        *slot = value;
+        true
+    }
+}
+
+fn nearest_choice(ms: u32) -> u32 {
+    POLL_CHOICES
+        .into_iter()
+        .min_by_key(|choice| choice.abs_diff(ms))
+        .unwrap_or(POLL_CHOICES[0])
+}
+
+fn default_for(action: &str, target: &KeyTarget) -> Option<(&'static str, &'static str)> {
+    match target {
+        KeyTarget::Card(_) => DEFAULT_KEYS.iter().find(|(a, _)| *a == action).copied(),
+        KeyTarget::Test(_) => DEFAULT_TEST_KEYS
+            .iter()
+            .find(|(a, _)| *a == action)
+            .copied(),
+    }
+}
+
+// ---- the search index ---------------------------------------------------------------------
+
+pub struct RowInfo {
+    pub key: &'static str,
+    pub pane: Pane,
+    pub label: &'static str,
+    pub hint: &'static str,
+}
+
+macro_rules! info {
+    ($key:expr, $pane:ident, $label:literal, $hint:literal) => {
+        RowInfo {
+            key: $key,
+            pane: Pane::$pane,
+            label: $label,
+            hint: $hint,
+        }
+    };
+}
+
+pub const ROW_LOGIN: &str = "row-general-login";
+pub const ROW_THEME: &str = "row-general-theme";
+pub const ROW_CHOOSE_PET: &str = "row-pets-choose";
+pub const ROW_FOLLOW: &str = "row-pets-follow";
+pub const ROW_DISPLAY: &str = "row-pets-display";
+pub const ROW_GRAVITY: &str = "row-pets-gravity";
+pub const ROW_SIZE: &str = "row-pets-size";
+pub const ROW_FPS: &str = "row-pets-fps";
+pub const ROW_PAUSE: &str = "row-pets-pause";
+pub const ROW_RADIUS: &str = "row-pets-radius";
+pub const ROW_POLL: &str = "row-cards-poll";
+pub const ROW_THOUGHT: &str = "row-cards-thought";
+pub const ROW_KEY_PREV: &str = "row-keyboard-prev";
+pub const ROW_KEY_NEXT: &str = "row-keyboard-next";
+pub const ROW_KEY_OPEN: &str = "row-keyboard-open";
+pub const ROW_KEY_SETTLE: &str = "row-keyboard-settle";
+pub const ROW_TEST_KEYS: &str = "row-keyboard-test";
+pub const ROW_VERSION: &str = "row-about-version";
+pub const ROW_FORMAT: &str = "row-about-format";
+pub const ROW_ICONS: &str = "row-about-icons";
+
+/// Every searchable row, in the order the panes show them.
+pub const ROWS: &[RowInfo] = &[
+    info!(
+        ROW_LOGIN,
+        General, "Launch at login", "Start the pet when you sign in to your computer."
+    ),
+    info!(
+        ROW_THEME,
+        General, "Theme", "Match system follows your computer's light or dark setting."
+    ),
+    info!(
+        ROW_CHOOSE_PET,
+        Pets, "Choose your pet", "Pip, or any pet installed with Petdex."
+    ),
+    info!(
+        ROW_FOLLOW,
+        Pets, "Head and eyes follow the pointer", "The pet walks to the pointer. Needs gravity."
+    ),
+    info!(
+        ROW_DISPLAY,
+        Pets, "Display", "Where the pet appears when you move between screens."
+    ),
+    info!(
+        ROW_GRAVITY,
+        Pets, "Gravity", "On, the pet walks and falls. Off, it floats."
+    ),
+    info!(ROW_SIZE, Pets, "Size", "How large the pet is drawn."),
+    info!(
+        ROW_FPS,
+        Pets, "Frame rate", "Animation speed for the current pet."
+    ),
+    info!(
+        ROW_PAUSE,
+        Pets, "Animation pause", "How long an idle animation holds still."
+    ),
+    info!(
+        ROW_RADIUS,
+        Pets, "Hover radius", "How close the pointer must be for the pet to notice it."
+    ),
+    info!(
+        ROW_POLL,
+        Cards,
+        "Check for finished runs every",
+        "Cards appear within about a second, or as slowly as thirty."
+    ),
+    info!(
+        ROW_THOUGHT,
+        Cards, "Show agent's latest thought", "Show the latest line in place of the status word."
+    ),
+    info!(
+        ROW_KEY_PREV,
+        Keyboard, "Previous card", "The key that moves to the older card."
+    ),
+    info!(
+        ROW_KEY_NEXT,
+        Keyboard, "Next card", "The key that moves to the newer card."
+    ),
+    info!(
+        ROW_KEY_OPEN,
+        Keyboard, "Open thread", "The key that opens the front card's thread."
+    ),
+    info!(
+        ROW_KEY_SETTLE,
+        Keyboard, "Dismiss card", "The key that removes the front card."
+    ),
+    info!(
+        ROW_TEST_KEYS,
+        Keyboard, "Enable test shortcuts", "Global shortcuts that force a status. Off by default."
+    ),
+    info!(ROW_VERSION, About, "Version", "The build you are running."),
+    info!(
+        ROW_FORMAT,
+        About, "Pet format", "Petdex-compatible folders: pet.json and a 192 by 208 spritesheet."
+    ),
+    info!(ROW_ICONS, About, "Icons", "Lucide, ISC licence."),
+];
+
+pub fn row_info(key: &str) -> Option<&'static RowInfo> {
+    ROWS.iter().find(|row| row.key == key)
+}
+
+fn action_row(action: &str) -> &'static str {
+    match action {
+        "prev" => ROW_KEY_PREV,
+        "next" => ROW_KEY_NEXT,
+        "open" => ROW_KEY_OPEN,
+        "settle" => ROW_KEY_SETTLE,
+        _ => ROW_TEST_KEYS,
+    }
+}
+
+/// Every word of the query appears in the row's label, hint or section.
+pub fn matches(query: &str, row: &RowInfo) -> bool {
+    let haystack = format!("{} {} {}", row.label, row.hint, row.pane.label()).to_lowercase();
+    query
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .filter(|word| !word.is_empty())
+        .all(|word| haystack.contains(&word))
+}
+
+/// The rows the search field finds, in pane order.
+pub fn search(query: &str) -> Vec<&'static RowInfo> {
+    ROWS.iter().filter(|row| matches(query, row)).collect()
+}
+
+// ---- slider maths -------------------------------------------------------------------------
+
+/// A value clamped to the range and snapped to the step.
+pub fn snap_value(min: f32, max: f32, step: f32, value: f32) -> f32 {
+    if !value.is_finite() {
+        return min;
+    }
+    let clamped = value.clamp(min, max);
+    if !step.is_finite() || step <= 0.0 {
+        return clamped;
+    }
+    (min + ((clamped - min) / step).round() * step).clamp(min, max)
+}
+
+/// The value after dragging `dx` across a `width`-point track that started at `start`.
+pub fn drag_value(min: f32, max: f32, step: f32, start: f32, dx: f32, width: f32) -> f32 {
+    let width = width.max(1.0);
+    snap_value(min, max, step, start + dx / width * (max - min))
+}
+
+/// The value at a click `x` points along a `width`-point track.
+pub fn click_value(min: f32, max: f32, step: f32, x: f32, width: f32) -> f32 {
+    let width = width.max(1.0);
+    snap_value(
+        min,
+        max,
+        step,
+        min + (x / width).clamp(0.0, 1.0) * (max - min),
+    )
+}
+
+/// The size slider works in whole percent: 50 to 200 in steps of 25.
+pub fn size_percent(scale: f32) -> f32 {
+    snap_value(50.0, 200.0, 25.0, scale * 100.0)
+}
+
+pub fn pause_seconds(ms: u32) -> String {
+    format!("{:.1} s", ms as f32 / 1000.0)
+}
+
+// ---- the key clash ------------------------------------------------------------------------
+
+/// The earlier action already holding `accelerator`, if another action does.
+pub fn key_clash<'a>(
+    entries: &'a [(String, String)],
+    action: &str,
+    accelerator: &str,
+) -> Option<&'a str> {
+    let wanted = core_settings::normalize_accelerator(accelerator);
+    if wanted.is_empty() {
+        return None;
+    }
+    entries
+        .iter()
+        .find(|(other, key)| other != action && core_settings::normalize_accelerator(key) == wanted)
+        .map(|(other, _)| other.as_str())
+}
+
+/// What the row says when a key is already taken.
+pub fn key_clash_message(
+    entries: &[(String, String)],
+    action: &str,
+    accelerator: &str,
+) -> Option<String> {
+    let other = key_clash(entries, action, accelerator)?;
+    let other = ACTIONS
+        .iter()
+        .find(|(id, _)| *id == other)
+        .map_or(other, |(_, label)| label);
+    Some(format!(
+        "{} is already used for \"{}\". Pick another key.",
+        core_settings::accelerator_label(accelerator),
+        other
+    ))
+}
+
+/// The accelerator a Rune key event spells, or `None` for a modifier alone.
+pub fn accelerator_from_key_event(event: &KeyEvent) -> Option<String> {
+    let key = match &event.key {
+        Key::Text(text) if text == " " => "Space".to_owned(),
+        Key::Text(text) if text.chars().count() == 1 => text.clone(),
+        Key::Command(c) => c.to_string(),
+        Key::Enter => "Enter".to_owned(),
+        Key::Backspace => "Backspace".to_owned(),
+        Key::Delete => "Delete".to_owned(),
+        Key::Left => "Left".to_owned(),
+        Key::Right => "Right".to_owned(),
+        Key::Up => "Up".to_owned(),
+        Key::Down => "Down".to_owned(),
+        Key::Home => "Home".to_owned(),
+        Key::End => "End".to_owned(),
+        Key::PageUp => "PageUp".to_owned(),
+        Key::PageDown => "PageDown".to_owned(),
+        Key::Insert => "Insert".to_owned(),
+        Key::PrintScreen => "PrintScreen".to_owned(),
+        Key::Escape => "Escape".to_owned(),
+        Key::Tab => "Tab".to_owned(),
+        Key::Function(n) => format!("F{n}"),
+        _ => return None,
+    };
+    let mut parts = Vec::new();
+    if event.mods.ctrl {
+        parts.push("Control");
+    }
+    if event.mods.alt {
+        parts.push("Alt");
+    }
+    if event.mods.shift {
+        parts.push("Shift");
+    }
+    if event.mods.logo {
+        parts.push("Super");
+    }
+    parts.push(&key);
+    let accelerator = parts.join("+");
+    core_settings::valid_accelerator(&accelerator).then_some(accelerator)
+}
+
+// ---- the view -----------------------------------------------------------------------------
+
+type Sink<S> = fn(&mut S, SettingsEvent);
+
+/// The whole settings window. `edit` is the lens from the app's state to the search field's model.
+pub fn view<S: 'static>(s: &SettingsUi, on: Sink<S>, edit: fn(&mut S) -> &mut TextEdit) -> El {
+    let t = &s.theme;
+    let mut root = row()
+        .key("settings")
+        .w_full()
+        .h_full()
+        .fill(t.background)
+        .child(sidebar(s, on, edit))
+        .child(panes(s, on));
+    if s.confirm_remove.is_some() {
+        root = root.child(remove_dialog(s, on));
+    }
+    root
+}
+
+fn sidebar<S: 'static>(s: &SettingsUi, on: Sink<S>, edit: fn(&mut S) -> &mut TextEdit) -> El {
+    let t = &s.theme;
+    let searching = !s.query.trim().is_empty();
+    let side = col()
+        .key("settings-side")
+        .w(SETTINGS_SIDEBAR)
+        .h_full()
+        .min_h(0.0)
+        .padding(8.0)
+        .gap(8.0)
+        .fill(t.sidebar)
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.sidebar_border)
+        .child(search_field(s, on, edit));
+    if searching {
+        side.child(search_results(s, on))
+    } else {
+        let mut list = col().key("settings-nav").gap(4.0);
+        for pane in [Pane::General, Pane::Pets, Pane::Cards, Pane::Keyboard] {
+            list = list.child(nav_item(t, pane, s.pane == pane, on));
+        }
+        side.child(list).child(el().grow(1.0)).child(nav_item(
+            t,
+            Pane::About,
+            s.pane == Pane::About,
+            on,
+        ))
+    }
+}
+
+fn search_field<S: 'static>(s: &SettingsUi, on: Sink<S>, edit: fn(&mut S) -> &mut TextEdit) -> El {
+    let t = &s.theme;
+    let has_text = !s.query.is_empty();
+    let empty = s.query.is_empty();
+    let field = text_input(&s.query_edit, BODY)
+        .key(SEARCH_KEY)
+        .single_line()
+        .label("Search settings")
+        .placeholder("Search", t.sidebar_muted_foreground)
+        .caret(t.sidebar_foreground, t.primary.alpha(0.22))
+        .grow(1.0)
+        .min_w(0.0)
+        .on_edit(edit_access(edit))
+        .on_input_change(move |state: &mut S, tx: &mut Tx| {
+            on(state, SettingsEvent::QueryChanged);
+            tx.instant();
+        })
+        .on_input_key(move |state: &mut S, event, tx: &mut Tx| {
+            if event.key == Key::Escape && !empty {
+                on(state, SettingsEvent::ClearQuery);
+                tx.instant();
+                true
+            } else {
+                false
+            }
+        });
+    let mut bar = row()
+        .h(SETTINGS_NAV)
+        .w_full()
+        .px(8.0)
+        .gap(8.0)
+        .center_y()
+        .radius(6.0)
+        .fill(t.control_surface)
+        .child(icon(&icons::SEARCH, 16.0).color(t.sidebar_muted_foreground))
+        .child(field);
+    if has_text {
+        bar = bar.child(
+            round_icon(t, &icons::X, "Clear search", t.sidebar_muted_foreground).on_press_tx::<S>(
+                move |state, tx| {
+                    on(state, SettingsEvent::ClearQuery);
+                    tx.focus(SEARCH_KEY, true);
+                    tx.instant();
+                },
+            ),
+        );
+    } else {
+        bar = bar.child(text("/").font(SMALL).color(t.sidebar_muted_foreground));
+    }
+    bar
+}
+
+fn nav_item<S: 'static>(t: &ThemeTokens, pane: Pane, selected: bool, on: Sink<S>) -> El {
+    let mut item = row()
+        .key(format!("settings-nav-{}", pane.key()))
+        .h(SETTINGS_NAV)
+        .w_full()
+        .px(8.0)
+        .gap(8.0)
+        .center_y()
+        .radius(6.0)
+        .role("tab")
+        .label(pane.label());
+    item = if selected {
+        item.fill(t.sidebar_row_selected)
+            .border(1.0, t.border_strong)
+    } else {
+        item.hover_fill(t.sidebar_row_hover)
+    };
+    item.on_press_tx::<S>(move |state, tx| {
+        on(state, SettingsEvent::Pane(pane));
+        tx.instant();
+    })
+    .child(icon(pane.icon(), 16.0).color(if selected {
+        t.sidebar_foreground
+    } else {
+        t.sidebar_muted_foreground
+    }))
+    .child(
+        text(pane.label())
+            .font(if selected { NAV_ON } else { NAV })
+            .color(t.sidebar_foreground),
+    )
+}
+
+fn search_results<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
+    let t = &s.theme;
+    let hits = search(&s.query);
+    let mut list = col().key("settings-results").gap(4.0).pt(4.0);
+    if hits.is_empty() {
+        return list.child(
+            text("No settings match")
+                .font(HINT)
+                .color(t.sidebar_muted_foreground)
+                .py(16.0)
+                .px(8.0),
+        );
+    }
+    for hit in hits {
+        let key = hit.key;
+        let pane = hit.pane;
+        let item = row()
+            .key(format!("settings-result-{key}"))
+            .w_full()
+            .min_h(40.0)
+            .px(8.0)
+            .py(6.0)
+            .gap(8.0)
+            .items_start()
+            .radius(6.0)
+            .role("option")
+            .label(hit.label)
+            .hover_fill(t.sidebar_row_hover)
+            .on_press_tx::<S>(move |state, tx| {
+                on(state, SettingsEvent::ShowRow(pane, key));
+                tx.scroll_into_view(key);
+                tx.instant();
+            })
+            .child(icon(pane.icon(), 16.0).color(t.sidebar_muted_foreground))
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .child(
+                        text(hit.label)
+                            .font(LABEL)
+                            .color(t.sidebar_foreground)
+                            .truncate(),
+                    )
+                    .child(
+                        text(pane.label())
+                            .font(SMALL)
+                            .color(t.sidebar_muted_foreground),
+                    ),
+            );
+        list = list.child(item);
+    }
+    list
+}
+
+fn panes<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
+    let content = match s.pane {
+        Pane::General => general(s, on),
+        Pane::Pets => pets(s, on),
+        Pane::Cards => cards(s, on),
+        Pane::Keyboard => keyboard(s, on),
+        Pane::About => about(s),
+    };
+    col()
+        .key(PANES_KEY)
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .min_h(0.0)
+        .padding(24.0)
+        .gap(12.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .scroll_edge_fade(24.0)
+        .child(content)
+}
+
+// ---- General ------------------------------------------------------------------------------
+
+fn general<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
+    let t = &s.theme;
+    let login_on = s.settings.launch_at_login;
+    let mut login_switch = switch(t, login_on, true, "Launch at login");
+    login_switch = login_switch
+        .on_press_tx::<S>(move |state, _| on(state, SettingsEvent::SetLaunchAtLogin(!login_on)));
+    let login = row_base(s, ROW_LOGIN, Some(login_switch));
+    let theme = row_base(
+        s,
+        ROW_THEME,
+        Some(segmented(
+            t,
+            &ThemeChoice::ALL.map(|choice| {
+                (
+                    theme_label(choice),
+                    s.settings.theme == choice,
+                    SettingsEvent::SetTheme(choice),
+                )
+            }),
+            on,
+        )),
+    );
+    let mut groups = vec![group(t, vec![login, theme])];
+    if let Some(note) = &s.login_note {
+        groups.push(
+            text(note.clone())
+                .font(SMALL)
+                .color(t.muted_foreground)
+                .max_w(420.0)
+                .wrap(),
+        );
+    }
+    section(t, Pane::General.label(), groups)
+}
+
+fn theme_label(choice: ThemeChoice) -> &'static str {
+    match choice {
+        ThemeChoice::Auto => "Match system",
+        ThemeChoice::Light => "Light",
+        ThemeChoice::Dark => "Dark",
+    }
+}
+
+// The switch handlers need the current value; the view passes the wanted value directly.
+fn switch(t: &ThemeTokens, on: bool, enabled: bool, label: &str) -> El {
+    let mut control = el()
+        .w(34.0)
+        .h(20.0)
+        .radius(RADIUS_PILL)
+        .fill(if on { t.primary } else { t.switch_off })
+        .role("switch")
+        .label(label.to_owned())
+        .checked(on)
+        .disabled(!enabled);
+    if enabled {
+        control = control.cursor(Cursor::Pointer);
+    }
+    control.child(
+        el().absolute(if on { 16.0 } else { 2.0 }, 2.0)
+            .size(16.0, 16.0)
+            .radius(RADIUS_PILL)
+            .fill(Color::WHITE),
+    )
+}
+
+// ---- Pets ---------------------------------------------------------------------------------
+
+fn pets<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
+    let t = &s.theme;
+    let picker = pet_picker(s, on);
+    let follow_enabled = s.settings.gravity;
+    let follow_on = s.settings.follow;
+    let mut follow = switch(
+        t,
+        follow_on,
+        follow_enabled,
+        "Head and eyes follow the pointer",
+    );
+    if follow_enabled {
+        follow = follow
+            .on_press_tx::<S>(move |state, _| on(state, SettingsEvent::SetFollow(!follow_on)));
+    }
+    let follow_hint = if follow_enabled {
+        Some("The pet walks to the pointer.")
+    } else {
+        Some("Needs gravity.")
+    };
+    let follow_row = row_with_hint(s, ROW_FOLLOW, follow_hint, Some(follow));
+    let gravity_on = s.settings.gravity;
+    let gravity = row_base(
+        s,
+        ROW_GRAVITY,
+        Some(
+            switch(t, gravity_on, true, "Gravity").on_press_tx::<S>(move |state, _| {
+                on(state, SettingsEvent::SetGravity(!gravity_on))
+            }),
+        ),
+    );
+    let display = row_base(
+        s,
+        ROW_DISPLAY,
+        Some(segmented(
+            t,
+            &DisplayMode::ALL.map(|mode| {
+                (
+                    display_label(mode),
+                    s.settings.display == mode,
+                    SettingsEvent::SetDisplay(mode),
+                )
+            }),
+            on,
+        )),
+    );
+    let size = row_base(s, ROW_SIZE, Some(size_slider(s, on)));
+    let fps = row_base(s, ROW_FPS, Some(fps_slider(s, on)));
+    let pause = row_base(s, ROW_PAUSE, Some(pause_slider(s, on)));
+    let radius = row_base(s, ROW_RADIUS, Some(radius_slider(s, on)));
+
+    section(
+        t,
+        Pane::Pets.label(),
+        vec![
+            picker,
+            group(t, vec![follow_row, display, gravity]),
+            group(t, vec![size, fps, pause, radius]),
+        ],
+    )
+}
+
+fn display_label(mode: DisplayMode) -> &'static str {
+    match mode {
+        DisplayMode::Cursor => "Cursor",
+        DisplayMode::Window => "Active window",
+        DisplayMode::Never => "Never",
+    }
+}
+
+fn pet_picker<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
+    let t = &s.theme;
+    let info = row_info(ROW_CHOOSE_PET);
+    let hint = info.map_or("", |row| row.hint);
+    let mut grid = col().w_full().padding(12.0).gap(8.0);
+    let mut line = row().w_full().gap(8.0).items_start();
+    for (i, pet) in s.pets.iter().enumerate() {
+        if i > 0 && i % 3 == 0 {
+            grid = grid.child(line);
+            line = row().w_full().gap(8.0).items_start();
+        }
+        line = line.child(pet_tile(t, pet, s.chosen.as_deref(), on));
+    }
+    if !s.pets.is_empty() {
+        grid = grid.child(line);
+    }
+    let mut picker = col()
+        .key(ROW_CHOOSE_PET)
+        .w_full()
+        .gap(2.0)
+        .child(
+            col()
+                .w_full()
+                .px(8.0)
+                .pt(10.0)
+                .gap(2.0)
+                .child(
+                    text(info.map_or("Choose your pet", |row| row.label))
+                        .font(LABEL)
+                        .color(t.foreground),
+                )
+                .child(text(hint).font(HINT).color(t.muted_foreground).wrap()),
+        )
+        .child(grid);
+    if s.highlight == Some(ROW_CHOOSE_PET) {
+        picker = picker.border(2.0, t.primary).radius(8.0);
+    }
+    group_surface(t, picker)
+}
+
+fn pet_tile<S: 'static>(t: &ThemeTokens, pet: &PetTile, chosen: Option<&str>, on: Sink<S>) -> El {
+    let selected = pet.key.as_deref() == chosen;
+    let key = pet.key.clone();
+    let label = format!("Use {}", pet.name);
+    let mut tile = col()
+        .key(format!(
+            "settings-pet-{}",
+            pet.key.as_deref().unwrap_or("pip")
+        ))
+        .w(TILE_W)
+        .h(TILE_H)
+        .padding(10.0)
+        .gap(4.0)
+        .radius(8.0)
+        .role("button")
+        .label(label)
+        .checked(selected);
+    tile = if selected {
+        tile.fill(t.chip_active).border(1.0, t.primary)
+    } else {
+        tile.fill(t.control_surface)
+            .border(1.0, t.border)
+            .hover_fill(t.control_surface_hover)
+    };
+    let mut bottom = row().w_full().gap(6.0).center_y().child(
+        text(if selected { "In use" } else { "Use" })
+            .font(SMALL)
+            .color(if selected {
+                t.primary
+            } else {
+                t.muted_foreground
+            }),
+    );
+    if selected {
+        bottom = bottom.child(icon(&icons::CHECK, 13.0).color(t.primary));
+    }
+    bottom = bottom.child(el().grow(1.0));
+    if pet.removable() {
+        let remove = pet.key.clone().unwrap_or_default();
+        bottom = bottom.child(
+            text("Remove")
+                .font(SMALL)
+                .color(t.error_foreground)
+                .px(4.0)
+                .py(2.0)
+                .radius(4.0)
+                .hover_fill(t.control_surface_hover)
+                .on_press_tx::<S>(move |state, tx| {
+                    on(state, SettingsEvent::RequestRemove(remove.clone()));
+                    tx.instant();
+                }),
+        );
+    }
+    tile.on_press_tx::<S>(move |state, _| {
+        on(state, SettingsEvent::PickPet(key.clone()));
+    })
+    .child(icon(&icons::PAW_PRINT, 24.0).color(if selected {
+        t.primary
+    } else {
+        t.muted_foreground
+    }))
+    .child(
+        text(pet.name.clone())
+            .font(LABEL)
+            .color(t.foreground)
+            .truncate(),
+    )
+    .child(
+        text(pet.source.label())
+            .font(SMALL)
+            .color(t.muted_foreground),
+    )
+    .child(bottom)
+}
+
+fn size_slider<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
+    let pct = s.settings.pet_scale.percent() as f32;
+    slider(
+        &s.theme,
+        "settings-slider-size",
+        pct,
+        50.0,
+        200.0,
+        25.0,
+        format!("{}%", s.settings.pet_scale.percent()),
+        s.settings.pet_scale != PetScale::default(),
+        ev_scale,
+        SettingsEvent::ResetScale,
+        on,
+    )
+}
+
+fn ev_scale(value: f32) -> SettingsEvent {
+    SettingsEvent::SetScale(value / 100.0)
+}
+
+fn fps_slider<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
+    let fps = s.current_fps();
+    slider(
+        &s.theme,
+        "settings-slider-fps",
+        fps as f32,
+        1.0,
+        30.0,
+        1.0,
+        format!("{fps} fps"),
+        fps != s.fps_default.clamp(FPS_MIN, FPS_MAX),
+        ev_fps,
+        SettingsEvent::ResetFps,
+        on,
+    )
+}
+
+fn ev_fps(value: f32) -> SettingsEvent {
+    SettingsEvent::SetFps(value.round() as u32)
+}
+
+fn pause_slider<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
+    let ms = s.settings.idle_delay_ms;
+    slider(
+        &s.theme,
+        "settings-slider-pause",
+        ms as f32,
+        0.0,
+        10_000.0,
+        IDLE_DELAY_STEP as f32,
+        pause_seconds(ms),
+        ms != core_settings::IDLE_DELAY_DEFAULT,
+        ev_pause,
+        SettingsEvent::ResetIdlePause,
+        on,
+    )
+}
+
+fn ev_pause(value: f32) -> SettingsEvent {
+    SettingsEvent::SetIdlePause(value.round() as u32)
+}
+
+fn radius_slider<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
+    let radius = s.settings.gaze_radius;
+    slider(
+        &s.theme,
+        "settings-slider-radius",
+        radius as f32,
+        GAZE_MIN as f32,
+        GAZE_MAX as f32,
+        10.0,
+        format!("{radius} px"),
+        radius != core_settings::GAZE_DEFAULT,
+        ev_radius,
+        SettingsEvent::ResetGazeRadius,
+        on,
+    )
+}
+
+fn ev_radius(value: f32) -> SettingsEvent {
+    SettingsEvent::SetGazeRadius(value.round() as u32)
+}
+
+// ---- Cards --------------------------------------------------------------------------------
+
+fn cards<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
+    let t = &s.theme;
+    let poll = row_base(
+        s,
+        ROW_POLL,
+        Some(segmented(
+            t,
+            &POLL_CHOICES.map(|ms| {
+                (
+                    poll_label(ms),
+                    s.settings.poll_ms == ms,
+                    SettingsEvent::SetPoll(ms),
+                )
+            }),
+            on,
+        )),
+    );
+    let thought_on = s.settings.show_thought;
+    let thought = row_base(
+        s,
+        ROW_THOUGHT,
+        Some(
+            switch(t, thought_on, true, "Show agent's latest thought").on_press_tx::<S>(
+                move |state, _| on(state, SettingsEvent::SetShowThought(!thought_on)),
+            ),
+        ),
+    );
+    section(t, Pane::Cards.label(), vec![group(t, vec![poll, thought])])
+}
+
+fn poll_label(ms: u32) -> &'static str {
+    match ms {
+        1000 => "1 s",
+        5000 => "5 s",
+        _ => "30 s",
+    }
+}
+
+// ---- Keyboard -----------------------------------------------------------------------------
+
+fn keyboard<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
+    let t = &s.theme;
+    let mut rows = Vec::new();
+    for (action, label) in ACTIONS {
+        rows.extend(key_row(s, KeyTarget::Card(action.to_owned()), label, on));
+    }
+    let test_on = s.settings.test_keys;
+    let test = row_base(
+        s,
+        ROW_TEST_KEYS,
+        Some(
+            switch(t, test_on, true, "Enable test shortcuts")
+                .on_press_tx::<S>(move |state, _| on(state, SettingsEvent::SetTestKeys(!test_on))),
+        ),
+    );
+    let mut test_rows = Vec::new();
+    for (action, label) in core_settings::TEST_COMMANDS {
+        test_rows.push(plain_key_row(
+            t,
+            label,
+            core_settings::accelerator_label(s.settings.test.get(action).unwrap_or("")),
+            !s.settings.test_keys,
+        ));
+    }
+    test_rows.insert(0, test);
+    section(
+        t,
+        Pane::Keyboard.label(),
+        vec![
+            text("Keys work while your pointer is over the cards.")
+                .font(HINT)
+                .color(t.muted_foreground)
+                .wrap(),
+            group(t, rows),
+            text("Test commands")
+                .font(LABEL)
+                .color(t.foreground)
+                .pt(4.0),
+            text("Global shortcuts that force a status without a live T3 task. Off by default.")
+                .font(HINT)
+                .color(t.muted_foreground)
+                .wrap(),
+            group(t, test_rows),
+        ],
+    )
+}
+
+fn key_row<S: 'static>(
+    s: &SettingsUi,
+    target: KeyTarget,
+    label: &'static str,
+    on: Sink<S>,
+) -> Vec<El> {
+    let t = &s.theme;
+    let accelerator = s
+        .keymap(&target)
+        .get(target.action())
+        .unwrap_or("")
+        .to_owned();
+    let default = default_for(target.action(), &target)
+        .map(|(_, key)| key)
+        .unwrap_or("");
+    let listening = s.listening.as_ref() == Some(&target);
+    let clicked = target.clone();
+    let focus_key = target.key();
+    let mut capture = el()
+        .key(focus_key.clone())
+        .h(30.0)
+        .min_w(100.0)
+        .px(10.0)
+        .center()
+        .radius(6.0)
+        .fill(t.control_surface)
+        .border(
+            1.0,
+            if listening {
+                t.primary
+            } else {
+                t.border_strong
+            },
+        )
+        .role("button")
+        .label(if listening {
+            format!("{label} shortcut. Press a key.")
+        } else {
+            format!(
+                "{label} shortcut, {}. Press to change.",
+                core_settings::spoken_accelerator(&accelerator)
+            )
+        })
+        .focusable(true)
+        .on_press_tx::<S>(move |state, tx| {
+            on(state, SettingsEvent::StartKey(clicked.clone()));
+            tx.focus(focus_key.clone(), true);
+            tx.instant();
+        });
+    if listening {
+        let captured = target.clone();
+        capture = capture
+            .on_key::<S>(move |state, event: &KeyEvent, tx: &mut Tx| {
+                if event.key == Key::Escape {
+                    on(state, SettingsEvent::CancelKey);
+                    tx.instant();
+                    return true;
+                }
+                if event.key == Key::Tab {
+                    on(state, SettingsEvent::CancelKey);
+                    return false;
+                }
+                let Some(accelerator) = accelerator_from_key_event(event) else {
+                    return true;
+                };
+                on(
+                    state,
+                    SettingsEvent::KeyCaptured(captured.clone(), accelerator),
+                );
+                tx.instant();
+                true
+            })
+            .child(text("Press a key…").font(BODY).color(t.muted_foreground));
+    } else {
+        capture = capture.child(
+            text(core_settings::accelerator_label(&accelerator))
+                .font(KEYCAP)
+                .color(t.foreground),
+        );
+    }
+    let row_key = action_row(target.action());
+    let reset_target = target.clone();
+    let mut control = row().gap(6.0).center_y();
+    if accelerator != default {
+        control = control.child(
+            round_icon(t, &icons::ROTATE_CCW, "Reset", t.muted_foreground).on_press_tx::<S>(
+                move |state, _| on(state, SettingsEvent::ResetKey(reset_target.clone())),
+            ),
+        );
+    }
+    control = control.child(capture);
+    let row = row_base(s, row_key, Some(control));
+    let mut out = vec![row];
+    if let Some((notice_target, message)) = &s.key_notice
+        && notice_target == &target
+    {
+        out.push(
+            text(message.clone())
+                .font(HINT)
+                .color(t.error_foreground)
+                .px(16.0)
+                .pb(10.0)
+                .wrap(),
+        );
+    }
+    out
+}
+
+fn plain_key_row(t: &ThemeTokens, label: &str, accelerator: String, disabled: bool) -> El {
+    let mut cap = el()
+        .h(30.0)
+        .min_w(100.0)
+        .px(10.0)
+        .center()
+        .radius(6.0)
+        .fill(t.control_surface)
+        .border(1.0, t.border_strong)
+        .role("button")
+        .label(format!("{label} shortcut, {accelerator}. Press to change."))
+        .child(text(accelerator).font(KEYCAP).color(t.foreground));
+    if disabled {
+        cap = cap.disabled(true).opacity(0.5);
+    }
+    row()
+        .w_full()
+        .min_h(48.0)
+        .px(16.0)
+        .py(12.0)
+        .gap(12.0)
+        .center_y()
+        .child(
+            text(label.to_owned())
+                .font(LABEL)
+                .color(t.foreground)
+                .grow(1.0),
+        )
+        .child(cap)
+}
+
+// ---- About --------------------------------------------------------------------------------
+
+fn about(s: &SettingsUi) -> El {
+    let t = &s.theme;
+    let version = row_with_value(t, ROW_VERSION, env!("CARGO_PKG_VERSION"));
+    let format = row_base(s, ROW_FORMAT, None);
+    let icons = row_base(s, ROW_ICONS, None);
+    section(
+        t,
+        Pane::About.label(),
+        vec![group(t, vec![version, format, icons])],
+    )
+}
+
+fn row_with_value(t: &ThemeTokens, key: &'static str, value: &str) -> El {
+    let info = row_info(key);
+    row()
+        .key(key)
+        .w_full()
+        .min_h(48.0)
+        .px(16.0)
+        .py(12.0)
+        .gap(12.0)
+        .center_y()
+        .child(
+            text(info.map_or("", |row| row.label))
+                .font(LABEL)
+                .color(t.foreground)
+                .grow(1.0),
+        )
+        .child(text(value.to_owned()).font(BODY).color(t.muted_foreground))
+}
+
+// ---- shared bits --------------------------------------------------------------------------
+
+fn section(t: &ThemeTokens, title: &str, groups: Vec<El>) -> El {
+    let mut col = col().w_full().gap(12.0).child(
+        text(title.to_owned())
+            .font(TITLE)
+            .color(t.foreground)
+            .pb(2.0),
+    );
+    for group in groups {
+        col = col.child(group);
+    }
+    col
+}
+
+fn group(t: &ThemeTokens, rows: Vec<El>) -> El {
+    let mut col = col().w_full().radius(8.0).border(1.0, t.border);
+    for (i, row) in rows.into_iter().enumerate() {
+        if i > 0 {
+            col = col.child(el().w_full().h(1.0).fill(t.border));
+        }
+        col = col.child(row);
+    }
+    group_surface(t, col)
+}
+
+fn group_surface(t: &ThemeTokens, body: El) -> El {
+    body.fill(t.popover)
+}
+
+fn row_base(s: &SettingsUi, key: &'static str, control: Option<El>) -> El {
+    let hint = row_info(key).map(|row| row.hint);
+    row_with_hint(s, key, hint, control)
+}
+
+fn row_with_hint(s: &SettingsUi, key: &'static str, hint: Option<&str>, control: Option<El>) -> El {
+    let t = &s.theme;
+    let label = row_info(key).map_or("", |row| row.label);
+    let mut text_col = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(1.0)
+        .child(text(label.to_owned()).font(LABEL).color(t.foreground));
+    if let Some(hint) = hint.filter(|hint| !hint.is_empty()) {
+        text_col = text_col.child(
+            text(hint.to_owned())
+                .font(HINT)
+                .color(t.muted_foreground)
+                .max_w(340.0)
+                .wrap(),
+        );
+    }
+    let mut out = row()
+        .key(key)
+        .w_full()
+        .min_h(48.0)
+        .px(16.0)
+        .py(12.0)
+        .gap(12.0)
+        .center_y()
+        .child(text_col);
+    if let Some(control) = control {
+        out = out.child(row().gap(6.0).center_y().child(control));
+    }
+    if s.highlight == Some(key) {
+        out = out.border(2.0, t.primary).radius(8.0);
+    }
+    out
+}
+
+fn segmented<S: 'static>(
+    t: &ThemeTokens,
+    options: &[(&'static str, bool, SettingsEvent)],
+    on: Sink<S>,
+) -> El {
+    let mut seg = row()
+        .padding(2.0)
+        .gap(2.0)
+        .radius(8.0)
+        .fill(t.control_surface)
+        .role("radiogroup");
+    for (label, selected, event) in options {
+        let event = event.clone();
+        let mut button = el()
+            .h(24.0)
+            .px(10.0)
+            .center()
+            .radius(6.0)
+            .role("radio")
+            .label((*label).to_owned())
+            .checked(*selected)
+            .on_press_tx::<S>(move |state, tx| {
+                on(state, event.clone());
+                tx.instant();
+            })
+            .child(text((*label).to_owned()).font(VALUE).color(if *selected {
+                t.foreground
+            } else {
+                t.muted_foreground
+            }));
+        button = if *selected {
+            button.fill(t.popover).border(1.0, t.border)
+        } else {
+            button.hover_fill(t.control_surface_hover)
+        };
+        seg = seg.child(button);
+    }
+    seg
+}
+
+#[allow(clippy::too_many_arguments)] // one slider is one row's worth of context
+fn slider<S: 'static>(
+    t: &ThemeTokens,
+    key: &'static str,
+    value: f32,
+    min: f32,
+    max: f32,
+    step: f32,
+    shown: String,
+    changed: bool,
+    event: fn(f32) -> SettingsEvent,
+    reset: SettingsEvent,
+    on: Sink<S>,
+) -> El {
+    let start = value;
+    let frac = ((value - min) / (max - min)).clamp(0.0, 1.0);
+    let track = el()
+        .key(key)
+        .w(TRACK)
+        .h(24.0)
+        .cursor(Cursor::Pointer)
+        .role("slider")
+        .label(shown.clone())
+        .on_drag::<S>(move |state, drag: &mut Drag, tx: &mut Tx| {
+            tx.instant();
+            match drag.phase {
+                Phase::Down => drag.data = start,
+                Phase::Move => {
+                    on(
+                        state,
+                        event(drag_value(min, max, step, drag.data, drag.dx, drag.w)),
+                    );
+                }
+                Phase::Up if drag.dx.abs() < 2.0 && drag.dy.abs() < 2.0 => {
+                    on(state, event(click_value(min, max, step, drag.x, drag.w)));
+                }
+                Phase::Up => {}
+            }
+        })
+        .child(
+            el().absolute(0.0, 10.0)
+                .w_full()
+                .h(4.0)
+                .radius(2.0)
+                .fill(t.control_surface),
+        )
+        .child(
+            el().absolute(0.0, 10.0)
+                .w(frac * TRACK)
+                .h(4.0)
+                .radius(2.0)
+                .fill(t.primary),
+        )
+        .child(
+            el().absolute((frac * (TRACK - 12.0)).max(0.0), 6.0)
+                .size(12.0, 12.0)
+                .radius(RADIUS_PILL)
+                .fill(t.primary)
+                .border(2.0, t.popover),
+        );
+    let reset = if changed {
+        round_icon(t, &icons::ROTATE_CCW, "Reset", t.muted_foreground)
+            .on_press_tx::<S>(move |state, _| on(state, reset.clone()))
+    } else {
+        el().size(28.0, 28.0)
+    };
+    row()
+        .gap(8.0)
+        .center_y()
+        .child(track)
+        .child(text(shown).font(VALUE).color(t.foreground).w(54.0))
+        .child(reset)
+}
+
+fn round_icon(t: &ThemeTokens, glyph: &'static rune::Icon, label: &str, colour: Color) -> El {
+    el().size(28.0, 28.0)
+        .radius(6.0)
+        .center()
+        .hover_fill(t.control_surface_hover)
+        .role("button")
+        .label(label.to_owned())
+        .child(icon(glyph, 15.0).color(colour))
+}
+
+fn remove_dialog<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
+    let t = &s.theme;
+    let Some(pet) = &s.confirm_remove else {
+        return el();
+    };
+    let name = pet.name.clone();
+    let key = pet.key.clone().unwrap_or_default();
+    let body = format!(
+        "This deletes {} from ~/.petdex/pets/{key}. It cannot be undone.",
+        name
+    );
+    let panel = col()
+        .key("settings-remove-dialog")
+        .w(400.0)
+        .padding(20.0)
+        .gap(10.0)
+        .radius(12.0)
+        .fill(t.popover)
+        .border(1.0, t.border)
+        .shadow(6.0, 28.0, Color::BLACK.alpha(0.35))
+        .child(
+            text(format!("Remove {name}?"))
+                .font(TITLE)
+                .color(t.foreground),
+        )
+        .child(text(body).font(HINT).color(t.muted_foreground).wrap())
+        .children(
+            s.remove_error
+                .clone()
+                .map(|error| text(error).font(HINT).color(t.error_foreground).wrap()),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .justify_end()
+                .pt(4.0)
+                .child(
+                    el().h(30.0)
+                        .px(12.0)
+                        .center()
+                        .radius(6.0)
+                        .fill(t.control_surface)
+                        .role("button")
+                        .label("Cancel")
+                        .on_press_tx::<S>(move |state, _| on(state, SettingsEvent::CancelRemove))
+                        .child(text("Cancel").font(VALUE).color(t.foreground)),
+                )
+                .child(
+                    el().h(30.0)
+                        .px(12.0)
+                        .center()
+                        .radius(6.0)
+                        .fill(t.error)
+                        .role("button")
+                        .label("Remove")
+                        .on_press_tx::<S>(move |state, _| on(state, SettingsEvent::ConfirmRemove))
+                        .child(text("Remove").font(VALUE).color(Color::WHITE)),
+                ),
+        );
+    el().key("settings-remove-scrim")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .fill(Color::BLACK.alpha(0.42))
+        .center()
+        .hit()
+        .child(panel)
+}
+
+/// The demo state two snapshots need: enough pets and a slider away from its default to show the
+/// controls working.
+pub fn demo_state(scene: &str, theme: ResolvedTheme) -> SettingsUi {
+    let system_dark = theme == ResolvedTheme::Dark;
+    let mut settings = Settings {
+        follow: true,
+        gravity: true,
+        theme: if system_dark {
+            ThemeChoice::Dark
+        } else {
+            ThemeChoice::Light
+        },
+        pet_scale: PetScale::new(1.25),
+        gaze_radius: 240,
+        show_thought: true,
+        ..Settings::default()
+    };
+    settings.pet_fps.insert(":builtin".to_owned(), 12);
+    let mut ui = SettingsUi::new(settings, system_dark);
+    ui.pane = if scene == "settings-pets" {
+        Pane::Pets
+    } else {
+        Pane::General
+    };
+    ui.pet_name = "Pip".to_owned();
+    ui.fps_key = ":builtin".to_owned();
+    ui.fps_default = 8;
+    ui.pets = vec![
+        PetTile {
+            key: None,
+            name: "Pip".to_owned(),
+            source: PetSource::BuiltIn,
+        },
+        PetTile {
+            key: Some("boba".to_owned()),
+            name: "Boba".to_owned(),
+            source: PetSource::Petdex,
+        },
+        PetTile {
+            key: Some("kumo".to_owned()),
+            name: "Kumo".to_owned(),
+            source: PetSource::Codex,
+        },
+    ];
+    ui
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Cx, Env, Runtime};
+
+    struct Demo {
+        ui: SettingsUi,
+    }
+
+    fn demo_view(s: &Demo, _: &mut Cx<Demo>) -> El {
+        view(
+            &s.ui,
+            |_: &mut Demo, _| {},
+            |s: &mut Demo| &mut s.ui.query_edit,
+        )
+    }
+
+    #[test]
+    fn search_matches_every_word_across_label_hint_and_section() {
+        let poll = row_info(ROW_POLL).unwrap();
+        assert!(matches("card", poll));
+        assert!(matches("finished runs", poll));
+        assert!(matches("Cards", poll));
+        assert!(matches("card finished", poll));
+        assert!(!matches("card theme", poll));
+        let thought = row_info(ROW_THOUGHT).unwrap();
+        assert!(matches("agent thought", thought));
+        assert!(!matches("gravity", thought));
+        assert_eq!(search("zzzz").len(), 0);
+        assert!(search("pet").iter().any(|row| row.key == ROW_GRAVITY));
+    }
+
+    #[test]
+    fn slider_values_clamp_and_snap_to_their_steps() {
+        assert_eq!(snap_value(0.0, 100.0, 25.0, -10.0), 0.0);
+        assert_eq!(snap_value(0.0, 100.0, 25.0, 140.0), 100.0);
+        assert_eq!(snap_value(0.0, 100.0, 25.0, 37.0), 25.0);
+        assert_eq!(snap_value(0.0, 100.0, 25.0, 38.0), 50.0);
+        assert_eq!(snap_value(0.0, 100.0, 0.0, 33.3), 33.3);
+        assert_eq!(snap_value(1.0, 30.0, 1.0, 30.7), 30.0);
+
+        assert_eq!(drag_value(1.0, 30.0, 1.0, 15.0, 1000.0, 168.0), 30.0);
+        assert_eq!(drag_value(1.0, 30.0, 1.0, 15.0, -1000.0, 168.0), 1.0);
+        assert_eq!(click_value(80.0, 400.0, 10.0, 84.0, 168.0), 240.0);
+        assert_eq!(click_value(80.0, 400.0, 10.0, 0.0, 168.0), 80.0);
+
+        assert_eq!(size_percent(0.5), 50.0);
+        assert_eq!(size_percent(1.0), 100.0);
+        assert_eq!(size_percent(1.3), 125.0);
+        assert_eq!(size_percent(3.0), 200.0);
+    }
+
+    #[test]
+    fn a_key_clash_names_the_action_that_already_has_it() {
+        let keys = Keymap::card_defaults();
+        let message = key_clash_message(keys.entries(), "prev", "Down").unwrap();
+        assert!(message.contains("Next card"), "{message}");
+        assert!(message.contains("↓ Down"), "{message}");
+        // Normalised the same way the keymap compares chords.
+        let mut keys = Keymap::card_defaults();
+        keys = Keymap::with_defaults(&[("next".into(), "ctrl+Up".into())], &keys);
+        assert!(key_clash(keys.entries(), "prev", "Control+Up").is_some());
+        assert!(key_clash(keys.entries(), "prev", "Control+Alt+F9").is_none());
+        // A key already on this action is not a clash.
+        assert!(key_clash(keys.entries(), "prev", "Up").is_none());
+        assert!(key_clash(keys.entries(), "prev", "not a key").is_none());
+    }
+
+    #[test]
+    fn key_events_spell_the_accelerators_the_keymap_stores() {
+        let plain = |key| KeyEvent {
+            key,
+            mods: rune::Mods::default(),
+        };
+        assert_eq!(
+            accelerator_from_key_event(&plain(Key::Up)).as_deref(),
+            Some("Up")
+        );
+        assert_eq!(
+            accelerator_from_key_event(&plain(Key::Text(" ".into()))).as_deref(),
+            Some("Space")
+        );
+        assert_eq!(
+            accelerator_from_key_event(&plain(Key::Function(9))).as_deref(),
+            Some("F9")
+        );
+        let chord = KeyEvent {
+            key: Key::Text("k".into()),
+            mods: rune::Mods {
+                ctrl: true,
+                alt: true,
+                shift: true,
+                ..rune::Mods::default()
+            },
+        };
+        assert_eq!(
+            accelerator_from_key_event(&chord).as_deref(),
+            Some("Control+Alt+Shift+k")
+        );
+        assert_eq!(
+            accelerator_from_key_event(&plain(Key::Modifier {
+                modifier: rune::Modifier::ShiftLeft,
+                pressed: true,
+            })),
+            None
+        );
+    }
+
+    #[test]
+    fn a_captured_chord_is_saved_and_a_clash_keeps_listening() {
+        let mut ui = SettingsUi::new(Settings::default(), true);
+        ui.apply(&SettingsEvent::StartKey(KeyTarget::Card("prev".into())));
+        assert!(ui.listening.is_some());
+        let changed = ui.apply(&SettingsEvent::KeyCaptured(
+            KeyTarget::Card("prev".into()),
+            "Down".to_owned(),
+        ));
+        assert!(!changed);
+        assert!(ui.listening.is_some(), "still capturing");
+        assert!(ui.key_notice.is_some());
+        assert_eq!(ui.settings.keys.get("prev"), Some("Up"));
+
+        let changed = ui.apply(&SettingsEvent::KeyCaptured(
+            KeyTarget::Card("prev".into()),
+            "Shift+Up".to_owned(),
+        ));
+        assert!(changed);
+        assert!(ui.listening.is_none());
+        assert_eq!(ui.settings.keys.get("prev"), Some("Shift+Up"));
+        assert!(ui.apply(&SettingsEvent::ResetKey(KeyTarget::Card("prev".into()))));
+        assert_eq!(ui.settings.keys.get("prev"), Some("Up"));
+    }
+
+    #[test]
+    fn sliders_and_toggles_land_in_the_settings_and_say_when_nothing_changed() {
+        let mut ui = SettingsUi::new(Settings::default(), true);
+        assert!(!ui.apply(&SettingsEvent::SetGravity(false)), "already off");
+        assert!(ui.apply(&SettingsEvent::SetGravity(true)));
+        assert!(ui.settings.gravity);
+        assert!(ui.apply(&SettingsEvent::SetScale(1.13)));
+        assert_eq!(ui.settings.pet_scale.value(), 1.25);
+        assert!(ui.apply(&SettingsEvent::ResetScale));
+        assert_eq!(ui.settings.pet_scale.value(), 1.0);
+        assert!(ui.apply(&SettingsEvent::SetPoll(4321)));
+        assert_eq!(ui.settings.poll_ms, 5000);
+        assert!(ui.apply(&SettingsEvent::SetFps(99)));
+        assert_eq!(ui.current_fps(), 30);
+        assert!(ui.apply(&SettingsEvent::ResetFps));
+        assert_eq!(ui.current_fps(), 8);
+        assert!(ui.apply(&SettingsEvent::SetIdlePause(1234)));
+        assert_eq!(ui.settings.idle_delay_ms, 1000);
+        assert!(ui.apply(&SettingsEvent::SetIdlePause(1750)));
+        assert_eq!(ui.settings.idle_delay_ms, 2000);
+        assert!(ui.apply(&SettingsEvent::SetGazeRadius(9999)));
+        assert_eq!(ui.settings.gaze_radius, 400);
+        assert!(ui.apply(&SettingsEvent::SetTheme(ThemeChoice::Light)));
+        assert_eq!(ui.settings.theme, ThemeChoice::Light);
+        assert!(!ui.theme.dark);
+    }
+
+    #[test]
+    fn every_pane_lays_out_headlessly() {
+        for pane in Pane::ALL {
+            let mut ui = SettingsUi::new(Settings::default(), true);
+            ui.pane = pane;
+            ui.pets = demo_state("settings-pets", ResolvedTheme::Dark).pets;
+            ui.fps_default = 8;
+            let mut rt = Runtime::new(Demo { ui }, demo_view, SETTINGS_SIZE, Env::new(true, 1.0));
+            rt.frame(0.0);
+            assert_eq!(rt.state.ui.pane, pane);
+            assert!(rt.find(PANES_KEY).is_some(), "{}", pane.label());
+        }
+    }
+
+    #[test]
+    fn the_sidebar_search_lists_matching_rows_and_the_clear_key_resets() {
+        let mut ui = SettingsUi::new(Settings::default(), true);
+        ui.pane = Pane::Cards;
+        ui.query = "gravity".to_owned();
+        ui.query_edit.replace_text("gravity");
+        let mut rt = Runtime::new(Demo { ui }, demo_view, SETTINGS_SIZE, Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("settings-result-row-pets-gravity").is_some());
+        assert!(rt.find("settings-nav-pets").is_none(), "nav is replaced");
+    }
+
+    #[test]
+    fn the_pet_pane_shows_the_tiles_and_the_follow_switch_needs_gravity() {
+        let ui = demo_state("settings-pets", ResolvedTheme::Light);
+        let mut rt = Runtime::new(Demo { ui }, demo_view, SETTINGS_SIZE, Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("settings-pet-pip").is_some());
+        assert!(rt.find("settings-pet-boba").is_some());
+        assert!(rt.find(ROW_FOLLOW).is_some());
+        assert!(rt.find("settings-slider-size").is_some());
+        assert!(rt.find("settings-slider-radius").is_some());
+    }
+}

@@ -22,10 +22,12 @@ use t3pet_platform::{
 };
 use t3pet_status::{SourceMode, StatusEvent, read_environment_id};
 use t3pet_ui::overlay::{self, MenuState, OverlayEvent, OverlayViewState};
+use t3pet_ui::settings::SettingsSnapshot;
 use t3pet_ui::sprite::LoadedSprite;
 
 use crate::Host;
 use crate::backend::{BackendIn, KeyMsg};
+use crate::settings_window::{self, SettingsWindow};
 
 /// Forced done/error behave like the real thing for this long, then go idle.
 const FORCED_FLASH_MS: u64 = 6_000;
@@ -84,6 +86,10 @@ pub struct Pet {
     status_seen: bool,
     app: Option<AppHandle<Host>>,
     overlay: Option<OverlayHandle<Pet>>,
+    settings_window: Option<AppHandle<SettingsWindow>>,
+    /// The current pet's own frame rates, before any saved override.
+    fps_defaults: Vec<f32>,
+    pet_builtin: bool,
     backend: Sender<BackendIn>,
     keys: Sender<KeyMsg>,
     tick: SyncSender<()>,
@@ -106,6 +112,8 @@ impl Pet {
         settings: Settings,
         chosen_key: Option<String>,
         pet_name: String,
+        pet_builtin: bool,
+        fps_defaults: Vec<f32>,
         cards: CardStore,
         settings_path: PathBuf,
         installed: Vec<ListedPet>,
@@ -158,6 +166,8 @@ impl Pet {
             settings_path,
             chosen_key,
             pet_name,
+            pet_builtin,
+            fps_defaults,
             installed,
             front: 0,
             swiping: false,
@@ -169,6 +179,7 @@ impl Pet {
             status_seen: false,
             app: None,
             overlay: None,
+            settings_window: None,
             backend,
             keys,
             tick,
@@ -189,6 +200,11 @@ impl Pet {
     pub fn attach(&mut self, overlay: OverlayHandle<Pet>, app: AppHandle<Host>) {
         self.overlay = Some(overlay);
         self.app = Some(app);
+    }
+
+    /// Set once the settings window exists, so the gear, the menu and the tray can open it.
+    pub fn attach_settings(&mut self, window: AppHandle<SettingsWindow>) {
+        self.settings_window = Some(window);
     }
 
     /// One frame's worth of simulation and layout. `dt_ms` is measured by the cursor thread.
@@ -273,6 +289,11 @@ impl Pet {
             Some(_) => None,
             None => self.live.clone(),
         };
+        if !self.settings.show_thought
+            && let Some(live) = &mut self.vs.live
+        {
+            live.thought = None;
+        }
         self.vs.cards = self.cards.view();
         self.vs.unread = self.cards.unread_count();
         let deck = self.vs.deck();
@@ -513,7 +534,7 @@ impl Pet {
     pub fn on_tray(&mut self, command: TrayCommand) {
         let now = now_ms();
         match command {
-            TrayCommand::OpenSettings => open_settings(),
+            TrayCommand::OpenSettings => self.open_settings(),
             TrayCommand::ToggleFollow(on) => self.set_follow(on),
             TrayCommand::ToggleGravity(on) => self.set_gravity(on, now),
             TrayCommand::SetDisplay(mode) => {
@@ -632,6 +653,131 @@ impl Pet {
         if !settings::write_settings(&self.settings_path, &self.settings) {
             eprintln!("t3-pet: could not save settings; the choice lasts until quit");
         }
+        self.push_settings();
+    }
+
+    /// The app's copy for the settings window: what was saved, the folders found, and the current
+    /// pet's frame-rate key and default.
+    fn snapshot(&self) -> SettingsSnapshot {
+        SettingsSnapshot {
+            settings: self.settings.clone(),
+            pets: settings_window::tiles(&self.installed),
+            chosen: self.chosen_key.clone(),
+            pet_name: self.pet_name.clone(),
+            fps_key: settings::fps_key_for((!self.pet_builtin).then_some(self.pet_name.as_str())),
+            fps_default: self.fps_defaults.first().copied().unwrap_or(8.0).round() as u32,
+            system_dark: t3pet_platform::system_uses_dark_theme(),
+        }
+    }
+
+    fn push_settings(&self) {
+        let Some(window) = &self.settings_window else {
+            return;
+        };
+        let snapshot = self.snapshot();
+        window.update(move |window, _| window.sync(snapshot));
+    }
+
+    fn open_settings(&self) {
+        self.push_settings();
+        if let Some(window) = &self.settings_window {
+            window.open();
+        }
+    }
+
+    /// Replaces the saved settings from the settings window, applies them live and writes them.
+    pub fn apply_settings(&mut self, next: Settings) {
+        let now = now_ms();
+        let old = std::mem::replace(&mut self.settings, next);
+
+        if self.settings.keys != old.keys || self.settings.test != old.test {
+            self.sync_key_maps();
+        }
+        if self.settings.theme != old.theme {
+            self.vs.theme =
+                t3pet_ui::tokens::ThemeTokens::for_theme(t3pet_core::settings::resolve_theme(
+                    self.settings.theme,
+                    t3pet_platform::system_uses_dark_theme(),
+                ));
+        }
+        if self.settings.pet_scale != old.pet_scale {
+            self.vs.sim.set_scale(self.settings.pet_scale.value());
+        }
+        if self.settings.gaze_radius != old.gaze_radius {
+            self.vs
+                .sim
+                .set_gaze_radius(self.settings.gaze_radius as f32);
+        }
+        if self.settings.idle_delay_ms != old.idle_delay_ms {
+            self.vs.sim.set_idle_delay(self.settings.idle_delay_ms);
+        }
+        if self.settings.gravity != old.gravity {
+            self.vs.sim.set_gravity(self.settings.gravity, now as f64);
+        }
+        if self.settings.follow != old.follow || self.settings.gravity != old.gravity {
+            self.vs
+                .sim
+                .set_paused(!(self.settings.follow && self.settings.gravity));
+        }
+        if self.settings.poll_ms != old.poll_ms {
+            let _ = self
+                .backend
+                .send(BackendIn::Poll(self.settings.poll_ms as u64));
+        }
+        if self.settings.pet_fps != old.pet_fps {
+            if self.vs.sprite.metrics.fps.len() == self.fps_defaults.len() {
+                self.vs.sprite.metrics.fps = self.fps_defaults.clone();
+            }
+            apply_fps(
+                &mut self.vs.sprite,
+                &self.pet_name,
+                self.pet_builtin,
+                &self.settings,
+            );
+        }
+        if self.settings.show_thought != old.show_thought {
+            self.refresh_cards();
+        }
+        if self.settings.pet != old.pet {
+            self.choose_pet(self.settings.pet.clone(), now);
+        }
+        if self.settings.test_keys != old.test_keys {
+            let _ = self.keys.send(KeyMsg::Test(self.test_keys_on()));
+        }
+
+        self.save_settings();
+        self.send_tray();
+        self.send_tick();
+    }
+
+    /// The installed folders changed (a pet was removed): rescan, tell the tray and repaint the
+    /// picker from this pet's side.
+    pub fn pets_changed(&mut self) {
+        self.installed = pet_model::list_pets(&pet_model::pet_roots());
+        self.send_tray();
+        self.push_settings();
+    }
+
+    fn sync_key_maps(&self) {
+        let Some(app) = &self.app else {
+            return;
+        };
+        let cards = self.settings.keys.clone();
+        let test = self.settings.test.clone();
+        let stack = self.keys_on;
+        let test_on = self.test_keys_on();
+        app.update(move |host, _| {
+            host.cards = cards;
+            host.test = test;
+            host.apply_keys(KeyMsg::Stack(false));
+            if stack {
+                host.apply_keys(KeyMsg::Stack(true));
+            }
+            host.apply_keys(KeyMsg::Test(false));
+            if test_on {
+                host.apply_keys(KeyMsg::Test(true));
+            }
+        });
     }
 
     fn set_follow(&mut self, on: bool) {
@@ -665,6 +811,7 @@ impl Pet {
             return;
         }
         self.vs.sprite = chosen.sprite;
+        self.fps_defaults = self.vs.sprite.metrics.fps.clone();
         apply_fps(
             &mut self.vs.sprite,
             &chosen.name,
@@ -674,6 +821,7 @@ impl Pet {
         self.vs.sim.set_sheet(Some(self.vs.sprite.metrics.clone()));
         self.chosen_key = chosen.key;
         self.pet_name = chosen.name;
+        self.pet_builtin = chosen.builtin;
         self.settings.pet = self.chosen_key.clone();
         self.save_settings();
         self.vs.sim.pet_it(now as f64);
@@ -875,7 +1023,7 @@ impl Pet {
             "pet" => self.petit(),
             "follow" => self.set_follow(!self.settings.follow),
             "gravity" => self.set_gravity(!self.settings.gravity, now_ms()),
-            "settings" => open_settings(),
+            "settings" => self.open_settings(),
             "quit" => self.quit(),
             id if id.starts_with("pet:") => self.choose_pet(action.pet_key.clone(), now_ms()),
             _ => {}
@@ -955,7 +1103,7 @@ impl Pet {
             }
             OverlayEvent::OpenT3App => self.open_app(),
             OverlayEvent::ToggleStack => self.toggle_stack(),
-            OverlayEvent::OpenSettings => open_settings(),
+            OverlayEvent::OpenSettings => self.open_settings(),
             OverlayEvent::OpenCard(id) => self.open_card(&id),
             OverlayEvent::OpenLive => self.open_live(),
             OverlayEvent::DismissCard(id) => self.dismiss_card(&id),
@@ -1054,11 +1202,6 @@ fn phase_for(sim: &PetSimulation, smooth: bool) -> u8 {
     } else {
         1
     }
-}
-
-fn open_settings() {
-    // shortcut: Settings window lands in Phase 4; currently logs and keeps running.
-    eprintln!("t3-pet: Settings window lands in Phase 4; keeping the pet running");
 }
 
 /// One pet load's result: the sprite, the menu key (None for Pip or a folder path) and its name.

@@ -31,6 +31,13 @@ pub const MENU_PAD: f32 = 4.0;
 /// A separator: 1px plus its 4px vertical margins.
 pub const MENU_SEP_HEIGHT: f32 = 9.0;
 
+/// The settings window's size and sidebar (`design/settings.html`).
+pub const SETTINGS_WIDTH: f32 = 860.0;
+pub const SETTINGS_HEIGHT: f32 = 640.0;
+/// T3's own settings sidebar is 240px wide with 32px rows and 8px padding.
+pub const SETTINGS_SIDEBAR: f32 = 240.0;
+pub const SETTINGS_NAV: f32 = 32.0;
+
 // ---- colours ------------------------------------------------------------------------------
 
 /// One appearance's palette. Field names are the CSS custom properties, camel-cased.
@@ -67,6 +74,20 @@ pub struct ThemeTokens {
     pub chip_active: Color,
     /// `--glass-saturation`: Windows 11 Acrylic's colour saturation multiplier.
     pub glass_saturation: f32,
+    // The settings window's own roles, straight from tokens.css.
+    pub sidebar: Color,
+    pub sidebar_foreground: Color,
+    pub sidebar_muted_foreground: Color,
+    pub sidebar_row_hover: Color,
+    pub sidebar_row_active: Color,
+    pub sidebar_row_selected: Color,
+    pub sidebar_border: Color,
+    pub control_surface: Color,
+    pub control_surface_hover: Color,
+    pub switch_off: Color,
+    pub border_strong: Color,
+    pub input: Color,
+    pub muted: Color,
 }
 
 fn hex(value: &str) -> Color {
@@ -113,6 +134,19 @@ impl ThemeTokens {
             badge_fg: hex("#ffffff"),
             chip_active: hex("#1b4ed8").alpha(0.14),
             glass_saturation: 1.14,
+            sidebar: hex("#fafafa"),
+            sidebar_foreground: foreground,
+            sidebar_muted_foreground: hex("#71717b"),
+            sidebar_row_hover: hex("#fcfcfc"),
+            sidebar_row_active: hex("#ffffff"),
+            sidebar_row_selected: hex("#ffffff"),
+            sidebar_border: hex("#e4e4e7"),
+            control_surface: foreground.alpha(0.05),
+            control_surface_hover: foreground.alpha(0.09),
+            switch_off: hex("#8b8b93"),
+            border_strong: hex("#8b8b93"),
+            input: hex("#d4d4d8"),
+            muted: hex("#fafafa"),
         }
     }
 
@@ -147,6 +181,19 @@ impl ThemeTokens {
             badge_fg: hex("#022c22"),
             chip_active: hex("#346bf1").alpha(0.14),
             glass_saturation: 1.08,
+            sidebar: hex("#000000"),
+            sidebar_foreground: hex("#f1f3f7"),
+            sidebar_muted_foreground: hex("#a3a3a3"),
+            sidebar_row_hover: hex("#131313"),
+            sidebar_row_active: hex("#1a1b1b"),
+            sidebar_row_selected: hex("#111111"),
+            sidebar_border: hex("#141414"),
+            control_surface: hex("#ffffff").alpha(0.06),
+            control_surface_hover: hex("#ffffff").alpha(0.11),
+            switch_off: hex("#6f6f6f"),
+            border_strong: hex("#6f6f6f"),
+            input: hex("#1e1e1e"),
+            muted: hex("#111111"),
         }
     }
 
@@ -157,11 +204,7 @@ impl ThemeTokens {
 
     /// A control surface under the pointer (`--control-surface-hover`), used by menu rows.
     pub fn control_hover(&self) -> Color {
-        if self.dark {
-            hex("#ffffff").alpha(0.11)
-        } else {
-            self.foreground.alpha(0.09)
-        }
+        self.control_surface_hover
     }
 }
 
