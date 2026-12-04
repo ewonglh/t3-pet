@@ -1,7 +1,7 @@
 'use strict';
-// Removing an installed Petdex pet (#164). Path checks run against throwaway folders; the delete
-// tests point the pets root at a temporary directory and include a junction that leads outside it,
-// which must be refused. No real pet folder is read or changed.
+// Removing an installed Petdex or Codex pet (#164, #165). Path checks run against throwaway folders;
+// the delete tests point both pets roots at temporary directories and include junctions that lead
+// outside them, which must be refused. No real pet folder is read or changed.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -78,7 +78,7 @@ test('planRemoval switches to Pip only for the chosen pet, and clears its frame 
   assert.deepEqual(r.petFps, {});
 });
 
-test('listPets says which folder each pet came from, and only the Petdex one is removable', () => {
+test('listPets says which folder each pet came from, the source removePet uses (#164, #165)', () => {
   const petdexDir = tmp(), codexDir = tmp();
   try {
     addPet(petdexDir, 'boba', { displayName: 'Boba' });
@@ -111,7 +111,7 @@ test('removePet deletes one Petdex pet folder and leaves its neighbours alone', 
     const boba = addPet(root, 'boba', { displayName: 'Boba' });
     const amy = addPet(root, 'amy', { displayName: 'Amy' });
     const keqing = addPet(codexDir, 'keqing', { displayName: 'Keqing' });
-    const res = removePet('boba', [root, codexDir]);
+    const res = removePet('boba', [root, codexDir], { source: 'petdex' });
     assert.deepEqual(res, { ok: true, key: 'boba', name: 'Boba' });
     assert.equal(fs.existsSync(boba), false, 'the folder is gone');
     assert.equal(fs.existsSync(amy), true, 'the neighbour stays');
@@ -120,19 +120,112 @@ test('removePet deletes one Petdex pet folder and leaves its neighbours alone', 
   } finally { rm(root); rm(codexDir); }
 });
 
-test('removePet refuses the pets root, odd names, missing pets and a Codex-only pet', () => {
+test('removePet reads a petdex pet from roots[0] and a codex pet from roots[1] (#165)', () => {
+  const petdexDir = tmp(), codexDir = tmp();
+  try {
+    const boba = addPet(petdexDir, 'boba', { displayName: 'Boba' });
+    const keqing = addPet(codexDir, 'keqing', { displayName: 'Keqing' });
+    const amy = addPet(codexDir, 'amy', { displayName: 'Amy' });
+
+    let res = removePet('boba', [petdexDir, codexDir], { source: 'petdex' });
+    assert.deepEqual(res, { ok: true, key: 'boba', name: 'Boba' });
+    assert.equal(fs.existsSync(boba), false, 'the Petdex folder is gone');
+
+    res = removePet('keqing', [petdexDir, codexDir], { source: 'codex' });
+    assert.deepEqual(res, { ok: true, key: 'keqing', name: 'Keqing' });
+    assert.equal(fs.existsSync(keqing), false, 'the Codex folder is gone');
+    assert.equal(fs.existsSync(amy), true, "the Codex pet's neighbour stays");
+    assert.equal(fs.existsSync(codexDir), true, 'the Codex root itself is never deleted');
+    assert.equal(fs.existsSync(petdexDir), true, 'the Petdex root stays too');
+  } finally { rm(petdexDir); rm(codexDir); }
+});
+
+test('a codex source never reaches into roots[0], and a petdex source never into roots[1] (#165)', () => {
+  const petdexDir = tmp(), codexDir = tmp();
+  try {
+    addPet(petdexDir, 'boba', { displayName: 'Boba' });
+    addPet(codexDir, 'keqing', { displayName: 'Keqing' });
+    // The sources are not interchangeable: each only ever looks in its own root.
+    assert.match(removePet('keqing', [petdexDir, codexDir], { source: 'petdex' }).reason, /could not find/);
+    assert.match(removePet('boba', [petdexDir, codexDir], { source: 'codex' }).reason, /could not find/);
+    assert.equal(fs.existsSync(path.join(petdexDir, 'boba')), true);
+    assert.equal(fs.existsSync(path.join(codexDir, 'keqing')), true);
+  } finally { rm(petdexDir); rm(codexDir); }
+});
+
+test('a codex key shadowed by a Petdex pet of the same name removes only the listed Petdex one (#165)', () => {
+  const petdexDir = tmp(), codexDir = tmp();
+  try {
+    const petdexShared = addPet(petdexDir, 'shared', { displayName: 'From Petdex' });
+    const codexShared = addPet(codexDir, 'shared', { displayName: 'From Codex' });
+    // listPets reports the Petdex one only: the earlier root hides the Codex copy.
+    const list = listPets([petdexDir, codexDir]);
+    assert.deepEqual(list.map((p) => [p.key, p.source]), [['shared', 'petdex']]);
+    // Removing what was listed (source 'petdex') leaves the shadowed Codex folder untouched.
+    const res = removePet('shared', [petdexDir, codexDir], { source: 'petdex' });
+    assert.deepEqual(res, { ok: true, key: 'shared', name: 'From Petdex' });
+    assert.equal(fs.existsSync(petdexShared), false, 'the listed Petdex folder is gone');
+    assert.equal(fs.existsSync(codexShared), true, 'the shadowed Codex folder survives');
+    // Only now does the Codex copy show up, and it can be removed on its own.
+    assert.deepEqual(listPets([petdexDir, codexDir]).map((p) => [p.key, p.source]), [['shared', 'codex']]);
+    assert.equal(removePet('shared', [petdexDir, codexDir], { source: 'codex' }).ok, true);
+    assert.equal(fs.existsSync(codexShared), false);
+  } finally { rm(petdexDir); rm(codexDir); }
+});
+
+test('removePet refuses the Codex pets root itself, odd names, missing pets and an unknown source (#165)', () => {
   const root = tmp(), codexDir = tmp();
   try {
     addPet(root, 'boba', { displayName: 'Boba' });
     addPet(codexDir, 'keqing', { displayName: 'Keqing' });
-    for (const bad of ['', '.', '..', 'a/b', '..\\boba', null, 5]) {
-      assert.equal(removePet(bad, [root, codexDir]).ok, false, `${JSON.stringify(bad)} is refused`);
+    for (const bad of ['', '.', '..', 'a/b', '..\\keqing', null, 5]) {
+      assert.equal(removePet(bad, [root, codexDir], { source: 'codex' }).ok, false, `${JSON.stringify(bad)} is refused`);
     }
-    assert.equal(removePet('missing', [root, codexDir]).ok, false);
-    assert.match(removePet('keqing', [root, codexDir]).reason, /could not find/, 'a Codex pet is not in the Petdex root');
+    assert.equal(removePet('missing', [root, codexDir], { source: 'codex' }).ok, false);
+    // An unknown, missing or guessed source is refused before any folder is looked at.
+    for (const source of [undefined, null, '', 'Codex', 'builtin', 'petdex ', '..']) {
+      const res = removePet('keqing', [root, codexDir], { source });
+      assert.equal(res.ok, false, `source ${JSON.stringify(source)} is refused`);
+      assert.match(res.reason, /source/);
+    }
+    // No options at all is refused too, and nothing is deleted.
+    assert.equal(removePet('keqing', [root, codexDir]).ok, false);
+    // A source with no such root (a one-root list) is refused rather than guessed.
+    assert.equal(removePet('boba', [root], { source: 'codex' }).ok, false);
     assert.equal(fs.existsSync(path.join(root, 'boba')), true);
     assert.equal(fs.existsSync(path.join(codexDir, 'keqing')), true);
+    assert.equal(fs.existsSync(codexDir), true, 'the Codex root itself is never deleted');
   } finally { rm(root); rm(codexDir); }
+});
+
+test('removePet refuses a junction in the Codex root that leads outside it, and deletes nothing (#165)', () => {
+  const petdexDir = tmp();
+  const codexDir = tmp();
+  const outside = tmp();
+  try {
+    const target = addPet(outside, 'real', { displayName: 'Real' });
+    const link = path.join(codexDir, 'link');
+    fs.symlinkSync(target, link, 'junction'); // a junction needs no admin on Windows
+    const res = removePet('link', [petdexDir, codexDir], { source: 'codex' });
+    assert.equal(res.ok, false);
+    assert.match(res.reason, /not directly inside|link/);
+    assert.equal(fs.existsSync(target), true, 'the folder a junction points at is never deleted');
+    assert.equal(fs.existsSync(path.join(target, 'pet.json')), true);
+    assert.equal(fs.existsSync(link), true, 'the junction itself is left alone too');
+    assert.equal(fs.existsSync(codexDir), true, 'the Codex root stays');
+  } finally { rm(petdexDir); rm(codexDir); rm(outside); }
+});
+
+test('removePet refuses a junction to another pet inside the Codex root (#165)', () => {
+  const codexDir = tmp();
+  try {
+    const real = addPet(codexDir, 'keqing', { displayName: 'Keqing' });
+    const link = path.join(codexDir, 'keqing2');
+    fs.symlinkSync(real, link, 'junction');
+    const res = removePet('keqing2', [tmp(), codexDir], { source: 'codex' });
+    assert.equal(res.ok, false, 'a link is not a pet folder of its own');
+    assert.equal(fs.existsSync(path.join(real, 'pet.json')), true, 'the pet it points at survives');
+  } finally { rm(codexDir); }
 });
 
 test('removePet refuses a junction that leads outside the pets root, and deletes nothing there', () => {
@@ -142,7 +235,7 @@ test('removePet refuses a junction that leads outside the pets root, and deletes
     const target = addPet(outside, 'real', { displayName: 'Real' });
     const link = path.join(root, 'link');
     fs.symlinkSync(target, link, 'junction'); // a junction needs no admin on Windows
-    const res = removePet('link', [root]);
+    const res = removePet('link', [root], { source: 'petdex' });
     assert.equal(res.ok, false);
     assert.match(res.reason, /not directly inside|link/);
     assert.equal(fs.existsSync(target), true, 'the folder a junction points at is never deleted');
@@ -157,7 +250,7 @@ test('removePet refuses a junction to another pet folder inside the root', () =>
     const real = addPet(root, 'boba', { displayName: 'Boba' });
     const link = path.join(root, 'boba2');
     fs.symlinkSync(real, link, 'junction');
-    const res = removePet('boba2', [root]);
+    const res = removePet('boba2', [root], { source: 'petdex' });
     assert.equal(res.ok, false, 'a link is not a pet folder of its own');
     assert.equal(fs.existsSync(path.join(real, 'pet.json')), true, 'the pet it points at survives');
   } finally { rm(root); }
@@ -172,7 +265,7 @@ test('removePet refuses a pets root that is itself a junction leading elsewhere'
     fs.symlinkSync(real, rootLink, 'junction');
     // The root resolves to the real folder, and boba is a direct child of it, so this one is allowed:
     // the check follows the root the app was told to use, exactly as listPets reads it.
-    const res = removePet('boba', [rootLink]);
+    const res = removePet('boba', [rootLink], { source: 'petdex' });
     assert.equal(res.ok, true);
     assert.equal(fs.existsSync(path.join(real, 'boba')), false);
     assert.equal(fs.existsSync(real), true, 'the root it resolves to is never deleted');

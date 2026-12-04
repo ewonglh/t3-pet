@@ -142,10 +142,11 @@ function createSettingsWindow(hooks) {
     hooks.refresh();
     return { pets: hooks.pets(), pet: hooks.settings().pet };
   });
-  // Remove one installed Petdex pet (#164). The window sends the pet key only; main re-finds the
-  // folder in ~/.petdex/pets and deletes it there (hooks.removePet, removeInstalledPet in main.js),
-  // which also moves the chosen pet to Pip and rescans. The answer carries the new tiles, so the
-  // Installed list and Browse update at once, plus any reason a removal was refused.
+  // Remove one installed Petdex or Codex pet (#164, #165). The window sends the pet key only; main
+  // re-finds the pet in the list to get its source folder and deletes it there (hooks.removePet,
+  // removeInstalledPet in main.js), which also moves the chosen pet to Pip and rescans. The answer
+  // carries the new tiles, so the Installed list and Browse update at once, plus any reason a removal
+  // was refused.
   ipcMain.handle('settings:remove-pet', (e, key) => {
     if (!channelFor(e.sender) || !hooks.removePet || typeof key !== 'string') return { ok: false, reason: 'No pet chosen.' };
     return hooks.removePet(key);

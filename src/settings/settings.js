@@ -519,8 +519,9 @@
     box.hidden = false;
     const chosen = state.pet || null;
     shown.forEach((p) => {
-      // A removable pet (#164) is a button that also carries a small Remove control beside it, so the
-      // tile keeps choosing the pet and the Remove acts on it. A Codex pet and Pip have no Remove.
+      // A removable pet (#164, #165) is a button that also carries a small Remove control beside it,
+      // so the tile keeps choosing the pet and the Remove acts on it. Both Petdex and Codex pets
+      // have Remove; Pip does not.
       const removable = p.removable === true && typeof p.key === 'string' && p.key;
       const wrap = document.createElement('div');
       wrap.className = 'pet-item';
@@ -576,9 +577,11 @@
     r.items.forEach((t, i) => { t.tabIndex = i === chosenIndex ? 0 : -1; });
   }
 
-  // Removing a pet (#164) asks first, in a modal dialog in T3 Code's style: it names the pet, says
-  // its folder is deleted. Nothing is sent until Remove is pressed, and the main process checks
-  // the folder again before deleting it. The answer carries the new tiles, so the picker, Browse and
+  // Removing a pet (#164, #165) asks first, in a modal dialog in T3 Code's style: it names the pet,
+  // says which folder is deleted. A Codex pet is also removed from Codex, which shares ~/.codex/pets,
+  // so that case gets a warning above the buttons; Petdex keeps the plain sentence. Nothing is sent
+  // until Remove is pressed, and the main process checks the folder again before deleting it, using
+  // the source it listed the pet under. The answer carries the new tiles, so the picker, Browse and
   // the tray all agree at once. One dialog, reused; a state push repainting the tiles behind it
   // leaves it alone.
   const removeDlg = $('pet-remove-dialog');
@@ -587,7 +590,16 @@
     if (!removeDlg || removeDlg.open) return;
     removing = p;
     $('prd-title').textContent = 'Remove ' + p.name + '?';
-    $('prd-body').textContent = 'This deletes its folder from the Petdex pets folder. You can install it again from Browse.';
+    const warn = $('prd-warn');
+    if (p.source === 'codex') {
+      $('prd-body').textContent = "This deletes its folder from Codex's pets folder (~/.codex/pets).";
+      warn.textContent = 'Codex uses this folder too, so the pet is removed from Codex as well.';
+      warn.hidden = false;
+    } else {
+      $('prd-body').textContent = 'This deletes its folder from the Petdex pets folder. You can install it again from Browse.';
+      warn.textContent = '';
+      warn.hidden = true;
+    }
     const err = $('prd-error'); err.hidden = true; err.textContent = '';
     $('prd-go').disabled = false; $('prd-cancel').disabled = false;
     removeDlg.showModal();
