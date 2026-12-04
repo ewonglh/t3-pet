@@ -272,6 +272,8 @@ impl OverlayViewState {
             placement,
             pill_shift,
             chips,
+            has_deck: self.view == ShellView::Deck,
+            shell_width: width,
         }
     }
 }
@@ -281,13 +283,16 @@ struct ShellLayout {
     placement: Placement,
     pill_shift: f32,
     chips: ChipSide,
+    has_deck: bool,
+    shell_width: f32,
 }
 
 impl ShellLayout {
     fn pill_top(&self) -> f32 {
         match self.placement.side {
-            Side::Below => self.placement.top,
-            Side::Above => self.placement.top + DECK_HEIGHT + DECK_GAP,
+            // Above a closed pill reserves only PILL_HEIGHT, so there is no deck to clear.
+            Side::Above if self.has_deck => self.placement.top + DECK_HEIGHT + DECK_GAP,
+            _ => self.placement.top,
         }
     }
 
@@ -300,7 +305,7 @@ impl ShellLayout {
 
     fn pill_rect(&self) -> RectF {
         RectF::new(
-            self.placement.left + self.pill_shift,
+            self.placement.left + (self.shell_width - PILL_WIDTH) / 2.0 + self.pill_shift,
             self.pill_top(),
             PILL_WIDTH,
             PILL_HEIGHT,
@@ -549,14 +554,14 @@ fn pill<S: 'static>(
         .on_press_tx::<S>(move |state, _| on(state, OverlayEvent::ToggleStack));
     match live_state {
         Some(LiveState::Waiting) => {
-            bell = pill_button(t, &icons::ALERT_CIRCLE, "Show completed threads")
+            bell = pill_button_frame(t, "Show completed threads")
                 .expanded(v.view == ShellView::Deck)
                 .child(icon(&icons::ALERT_CIRCLE, 17.0).color(t.waiting_foreground))
                 .on_press_tx::<S>(move |state, _| on(state, OverlayEvent::ToggleStack));
         }
         Some(LiveState::Working) => {
             // The spinner keeps turning under reduced motion: a still icon read as finished (#197).
-            bell = pill_button(t, &icons::LOADER, "Show completed threads")
+            bell = pill_button_frame(t, "Show completed threads")
                 .expanded(v.view == ShellView::Deck)
                 .child(
                     el().size(17.0, 17.0)
@@ -609,13 +614,17 @@ fn pill<S: 'static>(
 }
 
 fn pill_button(t: &ThemeTokens, glyph: &'static rune::Icon, label: &str) -> El {
+    pill_button_frame(t, label).child(icon(glyph, 17.0).color(t.foreground))
+}
+
+/// The button without its glyph, so a caller that draws its own status icon adds exactly one.
+fn pill_button_frame(t: &ThemeTokens, label: &str) -> El {
     el().size(PILL_BUTTON, PILL_BUTTON)
         .radius(RADIUS_PILL)
         .center()
         .hover_fill(t.pill_hover)
         .role("button")
         .label(label.to_owned())
-        .child(icon(glyph, 17.0).color(t.foreground))
 }
 
 fn separator(t: &ThemeTokens, at: usize) -> El {
@@ -1417,5 +1426,65 @@ mod tests {
         let rect = menu_rect(&state.menu, state.work);
         assert!(rect.right() <= state.work.0);
         assert!(rect.bottom() <= state.work.1);
+    }
+
+    #[test]
+    fn a_closed_pill_above_the_pet_does_not_cover_its_face() {
+        for scene in ["working", "waiting"] {
+            let state = demo_state(scene);
+            assert_eq!(state.view, ShellView::Pill);
+            let layout = state.layout();
+            assert_eq!(layout.placement.side, Side::Above, "{scene}");
+            let pill = layout.pill_rect();
+            let pet = state.pet_box();
+            let pet_rect = RectF::new(pet.l, pet.t, pet.r - pet.l, pet.b - pet.t);
+            assert_eq!(
+                physics::overlap(pill, pet_rect),
+                0.0,
+                "{scene}: pill {pill:?} overlaps pet {pet_rect:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_open_stack_centres_the_pill_on_the_pet() {
+        let state = demo_state("expanded-stack");
+        assert_eq!(state.view, ShellView::Deck);
+        let layout = state.layout();
+        let pet = state.pet_box();
+        let pill = layout.pill_rect();
+        let pill_centre = pill.x + pill.width / 2.0;
+        let pet_centre = (pet.l + pet.r) / 2.0;
+        assert!(
+            (pill_centre - pet_centre).abs() < 1.0,
+            "pill centre {pill_centre}, pet centre {pet_centre}"
+        );
+    }
+
+    #[test]
+    fn the_bell_button_has_one_status_icon() {
+        for scene in ["working", "waiting"] {
+            let mut rt = Runtime::new(
+                Demo {
+                    state: demo_state(scene),
+                },
+                demo_view,
+                (1100.0, 800.0),
+                Env::new(true, 1.0),
+            );
+            rt.frame(0.0);
+            let elements = rt.elements();
+            let bell = elements
+                .iter()
+                .position(|info| {
+                    info.role == "button" && info.label.as_deref() == Some("Show completed threads")
+                })
+                .unwrap_or_else(|| panic!("{scene}: no bell button"));
+            let children = elements
+                .iter()
+                .filter(|info| info.parent == Some(bell))
+                .count();
+            assert_eq!(children, 1, "{scene}: bell has {children} icon children");
+        }
     }
 }
