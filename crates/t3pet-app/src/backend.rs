@@ -96,13 +96,15 @@ pub fn spawn_backend(
         .expect("to start the backend thread")
 }
 
-/// The cursor poll: ~30 Hz awake, ~4 Hz asleep and ~60 Hz while the pet is in the hand. A tick is
-/// only sent to the overlay when the pointer, the displays or the pet's animation need one.
+/// The cursor poll: ~30 Hz awake, ~4 Hz asleep, ~60 Hz while the pet moves or is in the hand, and
+/// while the menu is open (so a click in another app closes it). A tick is only sent to the
+/// overlay when the pointer, the displays or the pet's animation need one.
 pub fn spawn_cursor(
     overlay: OverlayHandle<Pet>,
     tick: Receiver<()>,
     phase: Arc<AtomicU8>,
     wake_at: Arc<std::sync::atomic::AtomicU64>,
+    menu_open: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 ) -> JoinHandle<()> {
     thread::Builder::new()
@@ -112,6 +114,8 @@ pub fn spawn_cursor(
             let mut last_instant = Instant::now();
             let mut known: Vec<MonitorInfo> = monitors();
             let mut read_at = Instant::now();
+            let mut menu_was_open = false;
+            let mut buttons_down = false;
             loop {
                 // Held: the overlay's 60 Hz drag rate. Otherwise the pet's own next frame, but
                 // never more than 250 ms between pointer samples while resting.
@@ -138,6 +142,22 @@ pub fn spawn_cursor(
                 last_instant = instant;
 
                 let cursor = cursor_pos();
+                // With the menu open, a click outside this pet-sized window lands in another
+                // app: only the sampled system button state can see it.
+                let menu = menu_open.load(Ordering::Relaxed);
+                if menu && let Some(point) = cursor {
+                    let down = t3pet_platform::mouse_buttons_down();
+                    // The press that opened the menu is still down: sample it, never treat it
+                    // as the outside click that closes it.
+                    if menu_was_open && down && !buttons_down {
+                        let overlay = overlay.clone();
+                        overlay.update(move |pet, _| pet.on_global_mouse_down(point));
+                    }
+                    buttons_down = down;
+                } else {
+                    buttons_down = false;
+                }
+                menu_was_open = menu;
                 let moved = cursor != last_cursor;
                 let due = instant.duration_since(read_at) >= Duration::from_millis(700);
                 let mut displays_changed = false;

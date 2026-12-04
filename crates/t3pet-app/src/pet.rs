@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{Sender, SyncSender};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -15,7 +15,7 @@ use t3pet_core::physics::{self, ChangeReason, DisplayRect};
 use t3pet_core::settings::{self, DisplayMode, Settings};
 use t3pet_core::shell::{self, MenuAction, PetChoice, ShellEvent, ShellState, ShellView};
 use t3pet_core::thread_link::build_thread_link;
-use t3pet_core::{PetState, Point};
+use t3pet_core::{Mode, PetSimulation, PetState, Point};
 use t3pet_platform::{
     MonitorInfo, TrayCommand, TrayState, foreground_rect, lend_foreground, open_protocol_app,
     open_url,
@@ -76,7 +76,12 @@ pub struct Pet {
     tick: SyncSender<()>,
     phase: Arc<AtomicU8>,
     wake_at: Arc<std::sync::atomic::AtomicU64>,
+    /// The menu's open state, which the cursor thread checks for outside clicks.
+    menu_open: Arc<AtomicBool>,
     last_box: Option<physics::ViewportBox>,
+    /// The next box origin, published a frame later: Rune applies a placement request at the
+    /// start of the next turn, so moving the viewport now would shift the pet for one frame.
+    pending_origin: Option<(f32, f32)>,
     last_display: Option<usize>,
     announced_test: bool,
     quit: bool,
@@ -100,6 +105,7 @@ impl Pet {
         tick: SyncSender<()>,
         phase: Arc<AtomicU8>,
         wake_at: Arc<std::sync::atomic::AtomicU64>,
+        menu_open: Arc<AtomicBool>,
     ) -> Self {
         let now = now_ms();
         let mut vs = OverlayViewState::new(sprite);
@@ -156,7 +162,9 @@ impl Pet {
             tick,
             phase,
             wake_at,
+            menu_open,
             last_box: None,
+            pending_origin: None,
             last_display: None,
             announced_test: false,
             quit: false,
@@ -210,19 +218,28 @@ impl Pet {
         self.apply_status(now);
         self.prepare();
         self.sync_box();
-        let resting = self.vs.sim.is_resting() && self.vs.live.is_none() && !self.vs.menu.open;
-        let phase = if self.vs.sim.held {
-            2
-        } else if resting {
-            0
-        } else {
-            1
-        };
-        self.phase.store(phase, Ordering::Relaxed);
+        self.update_phase();
         // When the pet's next frame is due: a long pause while resting, a frame interval while
         // animating. The cursor thread waits for it instead of drawing at 30 Hz all the time.
         let next = self.vs.sim.next_wake_ms().ceil().max(1.0) as u64;
         self.wake_at.store(now + next, Ordering::Relaxed);
+    }
+
+    /// Whether the pet moves at a rate that needs the 60 Hz tick: gravity, a chase, a drag, a
+    /// float's drift, a swipe, the leave grace, or an open menu (whose outside clicks the cursor
+    /// thread samples).
+    fn smooth_motion(&self) -> bool {
+        sim_smooth(&self.vs.sim) || self.swiping || self.leave_at.is_some() || self.vs.menu.open
+    }
+
+    /// Stores this frame's tick rate for the cursor thread: 2 = 60 Hz motion, 0 = resting on the
+    /// slow timer, 1 = the spritesheet's own frame timer.
+    fn update_phase(&self) {
+        self.phase.store(
+            phase_for(&self.vs.sim, self.smooth_motion()),
+            Ordering::Relaxed,
+        );
+        self.menu_open.store(self.vs.menu.open, Ordering::Relaxed);
     }
 
     fn prepare(&mut self) {
@@ -259,8 +276,13 @@ impl Pet {
 
     fn sync_box(&mut self) {
         let b = overlay::compute_overlay_box(&self.vs, self.vs.work.0, self.vs.work.1);
-        self.vs.viewport_origin = (b.x, b.y);
+        // Rune applies `set_placement` at the start of the next turn and draws after it, so the
+        // origin follows one frame later: a frame drawn now still sits in the old window.
+        if let Some(origin) = self.pending_origin.take() {
+            self.vs.viewport_origin = origin;
+        }
         let Some(overlay) = &self.overlay else {
+            self.vs.viewport_origin = (b.x, b.y);
             return;
         };
         if self.last_display != Some(self.display)
@@ -269,25 +291,38 @@ impl Pet {
             overlay.set_display(DisplayTarget::Native(NativeDisplayId::Windows(m.id)));
             self.last_display = Some(self.display);
         }
+        let first = self.last_box.is_none();
         let changed = self
             .last_box
             .is_none_or(|old| !physics::rect_matches(old, b));
         if !changed {
             return;
         }
-        let resized = self.last_box.is_none_or(|old| {
-            (old.width - b.width).abs() > 0.5 || (old.height - b.height).abs() > 0.5
-        });
         self.last_box = Some(b);
+        let origin = (b.x, b.y);
+        if first {
+            self.vs.viewport_origin = origin;
+        } else {
+            self.pending_origin = Some(origin);
+        }
+        // `Rect` carries both the position and the size, so Rune resizes and moves the window in
+        // one placement; a separate `resize` would only repeat it.
         overlay.set_placement(Some(OverlayPlacement::Rect {
             x: b.x,
             y: b.y,
             width: b.width,
             height: b.height,
         }));
-        if resized {
-            overlay.resize((b.width, b.height));
-        }
+        // Rune applies that placement at the start of the next turn: move the viewport with it,
+        // in that same turn, so no frame is drawn with the pet shifted against the window.
+        let overlay = overlay.clone();
+        overlay.update(move |pet, _| pet.publish_origin(origin));
+    }
+
+    /// Puts the viewport at the origin the placement just applied, in the same turn it moved.
+    fn publish_origin(&mut self, origin: (f32, f32)) {
+        self.pending_origin = None;
+        self.vs.viewport_origin = origin;
     }
 
     // ---- display following ------------------------------------------------------------------
@@ -391,9 +426,14 @@ impl Pet {
 
     // ---- the shell -------------------------------------------------------------------------
 
-    fn send_tick(&self) {
+    /// Asks the cursor thread for a frame and lays the new shell out now: Rune draws this turn
+    /// with what the handlers changed, so the box must be queued before that draw, not a tick
+    /// later.
+    fn send_tick(&mut self) {
+        self.prepare();
+        self.sync_box();
+        self.update_phase();
         let _ = self.tick.try_send(());
-        self.phase.store(1, Ordering::Relaxed);
     }
 
     fn wake(&mut self) {
@@ -596,9 +636,6 @@ impl Pet {
             },
             now as f64,
         );
-        if state != PetState::Idle {
-            self.phase.store(1, Ordering::Relaxed);
-        }
     }
 
     fn send_tray(&self) {
@@ -678,10 +715,13 @@ impl Pet {
     // ---- actions ---------------------------------------------------------------------------
 
     fn open_app(&self) {
-        lend_foreground(0);
-        if let Err(error) = open_protocol_app(&scheme()) {
-            eprintln!("t3-pet: {error}");
-        }
+        // ShellExecuteW resolves the protocol handler and can block for a second; the overlay
+        // frame must not wait on it.
+        let scheme = scheme();
+        spawn_open(move || {
+            lend_foreground(0);
+            open_protocol_app(&scheme)
+        });
     }
 
     fn open_thread(&self, thread: &str) -> bool {
@@ -693,11 +733,10 @@ impl Pet {
             eprintln!("t3-pet: no usable thread link for {thread}");
             return false;
         };
-        lend_foreground(0);
-        if let Err(error) = open_url(&link) {
-            eprintln!("t3-pet: could not open the thread: {error}");
-            return false;
-        }
+        spawn_open(move || {
+            lend_foreground(0);
+            open_url(&link)
+        });
         true
     }
 
@@ -780,6 +819,19 @@ impl Pet {
         let _ = self.keys.send(KeyMsg::Menu(false));
         self.send_tick();
         self.sync_keys();
+    }
+
+    /// A mouse press anywhere on the desktop, in desktop pixels, sampled by the cursor thread
+    /// while the menu is open. A click outside this overlay's small window never reaches it, so
+    /// this is what closes the menu on a click in another app.
+    pub fn on_global_mouse_down(&mut self, cursor: (i32, i32)) {
+        if !self.vs.menu.open {
+            return;
+        }
+        let (x, y) = self.local_point(cursor.0, cursor.1);
+        if !overlay::menu_contains(&self.vs, x, y) {
+            self.close_menu();
+        }
     }
 
     /// Menu keyboard navigation, from the shortcuts bound only while the menu is open.
@@ -894,13 +946,10 @@ impl Pet {
     pub fn on_event(&mut self, event: OverlayEvent) {
         let now = now_ms();
         match event {
-            OverlayEvent::PetPointerDown => {
-                // Rune's press carries no point; the pet is what was pressed, so put the cursor on
-                // it before asking whether the press landed (a click within one 4 Hz asleep tick).
-                let b = self.vs.sim.pet_box(true);
-                self.vs
-                    .sim
-                    .pointer_move((b.l + b.r) / 2.0, (b.t + b.b) / 2.0, now as f64);
+            OverlayEvent::PetPointerDown(x, y) => {
+                // The press carries its real work-area point; moving the pointer to the pet's
+                // centre here made the next motion look like a jump and snapped the pet.
+                self.vs.sim.pointer_move(x, y, now as f64);
                 self.vs.sim.pointer_down(now as f64);
                 self.send_tick();
             }
@@ -1009,6 +1058,38 @@ fn scheme() -> String {
     std::env::var("T3PET_SCHEME").unwrap_or_else(|_| "t3code".to_owned())
 }
 
+/// Hands a shell hand-off to its own thread, so the overlay frame never waits on the shell, the
+/// registry or a slow T3 Code start-up.
+fn spawn_open(open: impl FnOnce() -> Result<(), String> + Send + 'static) {
+    let spawned = std::thread::Builder::new()
+        .name("t3pet-open".to_owned())
+        .spawn(move || {
+            if let Err(error) = open() {
+                eprintln!("t3-pet: {error}");
+            }
+        });
+    if let Err(error) = spawned {
+        eprintln!("t3-pet: could not start the opener: {error}");
+    }
+}
+
+/// Whether the simulation itself is moving fast enough that only a 60 Hz tick looks right.
+fn sim_smooth(sim: &PetSimulation) -> bool {
+    sim.held || sim.moving() || sim.vx.abs() > 0.1 || sim.vy.abs() > 0.1 || sim.chasing
+}
+
+/// The cursor thread's tick rate: 2 = 60 Hz motion, 0 = resting on the slow timer, 1 = the
+/// spritesheet's own frame timer.
+fn phase_for(sim: &PetSimulation, smooth: bool) -> u8 {
+    if sim.held || smooth {
+        2
+    } else if sim.is_resting() && sim.mode == Mode::Ground {
+        0
+    } else {
+        1
+    }
+}
+
 fn open_settings() {
     // shortcut: Settings window lands in Phase 4; currently logs and keeps running.
     eprintln!("t3-pet: Settings window lands in Phase 4; keeping the pet running");
@@ -1065,6 +1146,92 @@ pub fn apply_fps(sprite: &mut LoadedSprite, name: &str, builtin: bool, saved: &S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use t3pet_core::pet_model::FrameBox;
+    use t3pet_core::physics::{GazeKind, SheetMetrics};
+
+    fn sheet() -> SheetMetrics {
+        SheetMetrics {
+            frames: vec![4; 9],
+            fps: vec![8.0; 9],
+            bounds: FrameBox {
+                left: 20,
+                right: 170,
+                top: 10,
+                bottom: 200,
+            },
+            gaze: GazeKind::Grid,
+        }
+    }
+
+    fn grounded() -> PetSimulation {
+        let mut sim = PetSimulation::new();
+        sim.set_sheet(Some(sheet()));
+        sim.set_bounds(1200.0, 800.0, ChangeReason::Switch, 0.0);
+        sim.x = 600.0;
+        sim.mode = Mode::Ground;
+        sim.alt = 0.0;
+        sim
+    }
+
+    #[test]
+    fn a_moving_pet_asks_for_sixty_hertz() {
+        let mut sim = grounded();
+        // A fall from the sky.
+        sim.mode = Mode::Fall;
+        sim.alt = 200.0;
+        sim.vy = 100.0;
+        assert_eq!(phase_for(&sim, sim_smooth(&sim)), 2, "a fall");
+
+        // A slow walk is still motion, not the spritesheet's 8 fps timer.
+        sim.mode = Mode::Ground;
+        sim.alt = 0.0;
+        sim.vy = 0.0;
+        sim.vx = 0.2;
+        sim.frame.resting = true;
+        assert_eq!(phase_for(&sim, sim_smooth(&sim)), 2, "a slow walk");
+
+        // Held in the hand.
+        sim.vx = 0.0;
+        sim.held = true;
+        assert_eq!(phase_for(&sim, sim_smooth(&sim)), 2, "in the hand");
+
+        // A resting ground pet sleeps on the slow timer.
+        sim.held = false;
+        assert_eq!(phase_for(&sim, sim_smooth(&sim)), 0, "at rest");
+
+        // An idle animation that has not rested keeps its own frame timer.
+        sim.frame.resting = false;
+        assert_eq!(phase_for(&sim, sim_smooth(&sim)), 1, "the anim timer");
+
+        // Floating is motion while it drifts, and the open menu always asks for 60 Hz.
+        sim.mode = Mode::Float;
+        assert_eq!(phase_for(&sim, sim_smooth(&sim)), 2, "a float");
+        sim.asleep = true;
+        assert!(!sim_smooth(&sim), "an asleep float holds still");
+        assert_eq!(phase_for(&sim, true), 2, "the open menu");
+    }
+
+    #[test]
+    fn pressing_the_pet_uses_the_real_pointer_and_never_snaps_it() {
+        let mut sim = grounded();
+        let b = sim.pet_box(false);
+        // The frame's transparent margin: two points left of the painted body.
+        sim.pointer_move(b.l - 2.0, (b.t + b.b) / 2.0, 1_000.0);
+        assert!(!sim.pointer_down(1_000.0), "the margin is not a grab");
+
+        // A press just inside the painted body: the pet holds still and the pointer stays put.
+        let b = sim.pet_box(false);
+        let (px, py) = (b.l + 4.0, b.t + 4.0);
+        let (x0, alt0) = (sim.x, sim.alt);
+        sim.pointer_move(px, py, 1_100.0);
+        assert!(sim.pointer_down(1_100.0), "the pet is a grab");
+        assert_eq!(
+            (sim.x, sim.alt),
+            (x0, alt0),
+            "a press must not move the pet"
+        );
+        assert_eq!((sim.cursor.x, sim.cursor.y), (px, py), "the real pointer");
+    }
 
     #[test]
     fn forced_states_parse_and_unknown_ones_fall_back_to_live() {

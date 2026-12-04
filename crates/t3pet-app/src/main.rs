@@ -222,6 +222,7 @@ fn windowed() {
     let (tick_tx, tick_rx) = mpsc::sync_channel::<()>(1);
     let phase = Arc::new(AtomicU8::new(1));
     let wake_at = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let menu_open = Arc::new(AtomicBool::new(false));
     let stop = Arc::new(AtomicBool::new(false));
     let pet = Pet::new(
         sprite,
@@ -239,6 +240,7 @@ fn windowed() {
         tick_tx.clone(),
         phase.clone(),
         wake_at.clone(),
+        menu_open.clone(),
     );
     let initial_box = pet.box_now();
     let initial_tray = pet.tray_state();
@@ -303,7 +305,14 @@ fn windowed() {
         backend_rx,
     );
     let keys = backend::spawn_keys(host_handle, key_rx);
-    let cursor = backend::spawn_cursor(overlay.clone(), tick_rx, phase, wake_at, stop.clone());
+    let cursor = backend::spawn_cursor(
+        overlay.clone(),
+        tick_rx,
+        phase,
+        wake_at,
+        menu_open,
+        stop.clone(),
+    );
 
     overlay.show();
     let host_app = app.handle();

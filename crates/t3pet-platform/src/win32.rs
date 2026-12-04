@@ -18,6 +18,9 @@ use windows_sys::Win32::System::Registry::{
     RegGetValueW,
 };
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+};
 use windows_sys::Win32::UI::Shell::{
     ASSOCF_IS_PROTOCOL, ASSOCSTR_EXECUTABLE, AssocQueryStringW,
     SetCurrentProcessExplicitAppUserModelID, ShellExecuteW,
@@ -142,6 +145,14 @@ fn dpi_scale(hmonitor: HMONITOR) -> f64 {
         // A virtual desktop that will not report DPI is drawn at 100%.
         1.0
     }
+}
+
+/// Whether any mouse button is held right now. The overlay's own window only sees presses that
+/// land on it, so this is how a click in another app (which should close the menu) is noticed.
+pub fn mouse_buttons_down() -> bool {
+    // SAFETY: `GetAsyncKeyState` takes one virtual-key code and only reads the shared key state.
+    let down = |key: u16| unsafe { GetAsyncKeyState(i32::from(key)) } < 0;
+    down(VK_LBUTTON) || down(VK_RBUTTON) || down(VK_MBUTTON)
 }
 
 /// Lets the next foreground request win, whichever process makes it.

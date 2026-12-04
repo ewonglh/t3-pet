@@ -33,7 +33,8 @@ use crate::tokens::{
 /// Everything the user can do to the overlay. `t3pet-app` turns these into actions.
 #[derive(Clone, Debug, PartialEq)]
 pub enum OverlayEvent {
-    PetPointerDown,
+    /// A press on the pet, at the pointer in work-area coordinates.
+    PetPointerDown(f32, f32),
     /// The pointer in work-area coordinates.
     PetPointerMove(f32, f32),
     PetPointerUp,
@@ -390,6 +391,23 @@ fn menu_submenu_rect(menu: &MenuState, work: (f32, f32)) -> Option<RectF> {
     Some(RectF::new(x.max(4.0), y, MENU_WIDTH, height))
 }
 
+/// The open menu panel's rect, in work-area coordinates.
+pub fn menu_panel_rect(v: &OverlayViewState) -> RectF {
+    menu_rect(&v.menu, v.work)
+}
+
+/// The open menu's submenu panel, when it is showing, in work-area coordinates.
+pub fn menu_submenu_panel_rect(v: &OverlayViewState) -> Option<RectF> {
+    menu_submenu_rect(&v.menu, v.work)
+}
+
+/// Whether a work-area point lands on the open menu (or its submenu). A click anywhere else
+/// belongs to the desktop and closes the menu.
+pub fn menu_contains(v: &OverlayViewState, x: f32, y: f32) -> bool {
+    let inside = |r: &RectF| x >= r.x && x < r.right() && y >= r.y && y < r.bottom();
+    inside(&menu_panel_rect(v)) || menu_submenu_panel_rect(v).is_some_and(|r| inside(&r))
+}
+
 /// The exact union of everything visible this frame, padded by 8 DIP and kept inside the work
 /// area: the window's box.
 pub fn compute_overlay_box(v: &OverlayViewState, work_w: f32, work_h: f32) -> ViewportBox {
@@ -447,7 +465,7 @@ pub fn view<S: 'static>(v: &OverlayViewState, on: Sink<S>) -> El {
         );
     }
 
-    children.push(pet_sprite(v, on));
+    children.extend(pet_sprite(v, on));
     if v.view == ShellView::None
         && let Some(dot) = &v.rest_dot
     {
@@ -466,7 +484,7 @@ pub fn view<S: 'static>(v: &OverlayViewState, on: Sink<S>) -> El {
     el().key("overlay").w_full().h_full().children(children)
 }
 
-fn pet_sprite<S: 'static>(v: &OverlayViewState, on: Sink<S>) -> El {
+fn pet_sprite<S: 'static>(v: &OverlayViewState, on: Sink<S>) -> Vec<El> {
     let s = v.art_scale();
     let b = v.pet_box();
     let frame_w = FRAME_W as f32 * s;
@@ -484,16 +502,26 @@ fn pet_sprite<S: 'static>(v: &OverlayViewState, on: Sink<S>) -> El {
     } else {
         ImageFilter::Nearest
     };
-    put(el().key("pet"), left, top, origin)
+    // The sheet frame carries transparent margins around the painted pet: draw it under a
+    // hitbox that is exactly the pet, so a click on the margin is not a grab.
+    let art = put(el().key("pet-art"), left, top, origin)
         .size(frame_w, frame_h)
         .pixels(&v.sprite.pet_pixels)
-        .image_filter(filter)
+        .image_filter(filter);
+    let hit = put(el().key("pet"), b.l, b.t, origin)
+        .size(b.r - b.l, b.b - b.t)
         .hit()
         .role("img")
         .label(label)
         .cursor(Cursor::Grab)
         .on_drag::<S>(move |state, drag, _| match drag.phase {
-            Phase::Down => on(state, OverlayEvent::PetPointerDown),
+            Phase::Down => {
+                let [x, y] = drag.window_point();
+                on(
+                    state,
+                    OverlayEvent::PetPointerDown(x + origin.0, y + origin.1),
+                );
+            }
             Phase::Move => {
                 let [x, y] = drag.window_point();
                 on(
@@ -509,7 +537,8 @@ fn pet_sprite<S: 'static>(v: &OverlayViewState, on: Sink<S>) -> El {
                 OverlayEvent::PetRightClick(point.x + origin.0, point.y + origin.1),
             );
         })
-        .on_hover_change::<S>(move |state, inside, _| on(state, OverlayEvent::PetHover(inside)))
+        .on_hover_change::<S>(move |state, inside, _| on(state, OverlayEvent::PetHover(inside)));
+    vec![art, hit]
 }
 
 fn rest_dot(v: &OverlayViewState, dot: &RestDot, t: &ThemeTokens) -> El {
@@ -1320,10 +1349,31 @@ mod tests {
         );
         rt.frame(0.0);
 
-        // The pet's frame is 192 art px wide at scale 1, feet on the ground.
+        // The drawn sheet frame is 192 art px wide at scale 1, feet on the ground; the element
+        // that takes the pointer is the painted pet inside it, not the transparent margin.
+        let art = rect_of(&rt, "pet-art");
+        assert!((art[2] - 192.0).abs() < 0.5, "art width {art:?}");
+        assert!((art[3] - 208.0).abs() < 0.5, "art height {art:?}");
         let pet = rect_of(&rt, "pet");
-        assert!((pet[2] - 192.0).abs() < 0.5, "pet width {pet:?}");
-        assert!((pet[3] - 208.0).abs() < 0.5, "pet height {pet:?}");
+        let boxed = state.pet_box();
+        assert!((pet[0] - (boxed.l - ox)).abs() < 0.5, "pet left {pet:?}");
+        assert!((pet[1] - (boxed.t - oy)).abs() < 0.5, "pet top {pet:?}");
+        assert!(
+            (pet[2] - (boxed.r - boxed.l)).abs() < 0.5,
+            "pet width {pet:?}"
+        );
+        assert!(
+            (pet[3] - (boxed.b - boxed.t)).abs() < 0.5,
+            "pet height {pet:?}"
+        );
+        assert!(
+            pet[2] < art[2] - 1.0,
+            "the hitbox is tighter than the frame"
+        );
+        assert!(
+            pet[3] < art[3] - 1.0,
+            "the hitbox is tighter than the frame"
+        );
 
         let deck_rect = rect_of(&rt, "deck");
         assert!((deck_rect[0] - (deck.x - ox)).abs() < 0.5);
@@ -1486,5 +1536,58 @@ mod tests {
                 .count();
             assert_eq!(children, 1, "{scene}: bell has {children} icon children");
         }
+    }
+
+    #[test]
+    fn a_click_on_the_transparent_margin_does_not_grab_the_pet() {
+        let state = demo_state("expanded-stack");
+        let (ox, oy) = state.viewport_origin;
+        let b = state.pet_box();
+        let mut rt = Runtime::new(
+            Demo {
+                state: demo_state("expanded-stack"),
+            },
+            demo_view,
+            (1100.0, 800.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let art = rect_of(&rt, "pet-art");
+        // Inside the drawn frame, just outside the painted pet's left edge.
+        let (mx, my) = (b.l - ox - 2.0, (b.t + b.b) / 2.0 - oy);
+        assert!(
+            mx >= art[0] && my >= art[1] && my <= art[1] + art[3],
+            "the chosen point is not in the margin"
+        );
+        let picked = rt.element_at_with(mx, my, rune::Pick::new().interactive(true));
+        assert_ne!(
+            picked.and_then(|p| p.key().map(str::to_owned)).as_deref(),
+            Some("pet"),
+            "the margin grabs the pet"
+        );
+        // The middle of the pet is.
+        let (cx, cy) = ((b.l + b.r) / 2.0 - ox, (b.t + b.b) / 2.0 - oy);
+        let picked = rt.element_at_with(cx, cy, rune::Pick::new().interactive(true));
+        assert_eq!(
+            picked.and_then(|p| p.key().map(str::to_owned)).as_deref(),
+            Some("pet")
+        );
+    }
+
+    #[test]
+    fn a_point_outside_the_menu_is_not_on_it() {
+        let mut state = demo_state("context-menu");
+        let panel = menu_panel_rect(&state);
+        let inside = (panel.x + 4.0, panel.y + 4.0);
+        assert!(menu_contains(&state, inside.0, inside.1));
+
+        let outside = (panel.right() + 20.0, panel.bottom() + 20.0);
+        assert!(!menu_contains(&state, outside.0, outside.1));
+
+        // The submenu counts as the menu too, so opening a pet does not close it.
+        state.menu.submenu = true;
+        let sub = menu_submenu_panel_rect(&state).expect("a submenu rect");
+        assert!(menu_contains(&state, sub.x + 4.0, sub.y + 4.0));
+        assert!(!menu_contains(&state, 0.0, 0.0));
     }
 }
