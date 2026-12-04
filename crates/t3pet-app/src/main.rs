@@ -142,6 +142,7 @@ fn host_view(_: &Host, _: &mut Cx<Host>) -> El {
 }
 
 /// One headless scene: the overlay, or the settings window.
+#[allow(clippy::large_enum_variant)] // one demo value per process, not a hot path
 enum SnapKind {
     Overlay(OverlayViewState),
     Settings(SettingsUi),
@@ -160,14 +161,18 @@ fn snap_init() -> Snap {
 fn snap_view(snap: &Snap, _: &mut Cx<Snap>) -> El {
     match &snap.kind {
         SnapKind::Overlay(vs) => overlay::view(vs, snap_sink),
-        SnapKind::Settings(ui) => {
-            t3pet_ui::settings::view(ui, snap_settings_sink, |snap: &mut Snap| {
-                match &mut snap.kind {
-                    SnapKind::Settings(ui) => &mut ui.query_edit,
-                    SnapKind::Overlay(_) => unreachable!("a settings view has settings state"),
-                }
-            })
-        }
+        SnapKind::Settings(ui) => t3pet_ui::settings::view(
+            ui,
+            snap_settings_sink,
+            |snap: &mut Snap| match &mut snap.kind {
+                SnapKind::Settings(ui) => &mut ui.query_edit,
+                SnapKind::Overlay(_) => unreachable!("a settings view has settings state"),
+            },
+            |snap: &mut Snap| match &mut snap.kind {
+                SnapKind::Settings(ui) => &mut ui.browse.query_edit,
+                SnapKind::Overlay(_) => unreachable!("a settings view has settings state"),
+            },
+        ),
     }
 }
 

@@ -8,11 +8,13 @@ use rune::{
     Color, Cursor, Drag, El, Key, KeyEvent, Phase, ScrollSpec, TextEdit, TextStyle, Tx, col,
     edit_access, el, icon, row, text, text_input,
 };
+use std::rc::Rc;
 use t3pet_core::settings::{
     self as core_settings, ACTIONS, DEFAULT_KEYS, DEFAULT_TEST_KEYS, DisplayMode, FPS_MAX, FPS_MIN,
     GAZE_MAX, GAZE_MIN, IDLE_DELAY_STEP, Keymap, POLL_CHOICES, PetScale, ResolvedTheme, Settings,
     ThemeChoice,
 };
+use t3pet_petdex::catalogue::{self as petdex, CataloguePet};
 
 use crate::icons;
 use crate::tokens::{
@@ -23,6 +25,8 @@ pub const SETTINGS_SIZE: (f32, f32) = (SETTINGS_WIDTH, SETTINGS_HEIGHT);
 
 /// The search field's key, so `/` and the clear button can focus it.
 pub const SEARCH_KEY: &str = "settings-search";
+/// The Browse tab's own search field.
+pub const BROWSE_KEY: &str = "settings-browse-search";
 /// The scrolling pane column, for `scroll_into_view`.
 const PANES_KEY: &str = "settings-panes";
 
@@ -41,6 +45,10 @@ const KEYCAP: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0).mono();
 const TRACK: f32 = 168.0;
 const TILE_W: f32 = 168.0;
 const TILE_H: f32 = 112.0;
+/// One row in the Browse list.
+const BROWSE_ROW_H: f32 = 40.0;
+/// The Browse list's viewport; tall enough for eight rows without taking the whole pane.
+const BROWSE_LIST_H: f32 = 320.0;
 
 /// The settings window's panes, in sidebar order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,6 +137,105 @@ impl PetTile {
     }
 }
 
+/// The Pets pane's two tabs: the installed picker, or the Petdex catalogue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PetTab {
+    Installed,
+    Browse,
+}
+
+impl PetTab {
+    fn label(self) -> &'static str {
+        match self {
+            PetTab::Installed => "Installed",
+            PetTab::Browse => "Browse",
+        }
+    }
+}
+
+/// The Browse pane's kind filter. `All` passes everything.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PetKind {
+    All,
+    Character,
+    Creature,
+    Object,
+}
+
+impl PetKind {
+    pub const ALL: [PetKind; 4] = [
+        PetKind::All,
+        PetKind::Character,
+        PetKind::Creature,
+        PetKind::Object,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            PetKind::All => "All",
+            PetKind::Character => "Character",
+            PetKind::Creature => "Creature",
+            PetKind::Object => "Object",
+        }
+    }
+
+    fn key(self) -> Option<&'static str> {
+        match self {
+            PetKind::All => None,
+            PetKind::Character => Some("character"),
+            PetKind::Creature => Some("creature"),
+            PetKind::Object => Some("object"),
+        }
+    }
+}
+
+/// The Browse tab's state. The catalogue is held twice: once whole, once as the indices the
+/// search and kind filter kept, so a frame does not re-filter thousands of rows.
+pub struct BrowseState {
+    pub pets: Rc<Vec<CataloguePet>>,
+    filtered: Rc<Vec<usize>>,
+    pub query: String,
+    pub query_edit: TextEdit,
+    pub kind: PetKind,
+    pub loading: bool,
+    pub error: Option<String>,
+    /// The slug being downloaded, if any.
+    pub installing: Option<String>,
+    pub notice: Option<String>,
+}
+
+impl Default for BrowseState {
+    fn default() -> Self {
+        Self {
+            pets: Rc::new(Vec::new()),
+            filtered: Rc::new(Vec::new()),
+            query: String::new(),
+            query_edit: TextEdit::new(""),
+            kind: PetKind::All,
+            loading: false,
+            error: None,
+            installing: None,
+            notice: None,
+        }
+    }
+}
+
+impl BrowseState {
+    /// Installs a new catalogue, keeping whatever is being typed.
+    pub fn set_pets(&mut self, pets: Vec<CataloguePet>) {
+        self.pets = Rc::new(pets);
+        self.refilter();
+    }
+
+    fn refilter(&mut self) {
+        self.filtered = Rc::new(petdex::filter(&self.pets, &self.query, self.kind.key()));
+    }
+
+    pub fn pet(&self, slug: &str) -> Option<&CataloguePet> {
+        self.pets.iter().find(|pet| pet.slug == slug)
+    }
+}
+
 /// The key row being captured.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyTarget {
@@ -167,6 +274,13 @@ pub enum SettingsEvent {
     SetPoll(u32),
     SetShowThought(bool),
     SetTestKeys(bool),
+    SetPetTab(PetTab),
+    BrowseChanged,
+    BrowseClear,
+    SetBrowseKind(PetKind),
+    RefreshCatalogue,
+    InstallPet(String),
+    OpenPetdex(String),
     SetScale(f32),
     ResetScale,
     SetFps(u32),
@@ -194,6 +308,9 @@ pub struct SettingsUi {
     pub query: String,
     pub query_edit: TextEdit,
     pub pets: Vec<PetTile>,
+    /// The Petdex Browse tab, its catalogue and its download state.
+    pub pet_tab: PetTab,
+    pub browse: BrowseState,
     /// The chosen pet's folder, or `None` for Pip.
     pub chosen: Option<String>,
     pub pet_name: String,
@@ -233,6 +350,8 @@ impl SettingsUi {
             query: String::new(),
             query_edit: TextEdit::new(""),
             pets: Vec::new(),
+            pet_tab: PetTab::Installed,
+            browse: BrowseState::default(),
             chosen: None,
             pet_name: "Pip".to_owned(),
             fps_key: core_settings::fps_key_for(None),
@@ -316,6 +435,9 @@ impl SettingsUi {
             SettingsEvent::ShowRow(pane, key) => {
                 self.pane = *pane;
                 self.highlight = Some(key);
+                if *pane == Pane::Pets {
+                    self.pet_tab = PetTab::Installed;
+                }
             }
             SettingsEvent::SetFollow(on) => changed = set(&mut self.settings.follow, *on),
             SettingsEvent::SetGravity(on) => changed = set(&mut self.settings.gravity, *on),
@@ -336,6 +458,25 @@ impl SettingsUi {
                 changed = set(&mut self.settings.show_thought, *on)
             }
             SettingsEvent::SetTestKeys(on) => changed = set(&mut self.settings.test_keys, *on),
+            SettingsEvent::SetPetTab(tab) => self.pet_tab = *tab,
+            SettingsEvent::BrowseChanged => {
+                self.browse.query = self.browse.query_edit.text.clone();
+                self.browse.refilter();
+            }
+            SettingsEvent::BrowseClear => {
+                self.browse.query.clear();
+                self.browse.query_edit.replace_text(String::new());
+                self.browse.refilter();
+            }
+            SettingsEvent::SetBrowseKind(kind) => {
+                if self.browse.kind != *kind {
+                    self.browse.kind = *kind;
+                    self.browse.refilter();
+                }
+            }
+            SettingsEvent::RefreshCatalogue
+            | SettingsEvent::InstallPet(_)
+            | SettingsEvent::OpenPetdex(_) => {}
             SettingsEvent::SetScale(scale) => {
                 let scale = PetScale::new(*scale);
                 changed = set(&mut self.settings.pet_scale, scale);
@@ -757,16 +898,22 @@ pub fn accelerator_from_key_event(event: &KeyEvent) -> Option<String> {
 
 type Sink<S> = fn(&mut S, SettingsEvent);
 
-/// The whole settings window. `edit` is the lens from the app's state to the search field's model.
-pub fn view<S: 'static>(s: &SettingsUi, on: Sink<S>, edit: fn(&mut S) -> &mut TextEdit) -> El {
+/// The whole settings window. `edit_search` and `edit_browse` are the lenses from the app's
+/// state to the two text fields' models.
+pub fn view<S: 'static>(
+    s: &SettingsUi,
+    on: Sink<S>,
+    edit_search: fn(&mut S) -> &mut TextEdit,
+    edit_browse: fn(&mut S) -> &mut TextEdit,
+) -> El {
     let t = &s.theme;
     let mut root = row()
         .key("settings")
         .w_full()
         .h_full()
         .fill(t.background)
-        .child(sidebar(s, on, edit))
-        .child(panes(s, on));
+        .child(sidebar(s, on, edit_search))
+        .child(panes(s, on, edit_browse));
     if s.confirm_remove.is_some() {
         root = root.child(remove_dialog(s, on));
     }
@@ -942,10 +1089,10 @@ fn search_results<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
     list
 }
 
-fn panes<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
+fn panes<S: 'static>(s: &SettingsUi, on: Sink<S>, edit_browse: fn(&mut S) -> &mut TextEdit) -> El {
     let content = match s.pane {
         Pane::General => general(s, on),
-        Pane::Pets => pets(s, on),
+        Pane::Pets => pets(s, on, edit_browse),
         Pane::Cards => cards(s, on),
         Pane::Keyboard => keyboard(s, on),
         Pane::About => about(s),
@@ -1034,8 +1181,30 @@ fn switch(t: &ThemeTokens, on: bool, enabled: bool, label: &str) -> El {
 
 // ---- Pets ---------------------------------------------------------------------------------
 
-fn pets<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
+fn pets<S: 'static>(s: &SettingsUi, on: Sink<S>, edit_browse: fn(&mut S) -> &mut TextEdit) -> El {
     let t = &s.theme;
+    let tabs = segmented(
+        t,
+        &[
+            (
+                PetTab::Installed.label(),
+                s.pet_tab == PetTab::Installed,
+                SettingsEvent::SetPetTab(PetTab::Installed),
+            ),
+            (
+                PetTab::Browse.label(),
+                s.pet_tab == PetTab::Browse,
+                SettingsEvent::SetPetTab(PetTab::Browse),
+            ),
+        ],
+        on,
+    );
+    let mut rows = vec![tabs];
+    if s.pet_tab == PetTab::Browse {
+        rows.push(browse(s, on, edit_browse));
+        return section(t, Pane::Pets.label(), rows);
+    }
+
     let picker = pet_picker(s, on);
     let follow_enabled = s.settings.gravity;
     let follow_on = s.settings.follow;
@@ -1085,15 +1254,269 @@ fn pets<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
     let pause = row_base(s, ROW_PAUSE, Some(pause_slider(s, on)));
     let radius = row_base(s, ROW_RADIUS, Some(radius_slider(s, on)));
 
-    section(
+    rows.extend([
+        picker,
+        group(t, vec![follow_row, display, gravity]),
+        group(t, vec![size, fps, pause, radius]),
+    ]);
+    section(t, Pane::Pets.label(), rows)
+}
+
+/// The Browse tab: a Petdex-wide search, kind filter, and an install button per row. The list is
+/// virtualised because the catalogue holds thousands of pets.
+fn browse<S: 'static>(s: &SettingsUi, on: Sink<S>, edit: fn(&mut S) -> &mut TextEdit) -> El {
+    let t = &s.theme;
+    let b = &s.browse;
+    let empty = b.query.is_empty();
+    let field = text_input(&b.query_edit, BODY)
+        .key(BROWSE_KEY)
+        .single_line()
+        .label("Search Petdex")
+        .placeholder("Search by name or creator", t.muted_foreground)
+        .caret(t.foreground, t.primary.alpha(0.22))
+        .grow(1.0)
+        .min_w(0.0)
+        .on_edit(edit_access(edit))
+        .on_input_change(move |state: &mut S, tx: &mut Tx| {
+            on(state, SettingsEvent::BrowseChanged);
+            tx.instant();
+        })
+        .on_input_key(move |state: &mut S, event, tx: &mut Tx| {
+            if event.key == Key::Escape && !empty {
+                on(state, SettingsEvent::BrowseClear);
+                tx.instant();
+                true
+            } else {
+                false
+            }
+        });
+    let mut search = row()
+        .h(SETTINGS_NAV)
+        .grow(1.0)
+        .min_w(0.0)
+        .px(8.0)
+        .gap(8.0)
+        .center_y()
+        .radius(6.0)
+        .fill(t.control_surface)
+        .child(icon(&icons::SEARCH, 16.0).color(t.muted_foreground))
+        .child(field);
+    if !b.query.is_empty() {
+        search = search.child(
+            round_icon(t, &icons::X, "Clear search", t.muted_foreground).on_press_tx::<S>(
+                move |state, tx| {
+                    on(state, SettingsEvent::BrowseClear);
+                    tx.focus(BROWSE_KEY, true);
+                    tx.instant();
+                },
+            ),
+        );
+    }
+    let mut refresh = el()
+        .h(26.0)
+        .px(10.0)
+        .center()
+        .radius(6.0)
+        .role("button")
+        .label("Refresh the Petdex catalogue")
+        .fill(t.control_surface)
+        .hover_fill(t.control_surface_hover)
+        .child(text("Refresh").font(VALUE).color(t.foreground));
+    if !b.loading {
+        refresh = refresh.on_press_tx::<S>(move |state, tx| {
+            on(state, SettingsEvent::RefreshCatalogue);
+            tx.instant();
+        });
+    }
+    let top = row().w_full().gap(8.0).child(search).child(refresh);
+    let kinds = segmented(
         t,
-        Pane::Pets.label(),
-        vec![
-            picker,
-            group(t, vec![follow_row, display, gravity]),
-            group(t, vec![size, fps, pause, radius]),
-        ],
-    )
+        &PetKind::ALL.map(|kind| {
+            (
+                kind.label(),
+                b.kind == kind,
+                SettingsEvent::SetBrowseKind(kind),
+            )
+        }),
+        on,
+    );
+
+    let status = if let Some(error) = &b.error {
+        text(format!("Could not load the catalogue: {error}")).color(t.error_foreground)
+    } else if b.loading {
+        text("Loading the Petdex catalogue…").color(t.muted_foreground)
+    } else if b.pets.is_empty() {
+        text("Press Refresh to load the Petdex catalogue.").color(t.muted_foreground)
+    } else if b.filtered.is_empty() {
+        text("No pets match that search.").color(t.muted_foreground)
+    } else if let Some(notice) = &b.notice {
+        text(notice.clone()).color(t.primary)
+    } else {
+        text(format!("{} of {} pets", b.filtered.len(), b.pets.len())).color(t.muted_foreground)
+    };
+
+    let installed = s
+        .pets
+        .iter()
+        .filter_map(|pet| pet.key.clone())
+        .collect::<Vec<_>>();
+    let chosen = s.chosen.clone();
+    let installing = b.installing.clone();
+    let pets = b.pets.clone();
+    let filtered = b.filtered.clone();
+    let key_pets = pets.clone();
+    let key_filtered = filtered.clone();
+    let theme = *t;
+    let rows = col()
+        .key("settings-browse-rows")
+        .w_full()
+        .growth(rune::GrowthSpec::default())
+        .virtual_rows(
+            filtered.len(),
+            BROWSE_ROW_H,
+            move |_: &S, index| {
+                format!("settings-browse-{}", key_pets[key_filtered[index]].slug).into()
+            },
+            move |_: &S, index| {
+                browse_row(
+                    &theme,
+                    &pets[filtered[index]],
+                    &installed,
+                    chosen.as_deref(),
+                    installing.as_deref(),
+                    on,
+                )
+            },
+        );
+    let list = col()
+        .key("settings-browse-list")
+        .w_full()
+        .h(BROWSE_LIST_H)
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(rows);
+
+    col()
+        .key("settings-browse")
+        .w_full()
+        .gap(10.0)
+        .child(top)
+        .child(kinds)
+        .child(status.font(HINT))
+        .child(list)
+}
+
+fn browse_row<S: 'static>(
+    t: &ThemeTokens,
+    pet: &CataloguePet,
+    installed: &[String],
+    chosen: Option<&str>,
+    installing: Option<&str>,
+    on: Sink<S>,
+) -> El {
+    let is_installed = installed.iter().any(|key| key == &pet.slug);
+    let is_chosen = chosen == Some(pet.slug.as_str());
+    let slug = pet.slug.clone();
+    let mut line = row()
+        .key(format!("settings-browse-{}", pet.slug))
+        .h(BROWSE_ROW_H)
+        .w_full()
+        .px(8.0)
+        .gap(8.0)
+        .center_y()
+        .radius(6.0)
+        .hover_fill(t.control_surface_hover)
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(1.0)
+                .child(
+                    text(pet.name.clone())
+                        .font(LABEL)
+                        .color(t.foreground)
+                        .truncate(),
+                )
+                .child(
+                    text(format!(
+                        "{} · {}",
+                        if pet.by.is_empty() {
+                            "Petdex"
+                        } else {
+                            pet.by.as_str()
+                        },
+                        pet.kind
+                    ))
+                    .font(SMALL)
+                    .color(t.muted_foreground)
+                    .truncate(),
+                ),
+        );
+
+    if installing == Some(pet.slug.as_str()) {
+        line = line.child(
+            text("Installing…")
+                .font(SMALL)
+                .color(t.muted_foreground)
+                .pr(8.0),
+        );
+    } else if is_installed {
+        let label = if is_chosen { "In use" } else { "Use" };
+        let mut button = el()
+            .h(24.0)
+            .px(10.0)
+            .center()
+            .radius(6.0)
+            .role("button")
+            .label(label)
+            .fill(t.control_surface)
+            .child(text(label).font(SMALL).color(t.foreground));
+        if !is_chosen {
+            button =
+                button
+                    .hover_fill(t.control_surface_hover)
+                    .on_press_tx::<S>(move |state, tx| {
+                        on(state, SettingsEvent::PickPet(Some(slug.clone())));
+                        tx.instant();
+                    });
+        }
+        line = line.child(button);
+    } else {
+        let button = el()
+            .h(24.0)
+            .px(10.0)
+            .center()
+            .radius(6.0)
+            .role("button")
+            .label(format!("Install {}", pet.name))
+            .fill(t.control_surface)
+            .hover_fill(t.control_surface_hover)
+            .on_press_tx::<S>(move |state, tx| {
+                on(state, SettingsEvent::InstallPet(slug.clone()));
+                tx.instant();
+            })
+            .child(text("Install").font(SMALL).color(t.foreground));
+        line = line.child(button);
+    }
+
+    if petdex::pet_page_url(&pet.slug).is_some() {
+        let slug = pet.slug.clone();
+        line = line.child(
+            round_icon(
+                t,
+                &icons::EXTERNAL_LINK,
+                "Open on Petdex",
+                t.muted_foreground,
+            )
+            .on_press_tx::<S>(move |state, tx| {
+                on(state, SettingsEvent::OpenPetdex(slug.clone()));
+                tx.instant();
+            }),
+        );
+    }
+    line
 }
 
 fn display_label(mode: DisplayMode) -> &'static str {
@@ -1847,11 +2270,42 @@ pub fn demo_state(scene: &str, theme: ResolvedTheme) -> SettingsUi {
     };
     settings.pet_fps.insert(":builtin".to_owned(), 12);
     let mut ui = SettingsUi::new(settings, system_dark);
-    ui.pane = if scene == "settings-pets" {
+    ui.pane = if scene == "settings-pets" || scene == "settings-browse" {
         Pane::Pets
     } else {
         Pane::General
     };
+    if scene == "settings-browse" {
+        ui.pet_tab = PetTab::Browse;
+        ui.browse.query_edit.replace_text("b");
+        ui.browse.query = "b".to_owned();
+        ui.browse.set_pets(vec![
+            CataloguePet {
+                slug: "boba".to_owned(),
+                name: "Boba".to_owned(),
+                kind: "character".to_owned(),
+                by: "ann".to_owned(),
+                sheet: "/pets/boba/spritesheet.webp".to_owned(),
+                json: "/pets/boba/pet.json".to_owned(),
+            },
+            CataloguePet {
+                slug: "bramble".to_owned(),
+                name: "Bramble".to_owned(),
+                kind: "creature".to_owned(),
+                by: "kit".to_owned(),
+                sheet: "/pets/bramble/spritesheet.webp".to_owned(),
+                json: "/pets/bramble/pet.json".to_owned(),
+            },
+            CataloguePet {
+                slug: "brass-lamp".to_owned(),
+                name: "Brass Lamp".to_owned(),
+                kind: "object".to_owned(),
+                by: "rin".to_owned(),
+                sheet: "/pets/brass-lamp/spritesheet.webp".to_owned(),
+                json: "/pets/brass-lamp/pet.json".to_owned(),
+            },
+        ]);
+    }
     ui.pet_name = "Pip".to_owned();
     ui.fps_key = ":builtin".to_owned();
     ui.fps_default = 8;
@@ -1889,6 +2343,7 @@ mod tests {
             &s.ui,
             |_: &mut Demo, _| {},
             |s: &mut Demo| &mut s.ui.query_edit,
+            |s: &mut Demo| &mut s.ui.browse.query_edit,
         )
     }
 
@@ -2059,6 +2514,30 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("settings-result-row-pets-gravity").is_some());
         assert!(rt.find("settings-nav-pets").is_none(), "nav is replaced");
+    }
+
+    #[test]
+    fn the_browse_tab_lists_and_filters_the_catalogue() {
+        let mut ui = demo_state("settings-browse", ResolvedTheme::Dark);
+        assert_eq!(ui.pet_tab, PetTab::Browse);
+        assert_eq!(ui.browse.pets.len(), 3);
+        assert_eq!(
+            ui.browse.filtered.len(),
+            3,
+            "the demo query matches all three"
+        );
+        ui.browse.query_edit.replace_text("bram");
+        ui.apply(&SettingsEvent::BrowseChanged);
+        assert_eq!(ui.browse.filtered.len(), 1);
+        ui.apply(&SettingsEvent::SetBrowseKind(PetKind::Object));
+        assert_eq!(ui.browse.filtered.len(), 0);
+        ui.apply(&SettingsEvent::BrowseClear);
+        assert_eq!(ui.browse.query, "");
+        assert_eq!(ui.browse.filtered.len(), 1, "the kind filter stays on");
+        let mut rt = Runtime::new(Demo { ui }, demo_view, SETTINGS_SIZE, Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("settings-browse-brass-lamp").is_some());
+        assert!(rt.find("settings-browse-boba").is_none());
     }
 
     #[test]

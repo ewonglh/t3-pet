@@ -31,6 +31,8 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net"] }
 rusqlite = { version = "0.35", features = ["bundled"] }
 image = { version = "0.25", default-features = false, features = ["png", "webp"] }
+# The Petdex Browse download. Windows-only, so the system TLS (schannel) keeps the build small.
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls"] }
 tray-icon = "0.28"
 muda = "0.22"
 windows-sys = { version = "0.61", features = [
