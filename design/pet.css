@@ -97,12 +97,9 @@
 /* The bell as the status light (#48): amber alert while a thread waits on you, spinner while one works. */
 .pill__btn[data-live="waiting"] .icon { color: var(--waiting-foreground); }
 .pill__btn[data-live="working"] .icon { color: var(--muted-foreground); animation: card-spin 1s linear infinite; }
-/* Reduced motion (#197): no spin, but the bell still has to read as live, so it pulses slowly. The
-   pulse is a filter, not `opacity`: the bell stacks two icons and cross-fades them with opacity
-   (#49), and an animation of `opacity` would override those rules and show the hidden one. */
-@media (prefers-reduced-motion: reduce) { .pill__btn[data-live="working"] .icon { animation: pill-live-pulse 2s ease-in-out infinite; } }
-:root[data-motion="reduce"] .pill__btn[data-live="working"] .icon { animation: pill-live-pulse 2s ease-in-out infinite; }
-@keyframes pill-live-pulse { 0%, 100% { filter: none; } 50% { filter: opacity(0.4); } }
+/* The working spinner keeps turning with reduced motion too (owner decision, #197), here and on the
+   live card: a small rotation in place is the one sign that a thread is still working, and a still
+   icon read as finished. Every other animation still follows the reduced-motion setting. */
 .pill__btn[aria-expanded="true"] { background: var(--chip-active); }
 .pill__btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 /* Badge (#49). It pops when its count changes while up, and scales in / fades out when it appears
@@ -168,12 +165,8 @@
 .card[data-live][aria-disabled="true"] .card__main { cursor: default; }
 .card__line .is-live { font-size: 12.5px; color: var(--muted-foreground); }
 .card__line .is-more { font-size: 12.5px; color: var(--muted-foreground); opacity: 0.75; margin-inline-start: var(--space-2); }
+/* Spins with reduced motion too (#197): see the pill's working bell above. */
 @keyframes card-spin { to { transform: rotate(360deg); } }
-/* Reduced motion (#197): a static icon made a working card read as finished, so it pulses slowly
-   instead. Opacity only, never movement, which is what reduced-motion guidance allows. */
-@keyframes card-live-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
-@media (prefers-reduced-motion: reduce) { .card[data-status="working"] .card__status { animation: card-live-pulse 2s ease-in-out infinite; } }
-:root[data-motion="reduce"] .card[data-status="working"] .card__status { animation: card-live-pulse 2s ease-in-out infinite; }
 .card__title { font-weight: var(--weight-semibold); color: var(--card-foreground); margin-inline-end: var(--space-2); }
 .card__snippet { font-size: 12.5px; color: var(--muted-foreground); }
 .card__end { position: relative; flex: none; display: grid; justify-items: end; min-width: 44px; }
