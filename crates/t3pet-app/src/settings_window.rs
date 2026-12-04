@@ -381,7 +381,9 @@ impl SettingsWindow {
     }
 }
 
-pub fn view(s: &SettingsWindow, _: &mut Cx<SettingsWindow>) -> El {
+pub fn view(s: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
+    let reduced = cx.system_reduced_motion() || s.ui.settings.reduce_motion;
+    cx.reduced_motion(reduced);
     ui::view(
         &s.ui,
         SettingsWindow::on_event,

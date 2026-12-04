@@ -43,6 +43,12 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// The pet walks only while following on the ground; reduce motion holds it still as well, without
+/// changing the saved follow or gravity choice.
+fn motion_paused(settings: &Settings) -> bool {
+    settings.reduce_motion || !(settings.follow && settings.gravity)
+}
+
 /// The overlay window's display-local logical rect for a monitor's work area. Rune offsets a
 /// `Rect` placement from the monitor's full bounds, not its work area, so a left or top taskbar
 /// is part of the rect.
@@ -133,7 +139,7 @@ impl Pet {
         vs.sim.set_gaze_radius(settings.gaze_radius as f32);
         vs.sim.set_idle_delay(settings.idle_delay_ms);
         vs.sim.set_gravity(settings.gravity, now as f64);
-        vs.sim.set_paused(!(settings.follow && settings.gravity));
+        vs.sim.set_paused(motion_paused(&settings));
         vs.theme = t3pet_ui::tokens::ThemeTokens::for_theme(t3pet_core::settings::resolve_theme(
             settings.theme,
             t3pet_platform::system_uses_dark_theme(),
@@ -714,10 +720,11 @@ impl Pet {
         if self.settings.gravity != old.gravity {
             self.vs.sim.set_gravity(self.settings.gravity, now as f64);
         }
-        if self.settings.follow != old.follow || self.settings.gravity != old.gravity {
-            self.vs
-                .sim
-                .set_paused(!(self.settings.follow && self.settings.gravity));
+        if self.settings.follow != old.follow
+            || self.settings.gravity != old.gravity
+            || self.settings.reduce_motion != old.reduce_motion
+        {
+            self.vs.sim.set_paused(motion_paused(&self.settings));
         }
         if self.settings.poll_ms != old.poll_ms {
             let _ = self
@@ -782,7 +789,7 @@ impl Pet {
 
     fn set_follow(&mut self, on: bool) {
         self.settings.follow = on;
-        self.vs.sim.set_paused(!(on && self.settings.gravity));
+        self.vs.sim.set_paused(motion_paused(&self.settings));
         self.save_settings();
         self.send_tray();
         self.send_tick();
@@ -791,7 +798,7 @@ impl Pet {
     fn set_gravity(&mut self, on: bool, now: u64) {
         self.settings.gravity = on;
         self.vs.sim.set_gravity(on, now as f64);
-        self.vs.sim.set_paused(!(self.settings.follow && on));
+        self.vs.sim.set_paused(motion_paused(&self.settings));
         self.save_settings();
         if self.vs.menu.open {
             let (rows, sub) = self.menu_rows();
@@ -1400,6 +1407,22 @@ mod tests {
         assert_eq!(parse_state("done"), Some(PetState::Done));
         assert_eq!(parse_state("live"), None);
         assert_eq!(parse_state("nonsense"), None);
+    }
+
+    #[test]
+    fn reduce_motion_pauses_the_pet_without_touching_follow_or_gravity() {
+        let mut settings = Settings {
+            follow: true,
+            gravity: true,
+            ..Settings::default()
+        };
+        assert!(!motion_paused(&settings));
+        settings.reduce_motion = true;
+        assert!(motion_paused(&settings));
+        assert!(
+            settings.follow && settings.gravity,
+            "the saved choice stays"
+        );
     }
 
     #[test]

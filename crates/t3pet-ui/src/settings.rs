@@ -311,6 +311,7 @@ pub enum SettingsEvent {
     SetLaunchAtLogin(bool),
     SetPoll(u32),
     SetShowThought(bool),
+    SetReduceMotion(bool),
     SetTestKeys(bool),
     SetPetTab(PetTab),
     BrowseChanged,
@@ -509,6 +510,9 @@ impl SettingsUi {
             }
             SettingsEvent::SetShowThought(on) => {
                 changed = set(&mut self.settings.show_thought, *on)
+            }
+            SettingsEvent::SetReduceMotion(on) => {
+                changed = set(&mut self.settings.reduce_motion, *on)
             }
             SettingsEvent::SetTestKeys(on) => changed = set(&mut self.settings.test_keys, *on),
             SettingsEvent::SetPetTab(tab) => self.pet_tab = *tab,
@@ -709,6 +713,7 @@ macro_rules! info {
 
 pub const ROW_LOGIN: &str = "row-general-login";
 pub const ROW_THEME: &str = "row-general-theme";
+pub const ROW_REDUCE_MOTION: &str = "row-general-reduce-motion";
 pub const ROW_CHOOSE_PET: &str = "row-pets-choose";
 pub const ROW_FOLLOW: &str = "row-pets-follow";
 pub const ROW_DISPLAY: &str = "row-pets-display";
@@ -738,6 +743,10 @@ pub const ROWS: &[RowInfo] = &[
     info!(
         ROW_THEME,
         General, "Theme", "Match system follows your computer's light or dark setting."
+    ),
+    info!(
+        ROW_REDUCE_MOTION,
+        General, "Reduce motion", "Keep the pet still and fade the cards instead of sliding them."
     ),
     info!(
         ROW_CHOOSE_PET,
@@ -1199,7 +1208,17 @@ fn general<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
             on,
         )),
     );
-    let mut groups = vec![group(t, vec![login, theme])];
+    let reduce_on = s.settings.reduce_motion;
+    let reduce_motion = row_base(
+        s,
+        ROW_REDUCE_MOTION,
+        Some(
+            switch(t, reduce_on, true, "Reduce motion").on_press_tx::<S>(move |state, _| {
+                on(state, SettingsEvent::SetReduceMotion(!reduce_on))
+            }),
+        ),
+    );
+    let mut groups = vec![group(t, vec![login, theme, reduce_motion])];
     if let Some(note) = &s.login_note {
         groups.push(
             text(note.clone())
@@ -2995,6 +3014,25 @@ mod tests {
         assert!(ui.apply(&SettingsEvent::SetTheme(ThemeChoice::Light)));
         assert_eq!(ui.settings.theme, ThemeChoice::Light);
         assert!(!ui.theme.dark);
+    }
+
+    #[test]
+    fn the_reduce_motion_switch_applies_without_touching_another_field() {
+        let mut ui = SettingsUi::new(Settings::default(), true);
+        let mut expected = ui.settings.clone();
+        expected.reduce_motion = true;
+        assert!(ui.apply(&SettingsEvent::SetReduceMotion(true)));
+        assert_eq!(ui.settings, expected);
+        assert!(
+            !ui.apply(&SettingsEvent::SetReduceMotion(true)),
+            "already on"
+        );
+        let info = row_info(ROW_REDUCE_MOTION).unwrap();
+        assert!(
+            search("reduce motion")
+                .iter()
+                .any(|row| row.key == info.key)
+        );
     }
 
     #[test]

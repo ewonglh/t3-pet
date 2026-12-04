@@ -17,6 +17,7 @@ use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, REG_VALUE_TYPE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
     RegGetValueW,
 };
+use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
@@ -26,8 +27,11 @@ use windows_sys::Win32::UI::Shell::{
     SetCurrentProcessExplicitAppUserModelID, ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, GetCursorPos, GetForegroundWindow, GetWindowRect, IsIconic,
-    SW_SHOWNORMAL, SetForegroundWindow,
+    ASFW_ANY, AllowSetForegroundWindow, EnumWindows, GWL_EXSTYLE, GetCursorPos,
+    GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HWND_TOPMOST,
+    IsIconic, IsWindowVisible, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+    SWP_NOSIZE, SetForegroundWindow, SetWindowPos, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 /// Where the pointer is, in desktop pixels. `None` when Windows will not say (a locked desktop).
@@ -170,6 +174,75 @@ pub fn lend_foreground(hwnd: isize) {
             SetForegroundWindow(hwnd as HWND);
         }
     }
+}
+
+/// The extended style every overlay window carries: above normal windows, out of Alt+Tab, layered
+/// for transparency, and never activating.
+const OVERLAY_EX_STYLE: u32 = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE;
+
+/// Whether a window is this process's overlay: same process, shown, and shaped like one. An
+/// ordinary top-level window, such as the settings window, fails the style test.
+fn is_overlay_window(same_process: bool, visible: bool, ex_style: u32) -> bool {
+    same_process && visible && ex_style & OVERLAY_EX_STYLE == OVERLAY_EX_STYLE
+}
+
+struct TopmostScan {
+    process_id: u32,
+    raised: usize,
+}
+
+/// Re-raises this process's overlay windows above any other topmost window, and returns how many
+/// were raised.
+///
+/// Another topmost window appearing (Task Manager, another overlay, an app next to a full-screen
+/// one) can leave the pet behind. The cursor thread calls this every couple of seconds so the pet
+/// comes back. An exclusive-fullscreen game is drawn above every topmost window and cannot be
+/// overridden.
+pub fn reassert_topmost() -> usize {
+    let mut scan = TopmostScan {
+        // SAFETY: reads this process's id, which never fails.
+        process_id: unsafe { GetCurrentProcessId() },
+        raised: 0,
+    };
+    // SAFETY: the callback only writes into `scan`, whose pointer stays valid for the whole call,
+    // and returns 1 so the enumeration keeps going.
+    unsafe {
+        EnumWindows(
+            Some(raise_topmost),
+            (&mut scan as *mut TopmostScan) as isize,
+        );
+    }
+    scan.raised
+}
+
+// SAFETY: `data` is the pointer to the living `TopmostScan` in `reassert_topmost`, and the callback
+// runs on this thread during the call.
+unsafe extern "system" fn raise_topmost(hwnd: HWND, data: isize) -> i32 {
+    // SAFETY: `data` is the `*mut TopmostScan` passed to `EnumWindows`, still alive.
+    let scan = unsafe { &mut *(data as *mut TopmostScan) };
+    // SAFETY: `hwnd` comes from the enumeration; the calls only read its ids and style, or raise it.
+    unsafe {
+        let mut process_id = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut process_id);
+        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        if is_overlay_window(
+            process_id == scan.process_id,
+            IsWindowVisible(hwnd) != 0,
+            ex_style,
+        ) {
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+            scan.raised += 1;
+        }
+    }
+    1
 }
 
 /// Opens a URL with whatever Windows has registered for it.
@@ -411,6 +484,35 @@ mod tests {
             // A desktop can be any size, but not beyond what a 32-bit coordinate can hold.
             assert!(x.abs() < i32::MAX && y.abs() < i32::MAX);
         }
+    }
+
+    #[test]
+    fn only_a_visible_overlay_of_this_process_is_raised() {
+        let overlay = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE;
+        assert!(is_overlay_window(true, true, overlay));
+        assert!(!is_overlay_window(false, true, overlay), "another process");
+        assert!(!is_overlay_window(true, false, overlay), "hidden");
+        assert!(!is_overlay_window(true, true, 0), "not an overlay");
+        assert!(
+            !is_overlay_window(true, true, overlay & !WS_EX_TOPMOST),
+            "missing topmost"
+        );
+        assert!(
+            !is_overlay_window(true, true, overlay & !WS_EX_TOOLWINDOW),
+            "missing tool window"
+        );
+        assert!(
+            !is_overlay_window(true, true, overlay & !WS_EX_LAYERED),
+            "missing layered"
+        );
+        assert!(
+            !is_overlay_window(true, true, overlay & !WS_EX_NOACTIVATE),
+            "missing no-activate"
+        );
+        assert!(
+            is_overlay_window(true, true, overlay | 0x0000_0004),
+            "other style bits do not matter"
+        );
     }
 
     #[test]

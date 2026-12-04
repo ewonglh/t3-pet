@@ -869,6 +869,8 @@ pub struct Settings {
     pub browse_view: BrowseView,
     pub browse_kind: BrowseKind,
     pub show_thought: bool,
+    /// On, the pet stays put and the UI fades instead of sliding. Adds to the OS setting.
+    pub reduce_motion: bool,
 }
 
 impl Default for Settings {
@@ -894,6 +896,7 @@ impl Default for Settings {
             browse_view: BrowseView::List,
             browse_kind: BrowseKind::All,
             show_thought: true,
+            reduce_motion: false,
         }
     }
 }
@@ -949,6 +952,7 @@ impl Settings {
                 .map(BrowseKind::parse)
                 .unwrap_or_default(),
             show_thought: get("showThought") != Some(&Value::Bool(false)),
+            reduce_motion: get("reduceMotion") == Some(&Value::Bool(true)),
         }
     }
 
@@ -985,6 +989,7 @@ impl Settings {
             "browseView": self.browse_view.as_str(),
             "browseKind": self.browse_kind.as_str(),
             "showThought": self.show_thought,
+            "reduceMotion": self.reduce_motion,
         })
     }
 }
@@ -1063,6 +1068,7 @@ mod tests {
         assert_eq!(s.browse_view, BrowseView::List);
         assert_eq!(s.browse_kind, BrowseKind::All);
         assert!(s.show_thought);
+        assert!(!s.reduce_motion);
     }
 
     #[test]
@@ -1403,6 +1409,29 @@ mod tests {
     }
 
     #[test]
+    fn reduce_motion_is_opt_in_and_round_trips() {
+        // A settings file from before the switch has no field at all.
+        let old = json!({ "pet": "boba", "showThought": true });
+        assert!(!Settings::from_json(&old).reduce_motion);
+        assert_eq!(
+            Settings::default().to_json().get("reduceMotion"),
+            Some(&Value::Bool(false)),
+            "the switch is always written"
+        );
+
+        let dir = temp_dir("reduce-motion");
+        let file = dir.join("settings.json");
+        let settings = Settings {
+            reduce_motion: true,
+            ..Settings::default()
+        };
+        assert!(write_settings(&file, &settings));
+        assert!(read_settings(&file).reduce_motion);
+        assert_eq!(read_json(&file)["reduceMotion"], json!(true));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_missing_or_corrupt_file_gives_defaults() {
         let dir = temp_dir("bad");
         let file = dir.join("settings.json");
@@ -1523,6 +1552,7 @@ mod tests {
             "browseView",
             "browseKind",
             "showThought",
+            "reduceMotion",
         ] {
             assert!(json.get(key).is_some(), "missing {key}");
         }

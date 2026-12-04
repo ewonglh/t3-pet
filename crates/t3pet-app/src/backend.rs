@@ -119,6 +119,7 @@ pub fn spawn_cursor(
             let mut read_at = Instant::now();
             let mut menu_was_open = false;
             let mut buttons_down = false;
+            let mut topmost_at = Instant::now();
             loop {
                 // Held: the overlay's 60 Hz drag rate. Otherwise the pet's own next frame, but
                 // never more than 250 ms between pointer samples while resting.
@@ -143,6 +144,12 @@ pub fn spawn_cursor(
                 let instant = Instant::now();
                 let dt = (instant - last_instant).as_secs_f64() * 1000.0;
                 last_instant = instant;
+
+                // Another topmost window can slip above the pet; bring it back even at rest.
+                if instant.duration_since(topmost_at) >= Duration::from_secs(2) {
+                    topmost_at = instant;
+                    t3pet_platform::reassert_topmost();
+                }
 
                 let cursor = cursor_pos();
                 // With the menu open, a click outside this pet-sized window lands in another

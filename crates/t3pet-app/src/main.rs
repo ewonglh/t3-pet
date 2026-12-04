@@ -440,7 +440,9 @@ fn windowed() {
     }
 }
 
-fn pet_view(pet: &Pet, _: &mut Cx<Pet>) -> El {
+fn pet_view(pet: &Pet, cx: &mut Cx<Pet>) -> El {
+    let reduced = cx.system_reduced_motion() || pet.settings.reduce_motion;
+    cx.reduced_motion(reduced);
     overlay::view(&pet.vs, on_event)
 }
 
