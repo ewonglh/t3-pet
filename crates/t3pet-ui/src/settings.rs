@@ -52,12 +52,16 @@ const TILE_H: f32 = 112.0;
 const BROWSE_ROW_H: f32 = 48.0;
 /// The Browse row thumbnail.
 const BROWSE_THUMB: f32 = 32.0;
-/// The Browse list's viewport; tall enough for eight rows without taking the whole pane.
-const BROWSE_LIST_H: f32 = 320.0;
-/// The Browse gallery: three tiles per row with a 96px preview each.
-const GALLERY_COLS: usize = 3;
+/// The Browse viewport: `window height - 250`, clamped so a short window still scrolls and a tall
+/// one does not strand the list in the middle of the pane.
+const BROWSE_LIST_MIN_H: f32 = 240.0;
+const BROWSE_LIST_MAX_H: f32 = 760.0;
+/// The Browse gallery: as many compact tiles as the pane fits, each at most this wide.
+const GALLERY_TILE_TARGET_W: f32 = 170.0;
+const GALLERY_MIN_COLS: usize = 2;
+const GALLERY_MAX_COLS: usize = 8;
 const GALLERY_THUMB: f32 = 96.0;
-const GALLERY_TILE_H: f32 = 204.0;
+const GALLERY_TILE_H: f32 = 188.0;
 const GALLERY_GAP: f32 = 8.0;
 const GALLERY_ROW_H: f32 = GALLERY_TILE_H + GALLERY_GAP;
 
@@ -970,10 +974,13 @@ pub fn accelerator_from_key_event(event: &KeyEvent) -> Option<String> {
 
 type Sink<S> = fn(&mut S, SettingsEvent);
 
-/// The whole settings window. `edit_search` and `edit_browse` are the lenses from the app's
-/// state to the two text fields' models.
+/// The whole settings window. `width` and `height` are the content size in points, so the Browse
+/// tab can fill whatever the reader resized it to. `edit_search` and `edit_browse` are the lenses
+/// from the app's state to the two text fields' models.
 pub fn view<S: 'static>(
     s: &SettingsUi,
+    width: f32,
+    height: f32,
     on: Sink<S>,
     edit_search: fn(&mut S) -> &mut TextEdit,
     edit_browse: fn(&mut S) -> &mut TextEdit,
@@ -985,7 +992,7 @@ pub fn view<S: 'static>(
         .h_full()
         .fill(t.background)
         .child(sidebar(s, on, edit_search))
-        .child(panes(s, on, edit_browse));
+        .child(panes(s, width, height, on, edit_browse));
     if s.confirm_remove.is_some() {
         root = root.child(remove_dialog(s, on));
     }
@@ -1161,10 +1168,16 @@ fn search_results<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
     list
 }
 
-fn panes<S: 'static>(s: &SettingsUi, on: Sink<S>, edit_browse: fn(&mut S) -> &mut TextEdit) -> El {
+fn panes<S: 'static>(
+    s: &SettingsUi,
+    width: f32,
+    height: f32,
+    on: Sink<S>,
+    edit_browse: fn(&mut S) -> &mut TextEdit,
+) -> El {
     let content = match s.pane {
         Pane::General => general(s, on),
-        Pane::Pets => pets(s, on, edit_browse),
+        Pane::Pets => pets(s, width, height, on, edit_browse),
         Pane::Cards => cards(s, on),
         Pane::Keyboard => keyboard(s, on),
         Pane::About => about(s, on),
@@ -1263,7 +1276,13 @@ fn switch(t: &ThemeTokens, on: bool, enabled: bool, label: &str) -> El {
 
 // ---- Pets ---------------------------------------------------------------------------------
 
-fn pets<S: 'static>(s: &SettingsUi, on: Sink<S>, edit_browse: fn(&mut S) -> &mut TextEdit) -> El {
+fn pets<S: 'static>(
+    s: &SettingsUi,
+    width: f32,
+    height: f32,
+    on: Sink<S>,
+    edit_browse: fn(&mut S) -> &mut TextEdit,
+) -> El {
     let t = &s.theme;
     let tabs = segmented(
         t,
@@ -1283,7 +1302,7 @@ fn pets<S: 'static>(s: &SettingsUi, on: Sink<S>, edit_browse: fn(&mut S) -> &mut
     );
     let mut rows = vec![tabs];
     if s.pet_tab == PetTab::Browse {
-        rows.push(browse(s, on, edit_browse));
+        rows.push(browse(s, width, height, on, edit_browse));
         return section(t, Pane::Pets.label(), rows);
     }
 
@@ -1344,9 +1363,16 @@ fn pets<S: 'static>(s: &SettingsUi, on: Sink<S>, edit_browse: fn(&mut S) -> &mut
     section(t, Pane::Pets.label(), rows)
 }
 
-/// The Browse tab: a Petdex-wide search, kind filter, and an install button per row. The list is
-/// virtualised because the catalogue holds thousands of pets.
-fn browse<S: 'static>(s: &SettingsUi, on: Sink<S>, edit: fn(&mut S) -> &mut TextEdit) -> El {
+/// The Browse tab: a Petdex-wide search, kind filter, and an install button per tile. The list is
+/// virtualised because the catalogue holds thousands of pets, and it takes the window's size so a
+/// wide window gets more columns and a tall one more rows.
+fn browse<S: 'static>(
+    s: &SettingsUi,
+    width: f32,
+    height: f32,
+    on: Sink<S>,
+    edit: fn(&mut S) -> &mut TextEdit,
+) -> El {
     let t = &s.theme;
     let b = &s.browse;
     let empty = b.query.is_empty();
@@ -1454,9 +1480,11 @@ fn browse<S: 'static>(s: &SettingsUi, on: Sink<S>, edit: fn(&mut S) -> &mut Text
         text(format!("{} of {} pets", b.filtered.len(), b.pets.len())).color(t.muted_foreground)
     };
 
+    let columns = gallery_columns(width);
+    let list_h = browse_list_height(height);
     let list = match b.layout {
-        BrowseLayout::Gallery => browse_gallery(s, on),
-        BrowseLayout::List => browse_list(s, on),
+        BrowseLayout::Gallery => browse_gallery(s, on, columns, list_h),
+        BrowseLayout::List => browse_list(s, on, list_h),
     };
 
     col()
@@ -1470,7 +1498,7 @@ fn browse<S: 'static>(s: &SettingsUi, on: Sink<S>, edit: fn(&mut S) -> &mut Text
 }
 
 /// The dense Browse list: one virtualised row per pet.
-fn browse_list<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
+fn browse_list<S: 'static>(s: &SettingsUi, on: Sink<S>, list_h: f32) -> El {
     let t = &s.theme;
     let b = &s.browse;
     let installed = s
@@ -1529,7 +1557,7 @@ fn browse_list<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
     col()
         .key("settings-browse-list")
         .w_full()
-        .h(BROWSE_LIST_H)
+        .h(list_h)
         .min_h(0.0)
         .scroll(ScrollSpec {
             stick_bottom: false,
@@ -1537,24 +1565,40 @@ fn browse_list<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
         .child(rows)
 }
 
-/// The number of gallery rows: three pets per row, with a short last row kept.
-fn gallery_rows(len: usize) -> usize {
-    len.div_ceil(GALLERY_COLS)
+/// How many tiles a row holds: as many 170pt tiles as the pane fits, between two and eight.
+fn gallery_columns(window_width: f32) -> usize {
+    let content = (window_width - SETTINGS_SIDEBAR - 48.0).max(240.0);
+    ((content / GALLERY_TILE_TARGET_W).floor() as usize).clamp(GALLERY_MIN_COLS, GALLERY_MAX_COLS)
 }
 
-/// The slugs a gallery row shows: up to three, clipped at the end of the catalogue.
-fn gallery_row_slugs(pets: &[CataloguePet], filtered: &[usize], row_index: usize) -> Vec<String> {
+/// The Browse viewport's height: the window less the header, search, filters and status.
+fn browse_list_height(window_height: f32) -> f32 {
+    (window_height - 250.0).clamp(BROWSE_LIST_MIN_H, BROWSE_LIST_MAX_H)
+}
+
+/// The number of gallery rows: `columns` pets per row, with a short last row kept.
+fn gallery_rows(len: usize, columns: usize) -> usize {
+    len.div_ceil(columns.max(1))
+}
+
+/// The slugs a gallery row shows: up to `columns`, clipped at the end of the catalogue.
+fn gallery_row_slugs(
+    pets: &[CataloguePet],
+    filtered: &[usize],
+    row_index: usize,
+    columns: usize,
+) -> Vec<String> {
     filtered
         .iter()
-        .skip(row_index * GALLERY_COLS)
-        .take(GALLERY_COLS)
+        .skip(row_index * columns)
+        .take(columns)
         .filter_map(|index| pets.get(*index))
         .map(|pet| pet.slug.clone())
         .collect()
 }
 
-/// The virtualised gallery: three tiles per row, the row mapping to up to three thumbnails.
-fn browse_gallery<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
+/// The virtualised gallery: `columns` tiles per row, the row mapping to that many thumbnails.
+fn browse_gallery<S: 'static>(s: &SettingsUi, on: Sink<S>, columns: usize, list_h: f32) -> El {
     let b = &s.browse;
     let installed = s
         .pets
@@ -1576,11 +1620,11 @@ fn browse_gallery<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
         .w_full()
         .growth(rune::GrowthSpec::default())
         .virtual_rows(
-            gallery_rows(filtered.len()),
+            gallery_rows(filtered.len(), columns),
             GALLERY_ROW_H,
             move |_: &S, row| {
                 key_filtered
-                    .get(row * GALLERY_COLS)
+                    .get(row * columns)
                     .and_then(|index| key_pets.get(*index))
                     .map_or_else(
                         || format!("settings-browse-row-{row}"),
@@ -1592,6 +1636,7 @@ fn browse_gallery<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
                 gallery_row(
                     &theme,
                     row,
+                    columns,
                     &pets,
                     &filtered,
                     &thumbs,
@@ -1605,7 +1650,7 @@ fn browse_gallery<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
         .on_visible_rows(move |state: &mut S, range: std::ops::Range<usize>| {
             let mut slugs = Vec::new();
             for row in range {
-                slugs.extend(gallery_row_slugs(&seen_pets, &seen_filtered, row));
+                slugs.extend(gallery_row_slugs(&seen_pets, &seen_filtered, row, columns));
             }
             if !slugs.is_empty() {
                 on(state, SettingsEvent::ThumbsVisible(slugs));
@@ -1615,7 +1660,7 @@ fn browse_gallery<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
     col()
         .key("settings-browse-gallery")
         .w_full()
-        .h(BROWSE_LIST_H)
+        .h(list_h)
         .min_h(0.0)
         .scroll(ScrollSpec {
             stick_bottom: false,
@@ -1623,11 +1668,12 @@ fn browse_gallery<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
         .child(rows)
 }
 
-/// One gallery row: up to three tiles, with empty slots keeping the widths equal on the last row.
+/// One gallery row: `columns` tiles, with empty slots keeping the widths equal on the last row.
 #[allow(clippy::too_many_arguments)] // one row is one tile's worth of state
 fn gallery_row<S: 'static>(
     t: &ThemeTokens,
     row_index: usize,
+    columns: usize,
     pets: &[CataloguePet],
     filtered: &[usize],
     thumbs: &HashMap<String, Pixels>,
@@ -1641,9 +1687,9 @@ fn gallery_row<S: 'static>(
         .h(GALLERY_ROW_H)
         .gap(GALLERY_GAP)
         .items_start();
-    for slot in 0..GALLERY_COLS {
+    for slot in 0..columns {
         let pet = filtered
-            .get(row_index * GALLERY_COLS + slot)
+            .get(row_index * columns + slot)
             .and_then(|index| pets.get(*index));
         line = match pet {
             Some(pet) => line.child(gallery_tile(
@@ -1756,8 +1802,8 @@ fn gallery_tile<S: 'static>(
         .grow(1.0)
         .min_w(0.0)
         .h(GALLERY_TILE_H)
-        .padding(10.0)
-        .gap(6.0)
+        .padding(8.0)
+        .gap(4.0)
         .radius(8.0)
         .border(1.0, t.border)
         .fill(t.popover)
@@ -2864,9 +2910,12 @@ mod tests {
         ui: SettingsUi,
     }
 
-    fn demo_view(s: &Demo, _: &mut Cx<Demo>) -> El {
+    fn demo_view(s: &Demo, cx: &mut Cx<Demo>) -> El {
+        let (width, height) = cx.window_size();
         view(
             &s.ui,
+            width,
+            height,
             |_: &mut Demo, _| {},
             |s: &mut Demo| &mut s.ui.query_edit,
             |s: &mut Demo| &mut s.ui.browse.query_edit,
@@ -3185,7 +3234,7 @@ mod tests {
     }
 
     #[test]
-    fn gallery_rows_hold_three_slugs_and_a_short_last_row() {
+    fn gallery_rows_hold_the_window_columns_and_a_short_last_row() {
         let pet = |slug: &str| CataloguePet {
             slug: slug.to_owned(),
             name: slug.to_owned(),
@@ -3196,15 +3245,125 @@ mod tests {
         };
         let pets = vec![pet("a"), pet("b"), pet("c"), pet("d")];
         let filtered = vec![0, 1, 2, 3];
-        assert_eq!(gallery_rows(0), 0);
-        assert_eq!(gallery_rows(3), 1);
-        assert_eq!(gallery_rows(4), 2);
-        assert!(gallery_row_slugs(&pets, &[], 0).is_empty());
-        assert_eq!(gallery_row_slugs(&pets, &filtered, 0), ["a", "b", "c"]);
-        assert_eq!(gallery_row_slugs(&pets, &filtered, 1), ["d"]);
-        assert!(gallery_row_slugs(&pets, &filtered, 2).is_empty());
+        assert_eq!(gallery_rows(0, 3), 0);
+        assert_eq!(gallery_rows(3, 3), 1);
+        assert_eq!(gallery_rows(4, 3), 2);
+        assert_eq!(gallery_rows(4, 4), 1);
+        assert!(gallery_row_slugs(&pets, &[], 0, 3).is_empty());
+        assert_eq!(gallery_row_slugs(&pets, &filtered, 0, 3), ["a", "b", "c"]);
+        assert_eq!(gallery_row_slugs(&pets, &filtered, 1, 3), ["d"]);
+        assert!(gallery_row_slugs(&pets, &filtered, 2, 3).is_empty());
+        // A wider row takes more pets, a wider last row is short.
+        assert_eq!(
+            gallery_row_slugs(&pets, &filtered, 0, 4),
+            ["a", "b", "c", "d"]
+        );
+        assert!(gallery_row_slugs(&pets, &filtered, 1, 4).is_empty());
+        assert_eq!(gallery_row_slugs(&pets, &filtered, 0, 2), ["a", "b"]);
+        assert_eq!(gallery_row_slugs(&pets, &filtered, 1, 2), ["c", "d"]);
         // The filter's positions decide the tiles, not the pet order.
-        assert_eq!(gallery_row_slugs(&pets, &[3, 1], 0), ["d", "b"]);
+        assert_eq!(gallery_row_slugs(&pets, &[3, 1], 0, 3), ["d", "b"]);
+    }
+
+    #[test]
+    fn the_gallery_columns_and_browse_height_follow_the_window() {
+        // 1920 - 240 - 48 = 1632 points of content, capped at eight columns.
+        assert_eq!(gallery_columns(1920.0), 8);
+        // 1160 - 240 - 48 = 872, five tiles.
+        assert_eq!(gallery_columns(1160.0), 5);
+        // 720 - 240 - 48 = 432, two tiles.
+        assert_eq!(gallery_columns(720.0), 2);
+        // A narrow window never goes below two.
+        assert_eq!(gallery_columns(400.0), 2);
+        // The list fills the window, clamped at both ends.
+        assert_eq!(browse_list_height(1010.0), 760.0);
+        assert_eq!(browse_list_height(640.0), 390.0);
+        assert_eq!(browse_list_height(520.0), 270.0);
+        assert_eq!(browse_list_height(400.0), 240.0);
+        // The old fixed viewport was 320; only a short window keeps it.
+        assert!(browse_list_height(1010.0) > 320.0);
+    }
+
+    #[test]
+    fn a_wide_window_shows_eight_tiles_across_and_a_tall_list() {
+        let mut ui = demo_state("settings-browse", ResolvedTheme::Dark);
+        ui.browse.query_edit.replace_text("");
+        ui.apply(&SettingsEvent::BrowseClear);
+        ui.browse.set_pets(
+            (0..20)
+                .map(|i| CataloguePet {
+                    slug: format!("pet-{i:02}"),
+                    name: format!("Pet {i:02}"),
+                    kind: "character".to_owned(),
+                    by: "ann".to_owned(),
+                    sheet: String::new(),
+                    json: String::new(),
+                })
+                .collect(),
+        );
+        let mut rt = Runtime::new(
+            Demo { ui },
+            demo_view,
+            (1920.0, 1010.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        assert!(
+            rt.find("settings-browse-pet-00").is_some(),
+            "the first tile is built"
+        );
+        let tiles = rt
+            .elements()
+            .into_iter()
+            .filter(|el| {
+                el.key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("settings-browse-pet-"))
+            })
+            .collect::<Vec<_>>();
+        let top = tiles
+            .iter()
+            .map(|el| el.rect[1])
+            .fold(f32::INFINITY, f32::min);
+        let first_row = tiles
+            .iter()
+            .filter(|el| (el.rect[1] - top).abs() < 1.0)
+            .count();
+        assert_eq!(first_row, 8, "eight tiles on the first row");
+
+        let gallery = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("settings-browse-gallery"))
+            .expect("the gallery viewport");
+        assert!(
+            gallery.rect[3] > 320.0,
+            "the gallery fills the window, not 320: {}",
+            gallery.rect[3]
+        );
+    }
+
+    #[test]
+    fn a_tall_window_makes_the_list_view_scrollable_and_tall() {
+        let ui = demo_state("settings-browse-list", ResolvedTheme::Dark);
+        assert_eq!(ui.browse.layout, BrowseLayout::List);
+        let mut rt = Runtime::new(
+            Demo { ui },
+            demo_view,
+            (1920.0, 1010.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let list = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("settings-browse-list"))
+            .expect("the list viewport");
+        assert!(
+            list.rect[3] > 320.0,
+            "the list fills the window, not 320: {}",
+            list.rect[3]
+        );
     }
 
     #[test]

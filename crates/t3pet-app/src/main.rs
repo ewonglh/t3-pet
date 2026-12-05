@@ -170,6 +170,8 @@ fn snap_view(snap: &Snap, _: &mut Cx<Snap>) -> El {
         SnapKind::Overlay(vs) => overlay::view(vs, snap_sink),
         SnapKind::Settings(ui) => t3pet_ui::settings::view(
             ui,
+            SETTINGS_SIZE.0,
+            SETTINGS_SIZE.1,
             snap_settings_sink,
             |snap: &mut Snap| match &mut snap.kind {
                 SnapKind::Settings(ui) => &mut ui.query_edit,

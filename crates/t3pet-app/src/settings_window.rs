@@ -384,8 +384,11 @@ impl SettingsWindow {
 pub fn view(s: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
     let reduced = cx.system_reduced_motion() || s.ui.settings.reduce_motion;
     cx.reduced_motion(reduced);
+    let (width, height) = cx.window_size();
     ui::view(
         &s.ui,
+        width,
+        height,
         SettingsWindow::on_event,
         |window: &mut SettingsWindow| &mut window.ui.query_edit,
         |window: &mut SettingsWindow| &mut window.ui.browse.query_edit,
