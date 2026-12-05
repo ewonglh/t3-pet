@@ -10,9 +10,9 @@ use rune::{
 use std::collections::HashMap;
 use std::rc::Rc;
 use t3pet_core::settings::{
-    self as core_settings, ACTIONS, DEFAULT_KEYS, DEFAULT_TEST_KEYS, DisplayMode, FPS_MAX, FPS_MIN,
-    GAZE_MAX, GAZE_MIN, IDLE_DELAY_STEP, Keymap, POLL_CHOICES, PetScale, ResolvedTheme, Settings,
-    ThemeChoice,
+    self as core_settings, ACTIONS, BrowseKind, BrowseView, DEFAULT_KEYS, DEFAULT_TEST_KEYS,
+    DisplayMode, FPS_MAX, FPS_MIN, GAZE_MAX, GAZE_MIN, IDLE_DELAY_STEP, Keymap, POLL_CHOICES,
+    PetScale, ResolvedTheme, Settings, ThemeChoice,
 };
 use t3pet_core::shell::{TrayAction, UpdateState};
 use t3pet_petdex::catalogue::{self as petdex, CataloguePet};
@@ -200,6 +200,22 @@ impl BrowseLayout {
             BrowseLayout::List => "List",
         }
     }
+
+    /// The saved view this layout stands for. The core keeps Electron's names: Gallery is Grid.
+    fn view(self) -> BrowseView {
+        match self {
+            BrowseLayout::Gallery => BrowseView::Grid,
+            BrowseLayout::List => BrowseView::List,
+        }
+    }
+
+    /// The layout a saved view asks for.
+    fn from_view(view: BrowseView) -> Self {
+        match view {
+            BrowseView::Grid => BrowseLayout::Gallery,
+            BrowseView::List => BrowseLayout::List,
+        }
+    }
 }
 
 impl PetKind {
@@ -227,6 +243,26 @@ impl PetKind {
             PetKind::Object => Some("object"),
         }
     }
+
+    /// The saved kind this filter stands for.
+    fn browse_kind(self) -> BrowseKind {
+        match self {
+            PetKind::All => BrowseKind::All,
+            PetKind::Character => BrowseKind::Character,
+            PetKind::Creature => BrowseKind::Creature,
+            PetKind::Object => BrowseKind::Object,
+        }
+    }
+
+    /// The filter a saved kind asks for.
+    fn from_kind(kind: BrowseKind) -> Self {
+        match kind {
+            BrowseKind::All => PetKind::All,
+            BrowseKind::Character => PetKind::Character,
+            BrowseKind::Creature => PetKind::Creature,
+            BrowseKind::Object => PetKind::Object,
+        }
+    }
 }
 
 /// The Browse tab's state. The catalogue is held twice: once whole, once as the indices the
@@ -237,7 +273,7 @@ pub struct BrowseState {
     pub query: String,
     pub query_edit: TextEdit,
     pub kind: PetKind,
-    /// The list or gallery; session state, deliberately not saved.
+    /// The list or gallery, saved as the core's `browse_view`.
     pub layout: BrowseLayout,
     pub loading: bool,
     pub error: Option<String>,
@@ -271,6 +307,16 @@ impl BrowseState {
     pub fn set_pets(&mut self, pets: Vec<CataloguePet>) {
         self.pets = Rc::new(pets);
         self.refilter();
+    }
+
+    /// Takes the saved view and kind, keeping whatever is being typed.
+    fn adopt_settings(&mut self, settings: &Settings) {
+        self.layout = BrowseLayout::from_view(settings.browse_view);
+        let kind = PetKind::from_kind(settings.browse_kind);
+        if self.kind != kind {
+            self.kind = kind;
+            self.refilter();
+        }
     }
 
     fn refilter(&mut self) {
@@ -416,7 +462,7 @@ pub enum SettingsEvent {
     BrowseChanged,
     BrowseClear,
     SetBrowseKind(PetKind),
-    /// Gallery or List; view only, nothing saved.
+    /// Gallery or List, saved as the core's `browse_view`.
     SetBrowseLayout(BrowseLayout),
     RefreshCatalogue,
     InstallPet(String),
@@ -498,6 +544,8 @@ impl SettingsUi {
     pub fn new(settings: Settings, system_dark: bool) -> Self {
         let theme =
             ThemeTokens::for_theme(core_settings::resolve_theme(settings.theme, system_dark));
+        let mut browse = BrowseState::default();
+        browse.adopt_settings(&settings);
         Self {
             settings,
             theme,
@@ -507,7 +555,7 @@ impl SettingsUi {
             query_edit: TextEdit::new(""),
             pets: Vec::new(),
             pet_tab: PetTab::Installed,
-            browse: BrowseState::default(),
+            browse,
             chosen: None,
             pet_name: "Pip".to_owned(),
             fps_key: core_settings::fps_key_for(None),
@@ -529,6 +577,7 @@ impl SettingsUi {
     pub fn sync(&mut self, snapshot: SettingsSnapshot) {
         self.system_dark = snapshot.system_dark;
         self.settings = snapshot.settings;
+        self.browse.adopt_settings(&self.settings);
         self.pets = snapshot.pets;
         self.chosen = snapshot.chosen;
         self.pet_name = snapshot.pet_name;
@@ -653,8 +702,12 @@ impl SettingsUi {
                     self.browse.kind = *kind;
                     self.browse.refilter();
                 }
+                changed = set(&mut self.settings.browse_kind, kind.browse_kind());
             }
-            SettingsEvent::SetBrowseLayout(layout) => self.browse.layout = *layout,
+            SettingsEvent::SetBrowseLayout(layout) => {
+                self.browse.layout = *layout;
+                changed = set(&mut self.settings.browse_view, layout.view());
+            }
             SettingsEvent::RefreshCatalogue
             | SettingsEvent::InstallPet(_)
             | SettingsEvent::OpenPetdex(_)
@@ -3115,6 +3168,12 @@ pub fn demo_state(scene: &str, theme: ResolvedTheme) -> SettingsUi {
         pet_scale: PetScale::new(1.25),
         gaze_radius: 240,
         show_thought: true,
+        browse_view: if scene == "settings-browse-list" {
+            BrowseView::List
+        } else {
+            BrowseView::Grid
+        },
+        browse_kind: BrowseKind::All,
         ..Settings::default()
     };
     settings.pet_fps.insert(":builtin".to_owned(), 12);
@@ -3132,11 +3191,6 @@ pub fn demo_state(scene: &str, theme: ResolvedTheme) -> SettingsUi {
     }
     if scene.starts_with("settings-browse") {
         ui.pet_tab = PetTab::Browse;
-        ui.browse.layout = if scene == "settings-browse-list" {
-            BrowseLayout::List
-        } else {
-            BrowseLayout::Gallery
-        };
         ui.browse.query_edit.replace_text("b");
         ui.browse.query = "b".to_owned();
         ui.browse.set_pets(vec![
@@ -3674,12 +3728,54 @@ mod tests {
     }
 
     #[test]
-    fn the_browse_layout_toggle_is_view_only() {
-        let mut ui = SettingsUi::new(Settings::default(), true);
+    fn browse_starts_from_the_saved_view_and_kind() {
+        let saved = Settings {
+            browse_view: BrowseView::Grid,
+            browse_kind: BrowseKind::Creature,
+            ..Settings::default()
+        };
+        let ui = SettingsUi::new(saved, true);
         assert_eq!(ui.browse.layout, BrowseLayout::Gallery);
-        assert!(!ui.apply(&SettingsEvent::SetBrowseLayout(BrowseLayout::List)));
-        assert_eq!(ui.browse.layout, BrowseLayout::List);
-        assert!(!ui.apply(&SettingsEvent::SetBrowseLayout(BrowseLayout::Gallery)));
+        assert_eq!(ui.browse.kind, PetKind::Creature);
+
+        let ui = SettingsUi::new(Settings::default(), true);
+        assert_eq!(
+            ui.browse.layout,
+            BrowseLayout::List,
+            "List is the saved default"
+        );
+        assert_eq!(ui.browse.kind, PetKind::All);
+    }
+
+    #[test]
+    fn the_browse_layout_and_kind_are_saved_and_a_sync_keeps_them() {
+        let mut ui = SettingsUi::new(Settings::default(), true);
+        assert!(ui.apply(&SettingsEvent::SetBrowseLayout(BrowseLayout::Gallery)));
+        assert_eq!(ui.settings.browse_view, BrowseView::Grid);
+        assert!(ui.apply(&SettingsEvent::SetBrowseKind(PetKind::Object)));
+        assert_eq!(ui.settings.browse_kind, BrowseKind::Object);
+        assert!(
+            !ui.apply(&SettingsEvent::SetBrowseLayout(BrowseLayout::Gallery)),
+            "already saved"
+        );
+        assert!(
+            !ui.apply(&SettingsEvent::SetBrowseKind(PetKind::Object)),
+            "already saved"
+        );
+
+        // The app pushes its snapshot back after saving; the chosen values stay put.
+        let snapshot = SettingsSnapshot {
+            settings: ui.settings.clone(),
+            pets: Vec::new(),
+            chosen: None,
+            pet_name: "Pip".to_owned(),
+            fps_key: core_settings::fps_key_for(None),
+            fps_default: 8,
+            system_dark: true,
+        };
+        ui.sync(snapshot);
+        assert_eq!(ui.browse.layout, BrowseLayout::Gallery);
+        assert_eq!(ui.browse.kind, PetKind::Object);
     }
 
     #[test]

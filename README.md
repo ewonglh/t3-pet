@@ -248,7 +248,7 @@ cargo run -p t3pet-app -- --snap target\snaps\about.png
   on a short interval, read-only, and only runs `SELECT` queries. Live updates from T3 Code's own
   server need a one-time bearer session token in Settings > Connection; while it is not connected
   the database poller is the source, and a connection failure never puts the pet in error. Stop and
-  follow-up from the pet, and settling a thread from the pet, still wait for the next milestone.
+  follow-up need that connection; dismissing a card still does not settle the thread in T3 Code.
 - **Windows only, tested.** Everything was built and checked on Windows 11. macOS and Linux are
   untried. The active-window display option and opening a thread both lean on Windows behaviour.
 
