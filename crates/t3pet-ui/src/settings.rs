@@ -2781,6 +2781,15 @@ fn about<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
     )
 }
 
+/// The settings event an update action runs. The About button and the tray's update row share it,
+/// so both reach the same check, download and restart handlers.
+pub fn update_event(action: TrayAction) -> SettingsEvent {
+    match action {
+        TrayAction::Download => SettingsEvent::DownloadUpdate,
+        TrayAction::Restart => SettingsEvent::RestartUpdate,
+    }
+}
+
 /// The Updates row and, when an update is offered, its notes. The app owns the state; this draws
 /// it. A running download says only "Downloading…": self_update reports no bytes, so a percentage
 /// would be made up.
@@ -2805,10 +2814,7 @@ fn update_group<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
     let action = view
         .primary
         .map(|primary| {
-            let event = match primary.action {
-                TrayAction::Download => SettingsEvent::DownloadUpdate,
-                TrayAction::Restart => SettingsEvent::RestartUpdate,
-            };
+            let event = update_event(primary.action);
             (key_for(&event), primary.label, event)
         })
         .or_else(|| {
@@ -3583,6 +3589,18 @@ mod tests {
         // Up to date can check again too.
         let rt = view(UpdateState::none(), true);
         assert!(rt.find("settings-update-check").is_some());
+    }
+
+    #[test]
+    fn update_actions_run_the_about_handlers() {
+        assert_eq!(
+            update_event(TrayAction::Download),
+            SettingsEvent::DownloadUpdate
+        );
+        assert_eq!(
+            update_event(TrayAction::Restart),
+            SettingsEvent::RestartUpdate
+        );
     }
 
     #[test]

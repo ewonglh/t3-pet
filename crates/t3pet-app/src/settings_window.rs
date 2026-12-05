@@ -220,7 +220,16 @@ impl SettingsWindow {
     pub fn set_update(&mut self, enabled: bool, off: String) {
         self.ui.update_enabled = enabled;
         self.ui.update_off = off;
-        self.ui.update = UpdateState::initial();
+        self.set_update_state(UpdateState::initial());
+    }
+
+    /// Records an updater state, both for About and for the tray's row, which the pet redraws.
+    fn set_update_state(&mut self, state: UpdateState) {
+        if self.ui.update == state {
+            return;
+        }
+        self.ui.update = state.clone();
+        self.overlay.update(move |pet, _| pet.set_update(state));
     }
 
     pub fn on_event(&mut self, event: SettingsEvent) {
@@ -336,17 +345,17 @@ impl SettingsWindow {
         if !self.ui.update.about(true, "").can_check || !self.ui.update_enabled {
             return;
         }
-        self.ui.update = UpdateState::checking();
+        self.set_update_state(UpdateState::checking());
         let me = self.me.clone();
         let spawned = rune::task::spawn("t3pet update check", move || {
             let state = update::check();
-            me.update(move |window, _| window.ui.update = state);
+            me.update(move |window, _| window.set_update_state(state));
         });
         if spawned.is_err() {
-            self.ui.update = UpdateState::failed(
+            self.set_update_state(UpdateState::failed(
                 &UpdateState::checking(),
                 "Could not start the update check.",
-            );
+            ));
         }
     }
 
@@ -357,15 +366,17 @@ impl SettingsWindow {
         if !self.ui.update_enabled || !matches!(previous, UpdateState::Available { .. }) {
             return;
         }
-        self.ui.update = UpdateState::downloading(&previous);
+        self.set_update_state(UpdateState::downloading(&previous));
         let me = self.me.clone();
         let spawned = rune::task::spawn("t3pet update download", move || {
             let state = update::download(&previous);
-            me.update(move |window, _| window.ui.update = state);
+            me.update(move |window, _| window.set_update_state(state));
         });
         if spawned.is_err() {
-            self.ui.update =
-                UpdateState::failed(&self.ui.update, "Could not start the update download.");
+            self.set_update_state(UpdateState::failed(
+                &self.ui.update,
+                "Could not start the update download.",
+            ));
         }
     }
 

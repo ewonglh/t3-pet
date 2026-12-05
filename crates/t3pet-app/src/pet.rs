@@ -13,7 +13,9 @@ use t3pet_core::cards::{self, CardStore, DeckCard, LiveCard, LiveState};
 use t3pet_core::pet_model::{self, ListedPet};
 use t3pet_core::physics::{self, ChangeReason, DisplayRect};
 use t3pet_core::settings::{self, DisplayMode, Settings};
-use t3pet_core::shell::{self, MenuAction, PetChoice, ShellEvent, ShellState, ShellView};
+use t3pet_core::shell::{
+    self, MenuAction, PetChoice, ShellEvent, ShellState, ShellView, TrayAction, UpdateState,
+};
 use t3pet_core::thread_link::build_thread_link;
 use t3pet_core::{Mode, PetSimulation, PetState, Point};
 use t3pet_platform::{
@@ -24,7 +26,7 @@ use t3pet_status::{
     CommandKind, CommandOutcome, FollowUp, SourceMode, StatusEvent, read_environment_id,
 };
 use t3pet_ui::overlay::{self, MenuState, OverlayEvent, OverlayViewState, ReplyMode};
-use t3pet_ui::settings::SettingsSnapshot;
+use t3pet_ui::settings::{SettingsSnapshot, update_event};
 use t3pet_ui::sprite::LoadedSprite;
 
 use crate::Host;
@@ -85,6 +87,8 @@ pub struct Pet {
     live: Option<LiveCard>,
     forced: Option<PetState>,
     forced_until: Option<u64>,
+    /// The settings window's updater state, mirrored for the tray's update row.
+    update: UpdateState,
     source: SourceMode,
     title: String,
     env_id: Option<String>,
@@ -182,6 +186,7 @@ impl Pet {
             live: None,
             forced: None,
             forced_until: None,
+            update: UpdateState::initial(),
             source: SourceMode::Demo,
             title: String::new(),
             env_id,
@@ -670,12 +675,31 @@ impl Pet {
                 self.send_tray();
                 self.send_tick();
             }
+            TrayCommand::Update(action) => self.on_update_action(action),
             TrayCommand::MenuOpening => {
                 self.installed = pet_model::list_pets(&pet_model::pet_roots());
                 self.send_tray();
             }
             TrayCommand::Quit => self.quit(),
         }
+    }
+
+    /// The tray's updater row runs the same handler as the About pane's button. Before the
+    /// settings window is attached there is nobody to run it, so the click is ignored.
+    fn on_update_action(&self, action: TrayAction) {
+        let Some(window) = &self.settings_window else {
+            return;
+        };
+        window.update(move |window, _| window.on_event(update_event(action)));
+    }
+
+    /// Mirrors the settings window's updater state for the tray's row; a change rebuilds the menu.
+    pub fn set_update(&mut self, state: UpdateState) {
+        if self.update == state {
+            return;
+        }
+        self.update = state;
+        self.send_tray();
     }
 
     /// The tray's whole readable state. The backend skips a rebuild when it is unchanged.
@@ -717,6 +741,7 @@ impl Pet {
                     settings::accelerator_label(self.settings.test.get(command).unwrap_or("")),
                 )
             }),
+            update: self.update.tray(),
         }
     }
 

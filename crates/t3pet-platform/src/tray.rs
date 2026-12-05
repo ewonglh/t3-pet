@@ -7,6 +7,7 @@ use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::thread::{self, JoinHandle};
 
 use image::RgbaImage;
+use t3pet_core::shell::{TrayAction, TrayItem};
 use t3pet_core::{DisplayMode, PetState};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -51,6 +52,9 @@ pub struct TrayState {
     pub test_keys_on: bool,
     /// The accelerator shown for `live`, `idle`, `working`, `waiting`, `done` and `error`.
     pub test_key_labels: [(String, String); 6],
+    /// The updater's row at the top of the menu, from `UpdateState::tray`; absent when there is
+    /// nothing to offer.
+    pub update: Option<TrayItem>,
 }
 
 /// What the menu asks the app to do.
@@ -67,6 +71,8 @@ pub enum TrayCommand {
     ChoosePet(Option<String>),
     /// A forced state by key, or live T3 status for `None`.
     ForceState(Option<String>),
+    /// The updater's row: download the offered release, or restart to install it.
+    Update(TrayAction),
     Quit,
     /// The icon was clicked. The app rescans installed pets and calls [`TrayHandle::update`]; the
     /// popup itself is always drawn from the last state the tray was given.
@@ -239,6 +245,7 @@ fn command_for(id: &str, state: &TrayState) -> Option<TrayCommand> {
         "sleep" => TrayCommand::GoToSleep,
         "pet:builtin" => TrayCommand::ChoosePet(None),
         "state:live" => TrayCommand::ForceState(None),
+        "update" => TrayCommand::Update(state.update.as_ref().and_then(|item| item.action)?),
         "quit" => TrayCommand::Quit,
         other if other.starts_with("state:") => {
             TrayCommand::ForceState(Some(other["state:".len()..].to_owned()))
@@ -255,6 +262,15 @@ fn build_menu(state: &TrayState) -> Menu {
     let _ = menu.append(&MenuItem::new(header(&state.head), false, None));
     let _ = menu.append(&MenuItem::new(&state.source, false, None));
     let _ = menu.append(&PredefinedMenuItem::separator());
+    if let Some(update) = &state.update {
+        let _ = menu.append(&MenuItem::with_id(
+            "update",
+            update.label.as_str(),
+            update.enabled,
+            None,
+        ));
+        let _ = menu.append(&PredefinedMenuItem::separator());
+    }
     let _ = menu.append(&MenuItem::with_id("settings", "Settings", true, None));
     // Following needs gravity, because the pet has to walk the floor to keep up.
     if state.gravity {
@@ -544,6 +560,70 @@ mod tests {
         );
         assert_eq!(command_for("quit", &state), Some(TrayCommand::Quit));
         assert_eq!(command_for("something-else", &state), None);
+    }
+
+    #[test]
+    fn the_update_row_follows_the_updater_and_is_clickable_only_when_it_has_an_action() {
+        use t3pet_core::shell::UpdateState;
+
+        let available = UpdateState::Available {
+            version: "0.8.0".to_owned(),
+            notes: String::new(),
+            blocks: Vec::new(),
+        };
+        let state = TrayState {
+            update: available.tray(),
+            ..TrayState::default()
+        };
+        let row = state.update.as_ref().expect("an offered update has a row");
+        assert_eq!(row.label, "Update to v0.8.0…");
+        assert!(row.enabled);
+        assert_eq!(row.action, Some(TrayAction::Download));
+        assert_eq!(
+            command_for("update", &state),
+            Some(TrayCommand::Update(TrayAction::Download))
+        );
+
+        let downloading = UpdateState::Downloading {
+            version: "0.8.0".to_owned(),
+            notes: String::new(),
+            blocks: Vec::new(),
+            percent: 40,
+        };
+        let state = TrayState {
+            update: downloading.tray(),
+            ..TrayState::default()
+        };
+        let row = state.update.as_ref().expect("a download has a row");
+        assert_eq!(row.label, "Downloading update… 40%");
+        assert!(!row.enabled);
+        assert_eq!(row.action, None);
+        assert_eq!(command_for("update", &state), None);
+
+        let ready = UpdateState::Ready {
+            version: "0.8.0".to_owned(),
+        };
+        let state = TrayState {
+            update: ready.tray(),
+            ..TrayState::default()
+        };
+        let row = state.update.as_ref().expect("a ready update has a row");
+        assert_eq!(row.label, "Restart to update");
+        assert!(row.enabled);
+        assert_eq!(row.action, Some(TrayAction::Restart));
+        assert_eq!(
+            command_for("update", &state),
+            Some(TrayCommand::Update(TrayAction::Restart))
+        );
+
+        for quiet in [UpdateState::Idle, UpdateState::None, UpdateState::Checking] {
+            let state = TrayState {
+                update: quiet.tray(),
+                ..TrayState::default()
+            };
+            assert!(state.update.is_none(), "{:?} has no row", quiet.kind());
+            assert_eq!(command_for("update", &state), None);
+        }
     }
 
     #[test]
