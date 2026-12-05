@@ -11,7 +11,7 @@
 //   worker -> main   { ok: false, fatal: true, error }        node:sqlite is missing; main reads in-thread
 'use strict';
 const { parentPort, workerData } = require('node:worker_threads');
-const { computeStatus, finishedRuns, latestTitle, snoozeState } = require('./queries');
+const { asleepSet, computeStatus, finishedRuns, latestTitle, snoozeState } = require('./queries');
 
 const { dbPath } = workerData || {};
 
@@ -40,9 +40,12 @@ function read() {
   try {
     if (!db) db = openDb();
     const now = Date.now();
-    const snoozes = snoozeState(db, now); // #111: asleep and woken threads
-    const status = computeStatus(db, now);
-    const runs = finishedRuns(db, now);
+    // #111: asleep and woken threads, read once; #210: its asleep set goes to both queries below,
+    // so one read scans the snoozed list once rather than three times.
+    const snoozes = snoozeState(db, now);
+    const asleep = asleepSet(snoozes);
+    const status = computeStatus(db, now, asleep);
+    const runs = finishedRuns(db, now, asleep);
     parentPort.postMessage({ ok: true, status, runs, snoozes, latestTitle: latestTitle(db) });
   } catch (e) {
     closeDb();

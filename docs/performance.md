@@ -521,3 +521,44 @@ While Browse is open, main also peaks lower: 137 MB against 171 MB with Node's f
 - **Redirects:** `net.fetch` cancels a redirect under `redirect: 'manual'` rather than returning it, so
   a redirect now fails closed with "redirect not allowed". Petdex served its catalogue and the sheets
   and `pet.json` files checked (four pets) with no redirects.
+
+## #210: the snooze list is read once per poll
+
+Since #111 a poll read the snoozed-thread list three times: once for the snooze state it publishes,
+and again inside `computeStatus` and `finishedRuns` (through `asleepThreads`). Each read scans
+`payload_json` on every thread for `$.snoozedUntil`. Now `snoozeState` is called once and its
+asleep set (`asleepSet` in `src/status/queries.js`) is passed to both, in all three readers
+(worker, in-thread and child). `computeStatus` and `finishedRuns` still read the list themselves when
+no set is passed, so other callers and the existing tests behave as before.
+
+Measured on 05/12/2026 on the #210 branch, Windows 11, Node 24.15.0, on the owner's Windows 11 PC,
+with `node scripts/bench-status-poll.mjs` (a made-up database, never the real one). The fixture is
+**1,425 threads** (the owner's count), 14,000 runs, 140,000 messages, each thread's `payload_json`
+padded to about 4 KB, and 40 threads asleep. The script times the old three-read poll and the new
+one-read poll back to back on the same connection, and the snooze read on its own; two readings per
+row. CPU is the process's own user plus system time, % of one core at a 1 s poll.
+
+| Fixture | Snooze read on its own | Poll, before (3 reads) | Poll, after (1 read) | Saving a poll |
+|---|---|---|---|---|
+| Same, no indexes | 79.4 / 79.4 ms | 403.3 / 410.2 ms | 243.4 / 249.8 ms | **about 160 ms** |
+| Same, with indexes | 1.85 / 1.87 ms | 28.9 / 32.1 ms | 26.1 / 26.6 ms | **about 3 ms** |
+
+- **Without indexes the saving is large: about 160 ms a poll, 40% of it.** The three snooze scans
+  cost about 240 ms of the 405; one costs about 79. That is a bigger effect than the issue expected,
+  because a snooze read here is not only the scan of every thread's `payload_json` but also the
+  correlated lookups of each thread's latest run and pending request, and without indexes those
+  lookups cost most of the 79 ms. The saving is close to two extra reads (2 × 79 = 158 ms), which is
+  what #210 removes.
+- **With the indexes T3 Code is likely to have, the saving is small: about 3 ms a poll (about 10%).**
+  A snooze read is then under 2 ms, so reading it three times wasted about 4 ms a poll. This is
+  probably the closer case: #177 found the 64 MB page cache and the Worker took a real poll from
+  about 88 ms to about 15 ms, and this fixture's read sits in that range.
+- The fixtures' absolute times are much larger than a real poll (#177: about 15 ms on the owner's
+  database with the page cache). Read the before and after columns against each other, not the
+  numbers on their own. The gain is real either way: at 1 s it is 0.3% of one core with indexes and
+  up to about 16% without.
+- The small default fixture (300 threads, small payloads, no snoozes) shows no measurable saving:
+  3.17 ms before, 3.09 ms after. There the snooze query returns no rows, so it was already cheap.
+
+The repository's default script output now prints the snooze-read count per poll too (3 before, 1
+after), and `test/snooze-once.test.js` asserts it is 1 for a poll.

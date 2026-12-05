@@ -10,7 +10,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { Worker } = require('node:worker_threads');
 const { StatusSource } = require('./status-source');
-const { computeStatus, finishedRuns, latestTitle, snoozeState } = require('./queries');
+const { asleepSet, computeStatus, finishedRuns, latestTitle, snoozeState } = require('./queries');
 const S = require('../shared/snooze');
 const { unpackedPath } = require('./unpacked');
 
@@ -243,10 +243,13 @@ class PollingStatusSource extends StatusSource {
       }
       const now = Date.now();
       // Snooze first (#111): an asleep thread is not a card or the live thread, and both reads
-      // filter it out; a wake makes its card come back.
-      this.publishSnooze(snoozeState(this.db, now), now);
-      const status = computeStatus(this.db, now);
-      const runs = finishedRuns(this.db, now);
+      // filter it out; a wake makes its card come back. Read once and pass the asleep set down, so
+      // one poll scans the snoozed list once (#210).
+      const snoozes = snoozeState(this.db, now);
+      this.publishSnooze(snoozes, now);
+      const asleep = asleepSet(snoozes);
+      const status = computeStatus(this.db, now, asleep);
+      const runs = finishedRuns(this.db, now, asleep);
       this.latestTitle = latestTitle(this.db) || this.latestTitle;
       this.lastError = '';
       this.setMode('live');
