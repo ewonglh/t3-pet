@@ -187,8 +187,10 @@ mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: i
 .dialog__error[hidden] { display: none; }
 .dialog__error { margin: 0 0 var(--space-2); font-size: var(--text-sm); color: var(--error-foreground); }
 .dialog__actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }
-.btn--destructive { background: var(--error); color: #fff; }
-.btn--destructive:hover { background: color-mix(in srgb, var(--error) 88%, black); }
+/* The destructive action (#209): a filled red with white text, from --error-fill, since the bare
+   --error is 3.81:1 with white in light and 3.53:1 in dark. Hover darkens the same fill. */
+.btn--destructive { background: var(--error-fill); color: #fff; }
+.btn--destructive:hover { background: color-mix(in srgb, var(--error-fill) 88%, black); }
 .btn:disabled { opacity: 0.6; cursor: default; }
 .pet-tile__name { font-size: var(--text-sm); font-weight: var(--weight-medium); }
 /* Where a pet comes from (#164): Petdex's mark for Petdex, OpenAI's logo for Codex, before its name. */
@@ -398,7 +400,10 @@ input[type="range"] { width: 200px; accent-color: var(--primary); }
 .browse-empty__clear:hover { text-decoration: underline; }
 .browse-empty__clear:focus-visible { box-shadow: var(--focus-ring); }
 .browse-empty__clear[hidden] { display: none; }
-.browse-fine { margin: 0; font-size: var(--text-xs); color: var(--muted-foreground); }
+/* The caption under the Petdex list (#209): licensing attribution, not decoration, so it takes the
+   same 12px step as every hint and note here instead of --text-xs (11px). --text-xs stays for the
+   small in-place labels (the kind column, the tile names, the radius tag), where it is not body text. */
+.browse-fine { margin: 0; font-size: var(--text-sm); color: var(--muted-foreground); }
 .browse-fine a { color: inherit; }
 @media (max-width: 760px) { .browse-body { flex-direction: column; } .browse-detail { width: auto; } }
 
