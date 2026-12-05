@@ -18,7 +18,7 @@ use super::source::{
 };
 
 /// A ticket request must not hang a stop for long.
-const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 /// A short socket read timeout is what lets the source notice a stop while no frames arrive.
 const READ_TIMEOUT: Duration = Duration::from_millis(200);
 

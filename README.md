@@ -175,6 +175,11 @@ a setting by name, and `/` jumps to the search field.
   hover radius for gaze.
 - **Cards:** how often to check T3 for finished runs (1 s, 5 s or 30 s), and whether the live card
   shows the agent's latest thought in place of the status word.
+- **Connection:** pair with T3 Code for live updates. Paste a pairing link from T3 Code's Sharing &
+  access > Network access, or a token from `t3 auth pairing create --token-live`. The pane shows
+  Not paired, Connecting, Connected or Failed, with Replace and Unpair once paired. Pairing is
+  optional: the database poller works without it, and the token is stored encrypted beside
+  `settings.json`, never in it.
 - **Keyboard:** the four card keys, rebindable in a capture field that refuses clashes; and the
   opt-in test commands that force a status, off by default because they are global shortcuts.
 - **About:** version, pet format, icon credits, and the updater.
@@ -215,6 +220,8 @@ the flags below never change what is saved.
 | `T3PET_TEST_KEYS` | `1` turns on the six `Control+Alt+0` to `5` shortcuts that force a status, without saving the setting. |
 | `T3PET_NO_UPDATE` | `1` turns the updater off for this run. |
 | `T3PET_PETDEX_DIR` | Reads pets from this folder instead of `~/.petdex/pets`; for tests, never saved. |
+| `T3PET_T3_TOKEN` | A pairing link or token to exchange for this run only, never saved. |
+| `T3PET_T3_URL` | T3 Code's HTTP base for the run, such as `http://127.0.0.1:3773`. |
 
 For one snapshot:
 
@@ -231,10 +238,10 @@ cargo run -p t3pet-app -- --snap target\snaps\about.png
   a card brings T3 Code forward but can leave it on the old thread. With one turned off, every card
   opens its thread (#55).
 - **Live data needs pairing.** The pet reads T3 Code's local database, `~/.t3/userdata/statev2.sqlite`,
-  on a short interval, read-only, and only runs `SELECT` queries. Reading T3 Code's server instead,
-  to push updates, settle threads from the pet or stop a run and send a follow-up, needs a one-time
-  pairing step, and those changes are blocked on it (#23, #25). Until then, dismissing a card is
-  local, and a thread is settled in T3 Code itself.
+  on a short interval, read-only, and only runs `SELECT` queries. Live updates from T3 Code's own
+  server need a one-time pairing in Settings > Connection; while it is not connected the database
+  poller is the source, and a connection failure never puts the pet in error. Stop and follow-up
+  from the pet, and settling a thread from the pet, still wait for the next milestone.
 - **Windows only, tested.** Everything was built and checked on Windows 11. macOS and Linux are
   untried. The active-window display option and opening a thread both lean on Windows behaviour.
 

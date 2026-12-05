@@ -9,14 +9,20 @@
 //! - [`source`]: the client, its transport trait and its backoff.
 //! - [`transport`]: the real blocking socket.
 //!
-//! Not here yet: the Settings Connection pane, the fallback source that picks live-or-polled, and
-//! the reply bar's `run.interrupt` / `message.dispatch` commands. They arrive in the next phases.
+//! Not here yet: the reply bar's `run.interrupt` / `message.dispatch` commands, which arrive in
+//! the next phase.
 
+mod exchange;
 mod frames;
 mod shell;
 mod source;
 mod transport;
 
+pub use exchange::{
+    ACCESS_TOKEN_TYPE, AccessToken, BOOTSTRAP_TOKEN_TYPE, EXCHANGE_PATH, ExchangeError,
+    ExchangeErrorKind, Exchanger, GRANT_TYPE, HttpExchanger, exchange_body, exchange_pairing_token,
+    read_access_token, refusal_reason, to_access_token,
+};
 pub use frames::{
     DISPATCH_COMMAND, Frame, PROTOCOL, RpcExit, SUBSCRIBE_SHELL, Ticket, ack_frame, eof_frame,
     interrupt_frame, ping_frame, pong_frame, read_ticket, request_frame, subscribe_shell_input,

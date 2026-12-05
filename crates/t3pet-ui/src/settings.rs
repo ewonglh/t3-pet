@@ -1,8 +1,7 @@
 //! The settings window, as `design/settings.html` draws it: a 240px sidebar with a search field and
-//! five panes, and a scrolling list of grouped rows. The view is pure; [`SettingsUi`] holds what the
-//! window shows and [`SettingsEvent`] carries every change back to the app, which owns the pet.
-//!
-//! The Connection pane is left out: there is no live WebSocket source in the Rust build yet.
+//! six panes, and a scrolling list of grouped rows. The view is pure; [`SettingsUi`] holds what the
+//! window shows and [`SettingsEvent`] carries every change back to the app, which owns the pet and
+//! the pairing.
 
 use rune::{
     Color, Cursor, Drag, El, Key, KeyEvent, Phase, Pixels, ScrollSpec, TextEdit, TextStyle, Tx,
@@ -71,15 +70,17 @@ pub enum Pane {
     General,
     Pets,
     Cards,
+    Connection,
     Keyboard,
     About,
 }
 
 impl Pane {
-    pub const ALL: [Pane; 5] = [
+    pub const ALL: [Pane; 6] = [
         Pane::General,
         Pane::Pets,
         Pane::Cards,
+        Pane::Connection,
         Pane::Keyboard,
         Pane::About,
     ];
@@ -89,6 +90,7 @@ impl Pane {
             Pane::General => "General",
             Pane::Pets => "Pets",
             Pane::Cards => "Cards",
+            Pane::Connection => "Connection",
             Pane::Keyboard => "Keyboard",
             Pane::About => "About",
         }
@@ -99,6 +101,7 @@ impl Pane {
             Pane::General => "general",
             Pane::Pets => "pets",
             Pane::Cards => "cards",
+            Pane::Connection => "connection",
             Pane::Keyboard => "keyboard",
             Pane::About => "about",
         }
@@ -109,6 +112,7 @@ impl Pane {
             Pane::General => &icons::SETTINGS,
             Pane::Pets => &icons::PAW_PRINT,
             Pane::Cards => &icons::LAYERS,
+            Pane::Connection => &icons::PLUG,
             Pane::Keyboard => &icons::KEYBOARD,
             Pane::About => &icons::INFO,
         }
@@ -278,6 +282,97 @@ impl BrowseState {
     }
 }
 
+/// The Connection pane's chip: the live socket's state, never the token.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ConnectionStatus {
+    #[default]
+    NotPaired,
+    Connecting,
+    Connected,
+    Failed,
+}
+
+impl ConnectionStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            ConnectionStatus::NotPaired => "Not paired",
+            ConnectionStatus::Connecting => "Connecting",
+            ConnectionStatus::Connected => "Connected",
+            ConnectionStatus::Failed => "Failed",
+        }
+    }
+}
+
+/// What the app pushes when the pairing or the socket changes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ConnectionView {
+    pub status: ConnectionStatus,
+    /// A test run's `T3PET_T3_TOKEN`: nothing is saved.
+    pub via_env: bool,
+    /// The last pairing failure, already safe to show: it never contains the token.
+    pub message: Option<String>,
+}
+
+/// The Connection pane's state. The field is app state only, never saved.
+pub struct ConnectionUi {
+    pub status: ConnectionStatus,
+    pub via_env: bool,
+    /// The secure input's model; it holds the pasted link or token only until a pair succeeds.
+    pub input: TextEdit,
+    pub busy: bool,
+    pub message: Option<String>,
+}
+
+impl Default for ConnectionUi {
+    fn default() -> Self {
+        Self {
+            status: ConnectionStatus::NotPaired,
+            via_env: false,
+            input: TextEdit::new(""),
+            busy: false,
+            message: None,
+        }
+    }
+}
+
+impl ConnectionUi {
+    pub fn paired(&self) -> bool {
+        !matches!(self.status, ConnectionStatus::NotPaired)
+    }
+
+    /// Takes the app's view without touching what is being typed.
+    pub fn set_view(&mut self, view: ConnectionView) {
+        self.status = view.status;
+        self.via_env = view.via_env;
+        self.message = view.message;
+    }
+
+    /// The hint under the chip, in the order the pane shows it: the run-only note, a failure,
+    /// then a short explanation of the chip.
+    pub fn hint(&self) -> String {
+        if self.via_env {
+            return "Paired for this run only. Nothing is saved.".to_owned();
+        }
+        if let Some(message) = &self.message {
+            return message.clone();
+        }
+        match self.status {
+            ConnectionStatus::NotPaired => {
+                "Paste a pairing link from T3 Code Settings > Sharing & access > Network access, or a token from t3 auth pairing create --token-live.".to_owned()
+            }
+            ConnectionStatus::Connecting => {
+                "Trying T3 Code. The database poller keeps working meanwhile.".to_owned()
+            }
+            ConnectionStatus::Connected => {
+                "Live updates from T3 Code. The database poller stays as the fallback.".to_owned()
+            }
+            ConnectionStatus::Failed => {
+                "Could not connect. Check T3 Code is running, then Retry.".to_owned()
+            }
+        }
+    }
+}
+
 /// The key row being captured.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyTarget {
@@ -347,6 +442,10 @@ pub enum SettingsEvent {
     CheckUpdate,
     DownloadUpdate,
     RestartUpdate,
+    /// The secure field's text: a pairing link or token to exchange.
+    PairToken(String),
+    Unpair,
+    Retry,
 }
 
 /// Everything the settings view shows.
@@ -372,6 +471,8 @@ pub struct SettingsUi {
     pub confirm_remove: Option<PetTile>,
     pub remove_error: Option<String>,
     pub login_note: Option<String>,
+    /// Settings > Connection: the chip, the secure field and the last failure.
+    pub connection: ConnectionUi,
     /// A row opened from the search results, outlined until another search or pane pick.
     pub highlight: Option<&'static str>,
     /// The updater's state as the app last pushed it, and whether this copy may check at all.
@@ -416,6 +517,7 @@ impl SettingsUi {
             confirm_remove: None,
             remove_error: None,
             login_note: None,
+            connection: ConnectionUi::default(),
             highlight: None,
             update: UpdateState::initial(),
             update_enabled: false,
@@ -519,6 +621,23 @@ impl SettingsUi {
                 changed = set(&mut self.settings.reduce_motion, *on)
             }
             SettingsEvent::SetTestKeys(on) => changed = set(&mut self.settings.test_keys, *on),
+            SettingsEvent::PairToken(_) => {
+                self.connection.busy = true;
+                self.connection.message = None;
+                self.connection.status = ConnectionStatus::Connecting;
+            }
+            SettingsEvent::Unpair => {
+                self.connection.input.replace_text(String::new());
+                self.connection.busy = false;
+                self.connection.message = None;
+                self.connection.status = ConnectionStatus::NotPaired;
+                self.connection.via_env = false;
+            }
+            SettingsEvent::Retry => {
+                self.connection.busy = true;
+                self.connection.message = None;
+                self.connection.status = ConnectionStatus::Connecting;
+            }
             SettingsEvent::SetPetTab(tab) => self.pet_tab = *tab,
             SettingsEvent::BrowseChanged => {
                 self.browse.query = self.browse.query_edit.text.clone();
@@ -728,6 +847,7 @@ pub const ROW_PAUSE: &str = "row-pets-pause";
 pub const ROW_RADIUS: &str = "row-pets-radius";
 pub const ROW_POLL: &str = "row-cards-poll";
 pub const ROW_THOUGHT: &str = "row-cards-thought";
+pub const ROW_CONNECTION: &str = "row-connection-status";
 pub const ROW_KEY_PREV: &str = "row-keyboard-prev";
 pub const ROW_KEY_NEXT: &str = "row-keyboard-next";
 pub const ROW_KEY_OPEN: &str = "row-keyboard-open";
@@ -792,6 +912,12 @@ pub const ROWS: &[RowInfo] = &[
     info!(
         ROW_THOUGHT,
         Cards, "Show agent's latest thought", "Show the latest line in place of the status word."
+    ),
+    info!(
+        ROW_CONNECTION,
+        Connection,
+        "Connection",
+        "Live updates from T3 Code, once a pairing link or token is pasted. Pairing is optional; the database poller works without it."
     ),
     info!(
         ROW_KEY_PREV,
@@ -977,8 +1103,8 @@ pub fn accelerator_from_key_event(event: &KeyEvent) -> Option<String> {
 type Sink<S> = fn(&mut S, SettingsEvent);
 
 /// The whole settings window. `width` and `height` are the content size in points, so the Browse
-/// tab can fill whatever the reader resized it to. `edit_search` and `edit_browse` are the lenses
-/// from the app's state to the two text fields' models.
+/// tab can fill whatever the reader resized it to. `edit_search`, `edit_browse` and
+/// `edit_connection` are the lenses from the app's state to the text fields' models.
 pub fn view<S: 'static>(
     s: &SettingsUi,
     width: f32,
@@ -986,6 +1112,7 @@ pub fn view<S: 'static>(
     on: Sink<S>,
     edit_search: fn(&mut S) -> &mut TextEdit,
     edit_browse: fn(&mut S) -> &mut TextEdit,
+    edit_connection: fn(&mut S) -> &mut TextEdit,
 ) -> El {
     let t = &s.theme;
     let mut root = row()
@@ -994,7 +1121,7 @@ pub fn view<S: 'static>(
         .h_full()
         .fill(t.background)
         .child(sidebar(s, on, edit_search))
-        .child(panes(s, width, height, on, edit_browse));
+        .child(panes(s, width, height, on, edit_browse, edit_connection));
     if s.confirm_remove.is_some() {
         root = root.child(remove_dialog(s, on));
     }
@@ -1018,7 +1145,13 @@ fn sidebar<S: 'static>(s: &SettingsUi, on: Sink<S>, edit: fn(&mut S) -> &mut Tex
         side.child(search_results(s, on))
     } else {
         let mut list = col().key("settings-nav").gap(4.0);
-        for pane in [Pane::General, Pane::Pets, Pane::Cards, Pane::Keyboard] {
+        for pane in [
+            Pane::General,
+            Pane::Pets,
+            Pane::Cards,
+            Pane::Connection,
+            Pane::Keyboard,
+        ] {
             list = list.child(nav_item(t, pane, s.pane == pane, on));
         }
         side.child(list).child(el().grow(1.0)).child(nav_item(
@@ -1176,11 +1309,13 @@ fn panes<S: 'static>(
     height: f32,
     on: Sink<S>,
     edit_browse: fn(&mut S) -> &mut TextEdit,
+    edit_connection: fn(&mut S) -> &mut TextEdit,
 ) -> El {
     let content = match s.pane {
         Pane::General => general(s, on),
         Pane::Pets => pets(s, width, height, on, edit_browse),
         Pane::Cards => cards(s, on),
+        Pane::Connection => connection(s, on, edit_connection),
         Pane::Keyboard => keyboard(s, on),
         Pane::About => about(s, on),
     };
@@ -2195,6 +2330,166 @@ fn poll_label(ms: u32) -> &'static str {
     }
 }
 
+// ---- Connection ---------------------------------------------------------------------------
+
+fn connection<S: 'static>(s: &SettingsUi, on: Sink<S>, edit: fn(&mut S) -> &mut TextEdit) -> El {
+    let t = &s.theme;
+    let c = &s.connection;
+    let hint = c.hint();
+    let chip = connection_chip(t, c);
+    let status = row_with_hint(s, ROW_CONNECTION, Some(&hint), Some(chip));
+
+    let paired = c.paired();
+    let busy = c.busy;
+    let field = text_input(&c.input, BODY)
+        .key("settings-connection-input")
+        .single_line()
+        .secure()
+        .label("Pairing link or token")
+        .placeholder("Paste a pairing link or token", t.muted_foreground)
+        .caret(t.foreground, t.primary.alpha(0.22))
+        .grow(1.0)
+        .min_w(0.0)
+        .on_edit(edit_access(edit));
+    let raw = c.input.text.clone();
+    let pair_label = if paired { "Replace" } else { "Pair" };
+    let mut pair = el()
+        .key("settings-connection-pair")
+        .h(30.0)
+        .px(12.0)
+        .center()
+        .radius(6.0)
+        .role("button")
+        .label(pair_label)
+        .fill(t.primary)
+        .child(text(pair_label).font(VALUE).color(Color::WHITE));
+    if !busy {
+        pair = pair.on_press_tx::<S>(move |state, tx| {
+            on(state, SettingsEvent::PairToken(raw.clone()));
+            tx.instant();
+        });
+    } else {
+        pair = pair.disabled(true).opacity(0.5);
+    }
+
+    let mut buttons = row().gap(6.0).center_y().child(pair);
+    if paired {
+        let mut unpair = el()
+            .key("settings-connection-unpair")
+            .h(30.0)
+            .px(12.0)
+            .center()
+            .radius(6.0)
+            .role("button")
+            .label("Unpair")
+            .fill(t.control_surface)
+            .hover_fill(t.control_surface_hover)
+            .child(text("Unpair").font(VALUE).color(t.foreground));
+        if busy {
+            unpair = unpair.disabled(true).opacity(0.5);
+        } else {
+            unpair = unpair.on_press_tx::<S>(move |state, tx| {
+                on(state, SettingsEvent::Unpair);
+                tx.instant();
+            });
+        }
+        buttons = buttons.child(unpair);
+        if c.status != ConnectionStatus::Connected {
+            let mut retry = el()
+                .key("settings-connection-retry")
+                .h(30.0)
+                .px(12.0)
+                .center()
+                .radius(6.0)
+                .role("button")
+                .label("Retry")
+                .fill(t.control_surface)
+                .hover_fill(t.control_surface_hover)
+                .child(text("Retry").font(VALUE).color(t.foreground));
+            if busy {
+                retry = retry.disabled(true).opacity(0.5);
+            } else {
+                retry = retry.on_press_tx::<S>(move |state, tx| {
+                    on(state, SettingsEvent::Retry);
+                    tx.instant();
+                });
+            }
+            buttons = buttons.child(retry);
+        }
+    }
+
+    let input_row = col()
+        .key("settings-connection-form")
+        .w_full()
+        .px(16.0)
+        .py(12.0)
+        .gap(8.0)
+        .child(
+            text("Pairing link or token".to_owned())
+                .font(LABEL)
+                .color(t.foreground),
+        )
+        .child(
+            text("The token is stored encrypted beside settings.json, never in it, and never shown again.".to_owned())
+                .font(HINT)
+                .color(t.muted_foreground)
+                .max_w(560.0)
+                .wrap(),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(
+                    row()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .h(SETTINGS_NAV)
+                        .px(8.0)
+                        .radius(6.0)
+                        .fill(t.control_surface)
+                        .child(field),
+                )
+                .child(buttons),
+        );
+
+    section(
+        t,
+        Pane::Connection.label(),
+        vec![group(t, vec![status]), group(t, vec![input_row])],
+    )
+}
+
+fn connection_chip(t: &ThemeTokens, c: &ConnectionUi) -> El {
+    let (glyph, colour, fill) = match c.status {
+        ConnectionStatus::Connected => (
+            &icons::CHECK_CIRCLE,
+            t.success_foreground,
+            t.success.alpha(0.14),
+        ),
+        ConnectionStatus::Connecting => (&icons::LOADER, t.primary, t.primary.alpha(0.12)),
+        ConnectionStatus::Failed => (
+            &icons::ALERT_CIRCLE,
+            t.error_foreground,
+            t.error.alpha(0.14),
+        ),
+        ConnectionStatus::NotPaired => (&icons::PLUG, t.muted_foreground, t.control_surface),
+    };
+    row()
+        .key("settings-connection-status")
+        .h(24.0)
+        .px(8.0)
+        .gap(6.0)
+        .center_y()
+        .radius(RADIUS_PILL)
+        .role("status")
+        .label(format!("Connection: {}", c.status.label()))
+        .fill(fill)
+        .child(icon(glyph, 13.0).color(colour))
+        .child(text(c.status.label().to_owned()).font(VALUE).color(colour))
+}
+
 // ---- Keyboard -----------------------------------------------------------------------------
 
 fn keyboard<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
@@ -2827,10 +3122,14 @@ pub fn demo_state(scene: &str, theme: ResolvedTheme) -> SettingsUi {
     ui.pane = match scene {
         "settings-pets" | "settings-browse" | "settings-browse-list" => Pane::Pets,
         "settings-cards" => Pane::Cards,
+        "settings-connection" => Pane::Connection,
         "settings-keyboard" => Pane::Keyboard,
         "settings-about" => Pane::About,
         _ => Pane::General,
     };
+    if scene == "settings-connection" {
+        ui.connection.status = ConnectionStatus::Connected;
+    }
     if scene.starts_with("settings-browse") {
         ui.pet_tab = PetTab::Browse;
         ui.browse.layout = if scene == "settings-browse-list" {
@@ -2921,6 +3220,7 @@ mod tests {
             |_: &mut Demo, _| {},
             |s: &mut Demo| &mut s.ui.query_edit,
             |s: &mut Demo| &mut s.ui.browse.query_edit,
+            |s: &mut Demo| &mut s.ui.connection.input,
         )
     }
 
@@ -3109,6 +3409,11 @@ mod tests {
             ("settings-browse", Pane::Pets, "settings-browse-boba"),
             ("settings-browse-list", Pane::Pets, "settings-browse-boba"),
             ("settings-cards", Pane::Cards, ROW_POLL),
+            (
+                "settings-connection",
+                Pane::Connection,
+                "settings-connection-input",
+            ),
             (
                 "settings-keyboard",
                 Pane::Keyboard,
@@ -3387,5 +3692,96 @@ mod tests {
         assert!(rt.find(ROW_FOLLOW).is_some());
         assert!(rt.find("settings-slider-size").is_some());
         assert!(rt.find("settings-slider-radius").is_some());
+    }
+
+    #[test]
+    fn connection_status_labels_and_the_secure_field() {
+        let labels = [
+            (ConnectionStatus::NotPaired, "Not paired"),
+            (ConnectionStatus::Connecting, "Connecting"),
+            (ConnectionStatus::Connected, "Connected"),
+            (ConnectionStatus::Failed, "Failed"),
+        ];
+        for (status, label) in labels {
+            assert_eq!(status.label(), label);
+            let mut ui = demo_state("settings-connection", ResolvedTheme::Dark);
+            ui.connection.status = status;
+            ui.connection.input.replace_text("secret-pairing-token");
+            let mut rt = Runtime::new(Demo { ui }, demo_view, SETTINGS_SIZE, Env::new(true, 1.0));
+            rt.frame(0.0);
+            assert!(rt.find("settings-connection-status").is_some());
+            let input_path = rt
+                .elements()
+                .into_iter()
+                .find(|element| element.key.as_deref() == Some("settings-connection-input"))
+                .map(|element| element.path)
+                .expect("the secure field");
+            assert!(rt.element_is_secure(&input_path), "the field is secure");
+            let listed = format!("{:?}", rt.elements());
+            assert!(
+                !listed.contains("secret-pairing-token"),
+                "the secure field's text never reaches the element tree"
+            );
+            let chip = rt
+                .elements()
+                .into_iter()
+                .find(|element| element.key.as_deref() == Some("settings-connection-status"))
+                .expect("the status chip");
+            assert!(
+                chip.label
+                    .as_deref()
+                    .is_some_and(|label| label.contains(status.label())),
+                "{:?}",
+                chip.label
+            );
+        }
+    }
+
+    #[test]
+    fn the_connection_events_are_app_state_only_and_never_saved() {
+        let mut ui = SettingsUi::new(Settings::default(), true);
+        let before = ui.settings.clone();
+        ui.connection
+            .input
+            .replace_text("http://host:3773/pair#token=not-saved");
+        assert!(!ui.apply(&SettingsEvent::PairToken(
+            "http://host:3773/pair#token=not-saved".to_owned()
+        )));
+        assert!(ui.connection.busy);
+        assert_eq!(ui.connection.status, ConnectionStatus::Connecting);
+        assert_eq!(ui.settings, before, "pairing never touches settings");
+        assert!(!ui.settings.to_json().to_string().contains("not-saved"));
+
+        assert!(!ui.apply(&SettingsEvent::Retry));
+        assert!(ui.connection.busy);
+        assert!(!ui.apply(&SettingsEvent::Unpair));
+        assert_eq!(ui.connection.status, ConnectionStatus::NotPaired);
+        assert!(ui.connection.input.text.is_empty());
+        assert_eq!(ui.settings, before);
+    }
+
+    #[test]
+    fn the_connection_pane_replaces_or_unpairs_and_says_when_a_run_is_temporary() {
+        let mut ui = demo_state("settings-connection", ResolvedTheme::Dark);
+        ui.connection.status = ConnectionStatus::Connected;
+        let mut rt = Runtime::new(Demo { ui }, demo_view, SETTINGS_SIZE, Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("settings-connection-pair").is_some());
+        assert!(rt.find("settings-connection-unpair").is_some());
+        assert!(
+            rt.find("settings-connection-retry").is_none(),
+            "a connected socket needs no retry"
+        );
+
+        let mut ui = demo_state("settings-connection", ResolvedTheme::Dark);
+        ui.connection.status = ConnectionStatus::Failed;
+        ui.connection.via_env = true;
+        assert_eq!(
+            ui.connection.hint(),
+            "Paired for this run only. Nothing is saved."
+        );
+        let mut rt = Runtime::new(Demo { ui }, demo_view, SETTINGS_SIZE, Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("settings-connection-retry").is_some());
     }
 }

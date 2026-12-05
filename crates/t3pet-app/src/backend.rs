@@ -10,10 +10,13 @@ use std::time::{Duration, Instant};
 use rune::AppHandle;
 use rune::OverlayHandle;
 use t3pet_platform::{MonitorInfo, TrayCommand, TrayHandle, TrayState, cursor_pos, monitors};
-use t3pet_status::SqliteStatusPoller;
+use t3pet_status::Pairing;
+use t3pet_ui::settings::ConnectionView;
 
 use crate::Host;
+use crate::live_service::LiveService;
 use crate::pet::{Pet, now_ms};
+use crate::settings_window::SettingsWindow;
 
 /// What the overlay's key scopes ask the shortcut thread to bind or release.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,6 +33,12 @@ pub enum BackendIn {
     TrayState(Box<TrayState>),
     /// A new poll interval from the settings window.
     Poll(u64),
+    /// An exchanged pairing from a test run's environment, never saved.
+    EnvPairing(Result<Pairing, String>),
+    /// An exchanged pairing already saved by the settings window.
+    Pairing(Result<Pairing, String>),
+    Unpair,
+    Retry,
     Stop,
 }
 
@@ -55,24 +64,30 @@ pub fn spawn_tray_relay(rx: Receiver<TrayCommand>, tx: Sender<BackendIn>) -> Joi
         .expect("to start the tray relay thread")
 }
 
-/// Owns the tray and the status poller, and feeds both into the overlay.
+/// Owns the tray and the status sources, and feeds both into the overlay and the settings window.
 pub fn spawn_backend(
     overlay: OverlayHandle<Pet>,
     mut tray: Option<TrayHandle>,
     initial: TrayState,
-    db_path: std::path::PathBuf,
-    poll_ms: u64,
+    mut service: LiveService,
     rx: Receiver<BackendIn>,
+    settings: AppHandle<SettingsWindow>,
 ) -> JoinHandle<()> {
     thread::Builder::new()
         .name("t3pet-backend".to_owned())
         .spawn(move || {
-            let mut poller = SqliteStatusPoller::start(db_path, poll_ms);
             let mut drawn = initial;
+            let mut published: Option<ConnectionView> = None;
             loop {
-                for event in poller.drain() {
+                for event in service.drain() {
                     let overlay = overlay.clone();
                     overlay.update(move |pet, _| pet.on_status(event));
+                }
+                let view = service.view();
+                if published.as_ref() != Some(&view) {
+                    published = Some(view.clone());
+                    let settings = settings.clone();
+                    settings.update(move |window, _| window.set_connection(view));
                 }
                 match rx.recv_timeout(Duration::from_millis(100)) {
                     Ok(BackendIn::TrayCommand(command)) => {
@@ -87,13 +102,23 @@ pub fn spawn_backend(
                             }
                         }
                     }
-                    Ok(BackendIn::Poll(ms)) => poller.set_poll_ms(ms),
+                    Ok(BackendIn::Poll(ms)) => service.set_poll_ms(ms),
+                    Ok(BackendIn::EnvPairing(Ok(pairing))) => {
+                        service.apply_pairing(Some(pairing), true)
+                    }
+                    Ok(BackendIn::EnvPairing(Err(message))) => service.set_message(message),
+                    Ok(BackendIn::Pairing(Ok(pairing))) => {
+                        service.apply_pairing(Some(pairing), false)
+                    }
+                    Ok(BackendIn::Pairing(Err(message))) => service.set_message(message),
+                    Ok(BackendIn::Unpair) => service.apply_pairing(None, false),
+                    Ok(BackendIn::Retry) => service.retry(),
                     Ok(BackendIn::Stop) => break,
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             }
-            poller.stop();
+            service.stop();
             drop(tray.take());
         })
         .expect("to start the backend thread")

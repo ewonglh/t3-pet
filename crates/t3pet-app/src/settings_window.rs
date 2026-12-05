@@ -3,6 +3,7 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
 
 use rune::{AppHandle, Cx, El, Key, KeyEvent, OverlayHandle, Pixels, Tx};
 use t3pet_core::pet_model::{self, ListedPet};
@@ -10,11 +11,14 @@ use t3pet_core::settings::{self, Settings};
 use t3pet_core::shell::UpdateState;
 use t3pet_petdex::catalogue::{self as petdex, CataloguePet};
 use t3pet_petdex::thumbnails::{self, Thumbnail};
-use t3pet_platform::open_url;
+use t3pet_platform::{DpapiCipher, open_url};
+use t3pet_status::{HttpExchanger, Pairing, PairingError, PairingStore, pair_with};
 use t3pet_ui::settings::{
-    self as ui, PetSource, PetTab, PetTile, SEARCH_KEY, SettingsEvent, SettingsSnapshot, SettingsUi,
+    self as ui, ConnectionStatus, ConnectionView, PetSource, PetTab, PetTile, SEARCH_KEY,
+    SettingsEvent, SettingsSnapshot, SettingsUi,
 };
 
+use crate::backend::BackendIn;
 use crate::pet::Pet;
 use crate::update;
 
@@ -26,6 +30,10 @@ pub struct SettingsWindow {
     overlay: OverlayHandle<Pet>,
     settings_path: PathBuf,
     me: AppHandle<SettingsWindow>,
+    /// Where pairing commands go: the backend thread owns the live source and rebuilds it.
+    backend: Sender<BackendIn>,
+    /// T3 Code's HTTP base for a bare token.
+    base_url: String,
     /// Slugs waiting for a thumbnail, and how many downloads are in flight.
     thumb_queue: VecDeque<String>,
     thumb_active: usize,
@@ -35,27 +43,116 @@ pub struct SettingsWindow {
 }
 
 impl SettingsWindow {
+    #[allow(clippy::too_many_arguments)] // one window's fixed collaborators
     pub fn new(
         settings: Settings,
         system_dark: bool,
         overlay: OverlayHandle<Pet>,
         settings_path: PathBuf,
         me: AppHandle<SettingsWindow>,
+        connection: ConnectionView,
+        backend: Sender<BackendIn>,
+        base_url: String,
     ) -> Self {
         let thumbs_dir = settings_path.parent().map_or_else(
             || PathBuf::from("petdex-thumbs"),
             |dir| dir.join("petdex-thumbs"),
         );
+        let mut ui = SettingsUi::new(settings, system_dark);
+        ui.connection.set_view(connection);
         Self {
-            ui: SettingsUi::new(settings, system_dark),
+            ui,
             overlay,
             settings_path,
             me,
+            backend,
+            base_url,
             thumb_queue: VecDeque::new(),
             thumb_active: 0,
             thumb_tried: HashSet::new(),
             thumbs_dir,
         }
+    }
+
+    /// The backend's view of the pairing: the chip, the run-only note and a failure message.
+    pub fn set_connection(&mut self, view: ConnectionView) {
+        self.ui.connection.busy = view.status == ConnectionStatus::Connecting;
+        self.ui.connection.set_view(view);
+    }
+
+    fn data_dir(&self) -> PathBuf {
+        self.settings_path
+            .parent()
+            .map_or_else(|| PathBuf::from("t3-pet"), Path::to_path_buf)
+    }
+
+    /// Exchanges what was pasted off the UI thread, saves the access token encrypted, then hands
+    /// the pairing to the backend, which rebuilds the live source. The pasted value never reaches
+    /// the element tree: the field is secure.
+    fn pair(&mut self, raw: String) {
+        if self.ui.connection.busy {
+            return;
+        }
+        self.ui.apply(&SettingsEvent::PairToken(raw.clone()));
+        let dir = self.data_dir();
+        let base = self.base_url.clone();
+        let backend = self.backend.clone();
+        let me = self.me.clone();
+        let spawned = rune::task::spawn("t3pet pair", move || {
+            let store = PairingStore::in_dir(&dir, DpapiCipher, &base);
+            let result = pair_with(&HttpExchanger, &base, &raw).and_then(|pairing| {
+                if store.save(&pairing) {
+                    Ok(pairing)
+                } else {
+                    Err(PairingError::save())
+                }
+            });
+            match &result {
+                Ok(pairing) => {
+                    let _ = backend.send(BackendIn::Pairing(Ok(pairing.clone())));
+                }
+                Err(error) => {
+                    let _ = backend.send(BackendIn::Pairing(Err(error.message.clone())));
+                }
+            }
+            me.update(move |window, _| window.finish_pair(result));
+        });
+        if spawned.is_err() {
+            self.ui.connection.busy = false;
+            self.ui.connection.message = Some("Could not start the pairing.".to_owned());
+        }
+    }
+
+    fn finish_pair(&mut self, result: Result<Pairing, PairingError>) {
+        match result {
+            Ok(_) => {
+                self.ui.connection.input.replace_text(String::new());
+                self.ui.connection.message = None;
+            }
+            Err(error) => {
+                self.ui.connection.busy = false;
+                self.ui.connection.message = Some(error.message);
+            }
+        }
+    }
+
+    /// Forgets the pairing and goes back to the database poller alone. A test run's in-memory
+    /// pairing is dropped without touching any saved file.
+    fn unpair(&mut self) {
+        let via_env = self.ui.connection.via_env;
+        if !via_env {
+            let store = PairingStore::in_dir(self.data_dir(), DpapiCipher, &self.base_url);
+            if !store.remove() {
+                eprintln!("t3-pet: could not remove the saved pairing");
+            }
+        }
+        let _ = self.backend.send(BackendIn::Unpair);
+        self.ui.apply(&SettingsEvent::Unpair);
+    }
+
+    fn retry(&mut self) {
+        let _ = self.backend.send(BackendIn::Retry);
+        self.ui.apply(&SettingsEvent::Retry);
     }
 
     /// The app's copy of the settings and folders, pushed when the window opens and after every
@@ -108,6 +205,9 @@ impl SettingsWindow {
             }
             SettingsEvent::InstallPet(slug) => self.install(slug),
             SettingsEvent::ThumbsVisible(slugs) => self.thumbs_visible(slugs),
+            SettingsEvent::PairToken(raw) => self.pair(raw.clone()),
+            SettingsEvent::Unpair => self.unpair(),
+            SettingsEvent::Retry => self.retry(),
             SettingsEvent::OpenPetdex(slug) => {
                 if let Some(url) = petdex::pet_page_url(slug)
                     && let Err(error) = open_url(&url)
@@ -392,6 +492,7 @@ pub fn view(s: &SettingsWindow, cx: &mut Cx<SettingsWindow>) -> El {
         SettingsWindow::on_event,
         |window: &mut SettingsWindow| &mut window.ui.query_edit,
         |window: &mut SettingsWindow| &mut window.ui.browse.query_edit,
+        |window: &mut SettingsWindow| &mut window.ui.connection.input,
     )
 }
 

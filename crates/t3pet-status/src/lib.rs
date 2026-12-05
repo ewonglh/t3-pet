@@ -18,13 +18,21 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OpenFlags};
 
 mod environment;
+mod fallback;
 pub mod live;
+mod pairing;
 mod poller;
 mod queries;
 pub mod token;
 
 pub use environment::{environment_id_path, read_environment_id, read_environment_id_from};
-pub use live::{LiveConfig, LiveStatusSource, WebSocketTransport};
+pub use fallback::{
+    FallbackStatusSource, LiveInfo, LivePhase, RunDeduper, prefer_live, with_thought,
+};
+pub use live::{HttpExchanger, LiveConfig, LiveStatusSource, WebSocketTransport};
+pub use pairing::{
+    Pairing, PairingError, PairingStore, pair_error, pair_with, server_from_input, token_from_input,
+};
 pub use poller::{SourceMode, SqliteStatusPoller, StatusEvent};
 pub use queries::{ActivityStatus, LOOKBACK_MS, Queries, RECENT_MS};
 pub use token::{Cipher, TOKEN_FILE, TokenStore};

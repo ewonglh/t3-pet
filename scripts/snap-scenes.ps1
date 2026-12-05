@@ -15,7 +15,7 @@ New-Item -ItemType Directory -Force -Path $snaps | Out-Null
 $scenes = @(
     'idle', 'working', 'waiting', 'expanded-stack', 'context-menu',
     'settings-general', 'settings-pets', 'settings-browse', 'settings-browse-list',
-    'settings-cards', 'settings-keyboard', 'settings-about'
+    'settings-cards', 'settings-connection', 'settings-keyboard', 'settings-about'
 )
 $themes = @('dark', 'light')
 

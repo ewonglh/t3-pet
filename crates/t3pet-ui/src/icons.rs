@@ -187,6 +187,14 @@ lucide!(
     r#"<rect width="20" height="16" x="2" y="4" rx="2"/>"#,
 );
 lucide!(
+    PLUG,
+    "plug",
+    r#"<path d="M12 22v-5"/>"#,
+    r#"<path d="M9 8V2"/>"#,
+    r#"<path d="M15 8V2"/>"#,
+    r#"<path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>"#,
+);
+lucide!(
     INFO,
     "info",
     r#"<circle cx="12" cy="12" r="10"/>"#,

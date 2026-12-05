@@ -10,8 +10,8 @@
 //! `T3PET_SCENE` picks the scene and `T3PET_THEME` picks `dark` (default) or `light`. Overlay
 //! scenes: `idle`, `working`, `waiting`, `expanded-stack`, `context-menu`. Settings scenes:
 //! `settings-general`, `settings-pets`, `settings-browse` (gallery), `settings-browse-list`,
-//! `settings-cards`, `settings-keyboard`, `settings-about`. `scripts/snap-scenes.ps1` renders
-//! every scene in both themes.
+//! `settings-cards`, `settings-connection`, `settings-keyboard`, `settings-about`.
+//! `scripts/snap-scenes.ps1` renders every scene in both themes.
 //!
 //! `T3PET_OPEN_SETTINGS=1` opens the settings window at start-up, for checking it without the tray.
 
@@ -21,6 +21,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod backend;
+mod live_service;
 mod pet;
 mod settings_window;
 mod update;
@@ -43,14 +44,17 @@ use t3pet_core::cards::{CAP, CardStore};
 use t3pet_core::pet_model::{list_pets, pet_roots};
 use t3pet_core::settings::{self, ResolvedTheme};
 use t3pet_platform::{
-    SingleInstance, TrayHandle, cursor_pos, monitors, set_app_user_model_id,
+    DpapiCipher, SingleInstance, TrayHandle, cursor_pos, monitors, set_app_user_model_id,
     system_uses_dark_theme, tray_icon_from_sheet,
 };
-use t3pet_status::{default_state_db, read_environment_id};
+use t3pet_status::{
+    HttpExchanger, LiveConfig, PairingStore, default_state_db, pair_with, read_environment_id,
+};
 use t3pet_ui::overlay::{self, OverlayEvent, OverlayViewState, compute_overlay_box};
 use t3pet_ui::settings::{SETTINGS_SIZE, SettingsEvent, SettingsUi};
 
 use backend::{BackendIn, KeyMsg};
+use live_service::LiveService;
 use pet::{Pet, apply_fps, load_chosen, work_area_placement};
 use settings_window::SettingsWindow;
 
@@ -181,6 +185,10 @@ fn snap_view(snap: &Snap, _: &mut Cx<Snap>) -> El {
                 SnapKind::Settings(ui) => &mut ui.browse.query_edit,
                 SnapKind::Overlay(_) => unreachable!("a settings view has settings state"),
             },
+            |snap: &mut Snap| match &mut snap.kind {
+                SnapKind::Settings(ui) => &mut ui.connection.input,
+                SnapKind::Overlay(_) => unreachable!("a settings view has settings state"),
+            },
         ),
     }
 }
@@ -269,6 +277,50 @@ fn windowed() {
     let env_id = read_environment_id();
 
     let (backend_tx, backend_rx) = mpsc::channel::<BackendIn>();
+    let base_url = LiveConfig::from_env().base_url;
+    let env_raw = std::env::var("T3PET_T3_TOKEN")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    let saved = if env_raw.is_some() {
+        // A test run's token wins and is never saved; do not read a stored pairing either.
+        None
+    } else {
+        PairingStore::in_dir(&data_dir, DpapiCipher, &base_url).load()
+    };
+    let mut live_service = LiveService::new(
+        default_state_db(),
+        settings.poll_ms as u64,
+        base_url.clone(),
+        saved,
+        env_raw.is_some(),
+    );
+    let initial_connection = live_service.view();
+    if let Some(raw) = env_raw {
+        // Exchanging a test run's token can take seconds: do it off the backend and UI threads,
+        // and keep it in memory only.
+        let target = {
+            let from_link = t3pet_status::server_from_input(&raw);
+            if from_link.is_empty() {
+                base_url.clone()
+            } else {
+                from_link
+            }
+        };
+        let tx = backend_tx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("t3pet-env-pair".to_owned())
+            .spawn(move || {
+                let outcome = match pair_with(&HttpExchanger, &target, &raw) {
+                    Ok(pairing) => Ok(pairing),
+                    Err(error) => Err(error.message),
+                };
+                let _ = tx.send(BackendIn::EnvPairing(outcome));
+            });
+        if spawned.is_err() {
+            live_service.set_message("Could not start the pairing.");
+        }
+    }
     let (key_tx, key_rx) = mpsc::channel::<KeyMsg>();
     let (tick_tx, tick_rx) = mpsc::sync_channel::<()>(1);
     let phase = Arc::new(AtomicU8::new(1));
@@ -337,6 +389,9 @@ fn windowed() {
     let init_overlay = overlay.clone();
     let init_path = settings_path.clone();
     let init_settings = settings.clone();
+    let init_connection = initial_connection.clone();
+    let init_backend = backend_tx.clone();
+    let init_base_url = base_url.clone();
     let system_dark = system_uses_dark_theme();
     let update_off = update::off_message();
     let update_enabled = update_off.is_none();
@@ -348,6 +403,9 @@ fn windowed() {
             init_overlay.clone(),
             init_path.clone(),
             init_window.clone(),
+            init_connection.clone(),
+            init_backend.clone(),
+            init_base_url.clone(),
         );
         window.set_update(update_enabled, update_off.clone());
         window
@@ -394,9 +452,9 @@ fn windowed() {
         overlay.clone(),
         tray,
         initial_tray,
-        default_state_db(),
-        settings.poll_ms as u64,
+        live_service,
         backend_rx,
+        settings_handle,
     );
     let keys = backend::spawn_keys(host_handle, key_rx);
     let cursor = backend::spawn_cursor(
