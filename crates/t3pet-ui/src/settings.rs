@@ -358,7 +358,7 @@ impl ConnectionUi {
         }
         match self.status {
             ConnectionStatus::NotPaired => {
-                "Paste a pairing link from T3 Code Settings > Sharing & access > Network access, or a token from t3 auth pairing create --token-live.".to_owned()
+                "Run t3 auth session issue --token-only --ttl 30d --scope orchestration:read --scope orchestration:operate, then paste the token. T3 0.1.14 and later refuse the older /pair links.".to_owned()
             }
             ConnectionStatus::Connecting => {
                 "Trying T3 Code. The database poller keeps working meanwhile.".to_owned()
@@ -442,7 +442,7 @@ pub enum SettingsEvent {
     CheckUpdate,
     DownloadUpdate,
     RestartUpdate,
-    /// The secure field's text: a pairing link or token to exchange.
+    /// The secure field's text: a bearer session token, or an older pairing link.
     PairToken(String),
     Unpair,
     Retry,
@@ -917,7 +917,7 @@ pub const ROWS: &[RowInfo] = &[
         ROW_CONNECTION,
         Connection,
         "Connection",
-        "Live updates from T3 Code, once a pairing link or token is pasted. Pairing is optional; the database poller works without it."
+        "Live updates from T3 Code, once a bearer session token is pasted. Pairing is optional; the database poller works without it."
     ),
     info!(
         ROW_KEY_PREV,
@@ -2345,8 +2345,8 @@ fn connection<S: 'static>(s: &SettingsUi, on: Sink<S>, edit: fn(&mut S) -> &mut 
         .key("settings-connection-input")
         .single_line()
         .secure()
-        .label("Pairing link or token")
-        .placeholder("Paste a pairing link or token", t.muted_foreground)
+        .label("Bearer session token")
+        .placeholder("Paste a bearer session token", t.muted_foreground)
         .caret(t.foreground, t.primary.alpha(0.22))
         .grow(1.0)
         .min_w(0.0)
@@ -2425,7 +2425,7 @@ fn connection<S: 'static>(s: &SettingsUi, on: Sink<S>, edit: fn(&mut S) -> &mut 
         .py(12.0)
         .gap(8.0)
         .child(
-            text("Pairing link or token".to_owned())
+            text("Bearer session token".to_owned())
                 .font(LABEL)
                 .color(t.foreground),
         )
@@ -3735,6 +3735,18 @@ mod tests {
                 chip.label
             );
         }
+    }
+
+    #[test]
+    fn the_unpaired_hint_names_the_bearer_session_command() {
+        let ui = SettingsUi::new(Settings::default(), true);
+        let hint = ui.connection.hint();
+        assert!(hint.contains("t3 auth session issue --token-only"));
+        assert!(hint.contains("--scope orchestration:read"));
+        assert!(hint.contains("--scope orchestration:operate"));
+        assert!(hint.contains("/pair"));
+        assert!(!hint.contains("Sharing & access"));
+        assert!(!hint.contains("pairing create"));
     }
 
     #[test]

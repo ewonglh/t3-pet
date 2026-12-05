@@ -151,12 +151,16 @@ boundary. The accepted credential is one of:
 
 The WebSocket path a desktop-style client uses:
 
-1. **Pair once.** Mint a bearer token, a one-time owner action:
-   `t3 auth pairing create --ttl 30d` (optionally `--scopes`, `--json`;
-   `t3 auth pairing create --token-only` prints just the token). This prints a pairing token and,
-   by default, a ready `/pair#token=...` link. **The pet cannot run this itself**: the CLI mints the
-   token through an in-process `AuthAccessWriteScope` session, not something a third-party process
-   can obtain without a secret.
+1. **Get a bearer session token once.** Current T3 Code (0.1.14 and later) issues a session token
+   that the ticket endpoint accepts directly:
+   `t3 auth session issue --token-only --ttl 30d --scope orchestration:read --scope orchestration:operate`.
+   Paste the printed token into Settings > Connection. **The pet cannot run this itself**: the CLI
+   mints the token through an in-process `AuthAccessWriteScope` session, not something a third-party
+   process can obtain without a secret.
+   Older T3 Code instead printed a pairing token and a ready `/pair#token=...` link from
+   `t3 auth pairing create`. The pet still exchanges one at `/oauth/token` for those servers, but
+   0.1.14 and later advertise only `authorization_code` there and answer the old token exchange with
+   HTTP 400, so an older `/pair` link is refused. Use a bearer session token instead.
 2. **Keep the token** and send it on every session request.
 3. **Mint a short-lived ticket** per connection:
    `POST /api/auth/websocket-ticket/rpc` with `Authorization: Bearer <token>` returns
@@ -164,8 +168,7 @@ The WebSocket path a desktop-style client uses:
 4. **Upgrade** `/ws?orchestrationProtocol=2&wsTicket=<ticket>`.
 
 Scopes: `subscribeShell` needs `orchestration:read`; `dispatchCommand` needs
-`orchestration:operate`. The default `t3 auth pairing create` grants `AuthStandardClientScopes`,
-which include both, so one default token is enough.
+`orchestration:operate`. The command above requests both, so one token is enough.
 
 Storage note: `auth_sessions` (in `statev2.sqlite`) stores no token column, so a valid session
 token cannot be harvested from the database. `auth_pairing_links` holds one-time pairing credentials
@@ -256,8 +259,10 @@ x can call `thread.settle` after marking the card dismissed.
   (DPAPI on Windows) in `t3-token.bin` in the app's userData folder, never in `settings.json`, never
   in `~/.t3`, never logged, and never sent to a renderer. `T3PET_T3_TOKEN`, for a test run, is used
   when set and never written.
-- **Pairing UI** — Settings > Connection: paste a token, see connected / connecting / failed, replace
-  or unpair. The window sees only the state, never the token.
+- **Pairing UI** — Settings > Connection: paste a bearer session token, or an older pairing link. A
+  bare token is probed against the ticket endpoint first, and a link is exchanged first (the old
+  grant), then probed. The pane shows connected / connecting / failed, replace or unpair, and never
+  sees the token.
 
 ## As built: stop and follow-up (#25)
 

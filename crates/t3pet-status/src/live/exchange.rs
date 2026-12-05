@@ -1,13 +1,15 @@
-//! Pairing: what T3 Code hands out is a one-time bootstrap credential, not a bearer token.
+//! Pairing: a link carries a one-time bootstrap credential; a bare value is a bearer session token.
 //!
-//! The owner pastes a pairing link or token into Settings > Connection. It is exchanged once at
-//! `/oauth/token` (OAuth 2.0 token exchange) for an access token, and only that access token is
-//! kept. The exchange uses the pairing token up, so retrying it later is refused by T3 Code.
+//! A pairing link (what an older T3 Code prints with a `/pair#token=...` URL) is exchanged once at
+//! `/oauth/token` (OAuth 2.0 token exchange) for an access token. T3 Code 0.1.14 and later no
+//! longer offers that grant, so a link is then probed against the ticket endpoint as a fallback.
 //!
-//! If T3 Code refuses the bootstrap exchange, the pasted value is probed as an access token: an
-//! access token can mint a WebSocket ticket directly, so a reader may paste one instead of a
-//! pairing link. Network failures and refusals stay distinct, and no error message, log line or
-//! [`LiveError`] carries the token.
+//! A bare value is what `t3 auth session issue --token-only` prints: a bearer session token that
+//! can mint a WebSocket ticket directly. It is probed first, and only if that is refused is it
+//! tried as a bootstrap credential, which is what an older server still expects.
+//!
+//! Network failures and refusals stay distinct, and no error message, log line or [`LiveError`]
+//! carries the token.
 
 use serde_json::Value;
 
@@ -231,26 +233,40 @@ pub fn exchange_pairing_token<E: Exchanger + ?Sized>(
     })
 }
 
-/// What the reader pasted, turned into an access token: exchange it as a pairing token, and if T3
-/// Code refuses that, check whether it already is an access token (it can mint a ticket).
+/// What the reader pasted, turned into an access token. A pairing link is exchanged and, if T3 Code
+/// refuses that, probed as an access token. A bare token is probed first (current T3 Code hands out
+/// a bearer session token) and only then exchanged (older T3 Code hands out a pairing token).
 pub fn to_access_token<E: Exchanger + ?Sized>(
     exchanger: &E,
     base_url: &str,
     value: &str,
+    link: bool,
 ) -> Result<String, ExchangeError> {
-    match exchange_pairing_token(exchanger, base_url, value) {
-        Ok(access) => Ok(access.token),
-        Err(error) if error.kind == ExchangeErrorKind::Auth => {
-            match exchanger.probe_ticket(base_url, value) {
-                Ok(()) => Ok(value.to_owned()),
-                Err(ExchangeErrorKind::Network) => Err(ExchangeError::new(
-                    ExchangeErrorKind::Network,
-                    format!("could not reach T3 Code at {base_url}"),
-                )),
-                Err(_) => Err(error),
+    let unreachable = || {
+        ExchangeError::new(
+            ExchangeErrorKind::Network,
+            format!("could not reach T3 Code at {base_url}"),
+        )
+    };
+    if link {
+        return match exchange_pairing_token(exchanger, base_url, value) {
+            Ok(access) => Ok(access.token),
+            Err(error) if error.kind == ExchangeErrorKind::Auth => {
+                match exchanger.probe_ticket(base_url, value) {
+                    Ok(()) => Ok(value.to_owned()),
+                    Err(ExchangeErrorKind::Network) => Err(unreachable()),
+                    Err(_) => Err(error),
+                }
             }
+            Err(error) => Err(error),
+        };
+    }
+    match exchanger.probe_ticket(base_url, value) {
+        Ok(()) => Ok(value.to_owned()),
+        Err(ExchangeErrorKind::Network) => Err(unreachable()),
+        Err(ExchangeErrorKind::Auth) => {
+            exchange_pairing_token(exchanger, base_url, value).map(|access| access.token)
         }
-        Err(error) => Err(error),
     }
 }
 
@@ -397,25 +413,52 @@ mod tests {
     }
 
     #[test]
-    fn an_already_access_token_is_accepted_after_the_exchange_refuses_it() {
-        let fake = Fake::status(401, json!({ "error": "invalid_credential" })).probe(Ok(()));
+    fn a_bearer_token_is_probed_first_and_skips_the_exchange() {
+        let fake = Fake::default().probe(Ok(()));
         assert_eq!(
-            to_access_token(&fake, "http://127.0.0.1:3773", "access-1").unwrap(),
+            to_access_token(&fake, "http://127.0.0.1:3773", "session-1", false).unwrap(),
+            "session-1"
+        );
+        assert_eq!(fake.probed.lock().unwrap().as_slice(), ["session-1"]);
+        assert!(
+            fake.bodies.lock().unwrap().is_empty(),
+            "a bearer token needs no exchange attempt"
+        );
+    }
+
+    #[test]
+    fn a_bare_token_is_still_exchanged_when_an_older_server_refuses_the_probe() {
+        let fake = Fake::ok(json!({ "access_token": "access-1", "token_type": "bearer" }))
+            .probe(Err(ExchangeErrorKind::Auth));
+        assert_eq!(
+            to_access_token(&fake, "http://127.0.0.1:3773", "pair-1", false).unwrap(),
             "access-1"
         );
-        assert_eq!(fake.probed.lock().unwrap().as_slice(), ["access-1"]);
+        assert_eq!(fake.bodies.lock().unwrap().len(), 1);
+        assert!(fake.bodies.lock().unwrap()[0].contains("subject_token=pair-1"));
+    }
+
+    #[test]
+    fn a_pairing_link_is_exchanged_before_any_probe() {
+        let fake = Fake::ok(json!({ "access_token": "access-1", "token_type": "bearer" }));
+        assert_eq!(
+            to_access_token(&fake, "http://127.0.0.1:3773", "pair-1", true).unwrap(),
+            "access-1"
+        );
+        assert_eq!(fake.bodies.lock().unwrap().len(), 1);
+        assert!(fake.probed.lock().unwrap().is_empty());
     }
 
     #[test]
     fn a_probe_network_failure_is_reported_as_network_and_a_refused_probe_as_auth() {
         let network = Fake::status(401, json!({ "error": "invalid_credential" }))
             .probe(Err(ExchangeErrorKind::Network));
-        let error = to_access_token(&network, "http://127.0.0.1:3773", "x").unwrap_err();
+        let error = to_access_token(&network, "http://127.0.0.1:3773", "x", false).unwrap_err();
         assert_eq!(error.kind, ExchangeErrorKind::Network);
 
         let auth = Fake::status(401, json!({ "error": "invalid_credential" }))
             .probe(Err(ExchangeErrorKind::Auth));
-        let error = to_access_token(&auth, "http://127.0.0.1:3773", "x").unwrap_err();
+        let error = to_access_token(&auth, "http://127.0.0.1:3773", "x", false).unwrap_err();
         assert_eq!(error.kind, ExchangeErrorKind::Auth);
         assert_eq!(error.reason, "invalid_credential");
     }

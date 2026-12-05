@@ -1,9 +1,10 @@
 //! What the reader pastes, and what the encrypted file holds.
 //!
-//! A pairing link is a URL with `token=` in its query or fragment. A bare token is what
-//! `t3 auth pairing create --token-only` prints. The server a link names is kept with the token,
-//! because a link from T3 Code's Sharing & access names the server that minted it, which need not
-//! be the default local port.
+//! A pairing link is a URL with `token=` in its query or fragment, or a `/pair` link. A bare token
+//! is what `t3 auth session issue --token-only` prints: a bearer session token, which current T3
+//! Code accepts directly. Older T3 Code instead prints a pairing token or link, which is exchanged
+//! once for an access token. The server a link names is kept with the token, because a link from T3
+//! Code names the server that minted it, which need not be the default local port.
 //!
 //! The stored value is the Electron app's packed JSON `{ token, server }`; an older file holds the
 //! bare token, which reads as a token for the default server. The token is never logged, never
@@ -107,6 +108,13 @@ fn hex(byte: u8) -> Option<u8> {
     }
 }
 
+/// True when what was pasted is a pairing link (`/pair` or a value carrying `token=`), not a bare
+/// bearer session token.
+pub fn is_pairing_link(raw: &str) -> bool {
+    let text = raw.trim();
+    text.contains("token=") || text.contains("/pair")
+}
+
 /// The `http(s)` origin a pasted pairing link points at, or an empty string for a bare token or a
 /// `t3code://` link.
 pub fn server_from_input(raw: &str) -> String {
@@ -151,7 +159,7 @@ pub fn pair_error(kind: ExchangeErrorKind) -> String {
     match kind {
         ExchangeErrorKind::Network => "Could not reach T3 Code. Make sure it runs.".to_owned(),
         ExchangeErrorKind::Auth => {
-            "T3 Code refused this token. Create a new pairing link.".to_owned()
+            "T3 Code refused this token. Issue a new bearer session token and paste it.".to_owned()
         }
     }
 }
@@ -175,7 +183,7 @@ pub fn pair_with<E: Exchanger + ?Sized>(
     } else {
         server
     };
-    to_access_token(exchanger, &target, &value)
+    to_access_token(exchanger, &target, &value, is_pairing_link(raw))
         .map(|token| Pairing::new(token, target))
         .map_err(|error| PairingError {
             message: pair_error(error.kind),
@@ -297,6 +305,15 @@ mod tests {
     }
 
     #[test]
+    fn only_a_pair_link_or_a_token_parameter_counts_as_a_link() {
+        assert!(is_pairing_link("http://host:3773/pair#token=abc"));
+        assert!(is_pairing_link("https://host/pair"));
+        assert!(is_pairing_link("t3code://threads/x#token=a"));
+        assert!(!is_pairing_link("  bare-token \n"));
+        assert!(!is_pairing_link("session.token.with.dots"));
+    }
+
+    #[test]
     fn the_stored_value_round_trips_and_an_older_bare_token_still_reads() {
         let packed = pack_pairing("tok", "http://host:3773");
         assert_eq!(
@@ -349,7 +366,7 @@ mod tests {
     }
 
     #[test]
-    fn an_already_access_token_is_kept_as_it_is() {
+    fn a_bearer_token_is_kept_without_trying_the_exchange() {
         let fake = Fake {
             answer: Ok((401, serde_json::json!({ "error": "invalid_credential" }))),
             probe: Ok(()),
@@ -357,6 +374,10 @@ mod tests {
         };
         let pairing = pair_with(&fake, "http://127.0.0.1:3773", "access-2").unwrap();
         assert_eq!(pairing.token, "access-2");
+        assert!(
+            fake.asked.lock().unwrap().is_empty(),
+            "a current bearer token never reaches the gone exchange grant"
+        );
     }
 
     /// A stand-in cipher: reversible and not the plaintext on disk.
