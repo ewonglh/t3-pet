@@ -148,19 +148,6 @@ fn run(
     MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
         let _ = clicked.send(event.id().0.clone());
     })));
-    let opening = commands.clone();
-    TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
-        if matches!(
-            event,
-            TrayIconEvent::Click {
-                button_state: MouseButtonState::Up,
-                ..
-            } | TrayIconEvent::DoubleClick { .. }
-        ) {
-            let _ = opening.send(TrayCommand::MenuOpening);
-        }
-    }));
-
     let tray = match TrayIconBuilder::new()
         .with_icon(icon)
         .with_tooltip(tooltip(&state.head))
@@ -211,6 +198,20 @@ fn run(
                 DispatchMessageW(&message);
             }
         }
+        // The icon's events arrive on the global channel, not a handler: a handler would clone the
+        // command sender into a process-wide `OnceLock` that can never be cleared, so the tray
+        // relay would never see the sender drop when the app quits.
+        while let Ok(event) = TrayIconEvent::receiver().try_recv() {
+            if matches!(
+                event,
+                TrayIconEvent::Click {
+                    button_state: MouseButtonState::Up,
+                    ..
+                } | TrayIconEvent::DoubleClick { .. }
+            ) {
+                let _ = commands.send(TrayCommand::MenuOpening);
+            }
+        }
         while let Ok(id) = clicks.try_recv() {
             if let Some(command) = command_for(&id, &state)
                 && commands.send(command).is_err()
@@ -221,7 +222,6 @@ fn run(
     }
 
     MenuEvent::set_event_handler(None);
-    TrayIconEvent::set_event_handler(None::<fn(TrayIconEvent)>);
 }
 
 /// The command a menu id stands for, given the state that drew it. `None` for an id this menu did

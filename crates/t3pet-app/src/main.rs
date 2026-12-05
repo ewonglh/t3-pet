@@ -484,6 +484,10 @@ fn windowed() {
         })
         .windowless()
         .allow_unmodified_shortcuts();
+    // Rune ends a normal quit with a fast exit, skipping everything after `run`. An orderly exit
+    // lets `run` return so the teardown below drops the single-instance lock and, for a "Restart
+    // now", starts the new exe.
+    rune::orderly_exit();
     app.run();
 
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
