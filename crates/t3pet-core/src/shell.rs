@@ -458,6 +458,12 @@ pub fn spin_delay(now: f64) -> String {
     format!("-{ms}ms")
 }
 
+/// The spinner's angle for a frame drawn at `now_ms`, in radians: one turn per [`SPIN_MS`].
+/// Reduced motion has no Rune loop to turn it, so the view drives the angle from the clock.
+pub fn spin_radians(now_ms: u64) -> f32 {
+    (now_ms % SPIN_MS) as f32 / SPIN_MS as f32 * std::f32::consts::TAU
+}
+
 // ---- automatic updates ------------------------------------------------------------------
 
 pub const MAX_NOTES: usize = 2000;
@@ -1937,6 +1943,19 @@ mod tests {
             assert!(spin_delay(bad).starts_with('-'));
         }
         assert_eq!(spin_delay(-250.0), "-750ms");
+    }
+
+    #[test]
+    fn the_spinner_angle_turns_once_a_second() {
+        use std::f32::consts::{FRAC_PI_2, TAU};
+
+        assert_eq!(spin_radians(0), 0.0);
+        assert!((spin_radians(250) - FRAC_PI_2).abs() < 1e-6);
+        assert!((spin_radians(999) - 0.999 * TAU).abs() < 1e-4);
+        assert_eq!(spin_radians(1000), 0.0);
+        assert!((spin_radians(1234) - 0.234 * TAU).abs() < 1e-4);
+        // A clock far past one turn keeps the same angle, never a growing one.
+        assert!((spin_radians(u64::MAX) - spin_radians(u64::MAX % 1000)).abs() < 1e-6);
     }
 
     #[test]

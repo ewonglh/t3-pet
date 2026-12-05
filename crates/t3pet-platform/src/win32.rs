@@ -29,9 +29,9 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, EnumWindows, GWL_EXSTYLE, GetCursorPos,
     GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HWND_TOPMOST,
-    IsIconic, IsWindowVisible, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-    SWP_NOSIZE, SetForegroundWindow, SetWindowPos, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    IsIconic, IsWindowVisible, SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetForegroundWindow, SetWindowPos,
+    SystemParametersInfoW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 /// Where the pointer is, in desktop pixels. `None` when Windows will not say (a locked desktop).
@@ -434,6 +434,19 @@ pub fn system_uses_dark_theme() -> bool {
     ) == Some(0)
 }
 
+/// Whether Windows is set to animate controls: the "Animation effects" switch in Settings. The
+/// overlay treats this as reduced motion, so a system-wide preference reaches the pet even when
+/// its own Reduce motion switch is off. A failed read animates, the Windows default.
+pub fn system_reduced_motion() -> bool {
+    let mut enabled = 1i32;
+    // SAFETY: SPI_GETCLIENTAREAANIMATION writes one `BOOL` through the pointer given; `enabled`
+    // is a live local of that size, and the call reads nothing else.
+    let ok = unsafe {
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0)
+    };
+    ok != 0 && enabled == 0
+}
+
 /// Names the process in the shell, so notifications and the taskbar group under t3-pet. Best
 /// effort: a session that refuses the id simply keeps the executable's name.
 pub fn set_app_user_model_id(id: &str) {
@@ -532,6 +545,7 @@ mod tests {
     fn the_foreground_window_and_the_theme_are_read_without_panicking() {
         let _ = foreground_rect();
         let _ = system_uses_dark_theme();
+        let _ = system_reduced_motion();
     }
 
     #[test]

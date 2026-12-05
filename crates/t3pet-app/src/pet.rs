@@ -18,7 +18,7 @@ use t3pet_core::thread_link::build_thread_link;
 use t3pet_core::{Mode, PetSimulation, PetState, Point};
 use t3pet_platform::{
     MonitorInfo, TrayCommand, TrayState, foreground_rect, lend_foreground, open_protocol_app,
-    open_url,
+    open_url, system_reduced_motion,
 };
 use t3pet_status::{SourceMode, StatusEvent, read_environment_id};
 use t3pet_ui::overlay::{self, MenuState, OverlayEvent, OverlayViewState};
@@ -36,6 +36,9 @@ const LEAVE_MS: u64 = 350;
 /// How often the foreground window is read in Window display mode.
 const FOREGROUND_POLL_MS: u64 = 700;
 
+/// How often a reduced-motion spinner is redrawn: about 30 fps, like the Rune loop it replaces.
+const SPIN_FRAME_MS: u64 = 33;
+
 pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -47,6 +50,17 @@ pub fn now_ms() -> u64 {
 /// changing the saved follow or gravity choice.
 fn motion_paused(settings: &Settings) -> bool {
     settings.reduce_motion || !(settings.follow && settings.gravity)
+}
+
+/// Whether a working spinner is on screen with reduced motion on, so no Rune loop keeps the
+/// frames coming and the tick has to.
+fn spinner_needs_frames(vs: &OverlayViewState) -> bool {
+    vs.reduced_motion
+        && vs
+            .live
+            .as_ref()
+            .is_some_and(|live| live.state == LiveState::Working)
+        && vs.view != ShellView::None
 }
 
 /// The overlay window's display-local logical rect for a monitor's work area. Rune offsets a
@@ -250,7 +264,10 @@ impl Pet {
         self.update_phase();
         // When the pet's next frame is due: a long pause while resting, a frame interval while
         // animating. The cursor thread waits for it instead of drawing at 30 Hz all the time.
-        let next = self.vs.sim.next_wake_ms().ceil().max(1.0) as u64;
+        let mut next = self.vs.sim.next_wake_ms().ceil().max(1.0) as u64;
+        if spinner_needs_frames(&self.vs) {
+            next = next.min(SPIN_FRAME_MS);
+        }
         self.wake_at.store(now + next, Ordering::Relaxed);
     }
 
@@ -273,6 +290,7 @@ impl Pet {
 
     fn prepare(&mut self) {
         self.vs.now_ms = now_ms();
+        self.vs.reduced_motion = self.settings.reduce_motion || system_reduced_motion();
         self.vs.view = shell::shell_view(self.vs.shell, self.vs.sim.held);
         self.vs.rest_dot = shell::rest_dot(
             self.vs.live.as_ref().map(|l| l.state.as_str()),
@@ -1423,6 +1441,25 @@ mod tests {
             settings.follow && settings.gravity,
             "the saved choice stays"
         );
+    }
+
+    #[test]
+    fn a_reduced_motion_spinner_keeps_the_frames_coming() {
+        let mut vs = OverlayViewState::new(LoadedSprite::pip());
+        vs.live = Some(LiveCard {
+            state: LiveState::Working,
+            ..LiveCard::default()
+        });
+        vs.reduced_motion = true;
+        for view in [ShellView::Pill, ShellView::Deck] {
+            vs.view = view;
+            assert!(spinner_needs_frames(&vs), "{view:?} shows a spinner");
+        }
+        vs.view = ShellView::None;
+        assert!(!spinner_needs_frames(&vs), "no spinner on screen");
+        vs.view = ShellView::Pill;
+        vs.reduced_motion = false;
+        assert!(!spinner_needs_frames(&vs), "the Rune loop drives it");
     }
 
     #[test]

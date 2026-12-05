@@ -565,6 +565,17 @@ fn rest_dot(v: &OverlayViewState, dot: &RestDot, t: &ThemeTokens) -> El {
         })
 }
 
+/// The working spinner. Rune turns it with a loop, but a loop is frozen under reduced motion,
+/// and a still spinner reads as finished (#197); so there it is driven by the clock instead.
+fn spinner(v: &OverlayViewState, key: &'static str, size: f32, icon: El) -> El {
+    let turn = el().key(key).size(size, size);
+    if v.reduced_motion {
+        turn.rotate(shell::spin_radians(v.now_ms)).child(icon)
+    } else {
+        turn.looping(LoopSpec::rotation(1.0)).child(icon)
+    }
+}
+
 fn pill<S: 'static>(
     v: &OverlayViewState,
     layout: &ShellLayout,
@@ -592,11 +603,12 @@ fn pill<S: 'static>(
             // The spinner keeps turning under reduced motion: a still icon read as finished (#197).
             bell = pill_button_frame(t, "Show completed threads")
                 .expanded(v.view == ShellView::Deck)
-                .child(
-                    el().size(17.0, 17.0)
-                        .looping(LoopSpec::rotation(1.0))
-                        .child(icon(&icons::LOADER, 17.0).color(t.muted_foreground)),
-                )
+                .child(spinner(
+                    v,
+                    "spin-bell",
+                    17.0,
+                    icon(&icons::LOADER, 17.0).color(t.muted_foreground),
+                ))
                 .on_press_tx::<S>(move |state, _| on(state, OverlayEvent::ToggleStack));
         }
         _ => {}
@@ -859,11 +871,12 @@ fn card_body(v: &OverlayViewState, card: &DeckCard, t: &ThemeTokens) -> El {
 
     let status = el().size(18.0, 18.0).center();
     let status = match card {
-        DeckCard::Live(live) if live.state == LiveState::Working => status.child(
-            el().size(18.0, 18.0)
-                .looping(LoopSpec::rotation(1.0))
-                .child(icon(status_icon, 18.0).color(status_colour)),
-        ),
+        DeckCard::Live(live) if live.state == LiveState::Working => status.child(spinner(
+            v,
+            "spin-card",
+            18.0,
+            icon(status_icon, 18.0).color(status_colour),
+        )),
         _ => status.child(icon(status_icon, 18.0).color(status_colour)),
     };
 
@@ -1303,7 +1316,8 @@ mod tests {
         state: OverlayViewState,
     }
 
-    fn demo_view(s: &Demo, _: &mut Cx<Demo>) -> El {
+    fn demo_view(s: &Demo, cx: &mut Cx<Demo>) -> El {
+        cx.reduced_motion(s.state.reduced_motion);
         view(&s.state, |_: &mut Demo, _: OverlayEvent| {})
     }
 
@@ -1514,6 +1528,64 @@ mod tests {
             (pill_centre - pet_centre).abs() < 1.0,
             "pill centre {pill_centre}, pet centre {pet_centre}"
         );
+    }
+
+    #[test]
+    fn the_spinner_turns_under_reduced_motion() {
+        use std::f32::consts::{FRAC_PI_2, TAU};
+
+        let mut state = demo_state("working");
+        state.shell = ShellState::Expanded;
+        state.view = ShellView::Deck;
+        state.reduced_motion = true;
+        assert_eq!(
+            state.now_ms % 1000,
+            0,
+            "the test starts at the top of a turn"
+        );
+        let mut rt = Runtime::new(
+            Demo { state },
+            demo_view,
+            (1100.0, 800.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let bell = rt.presented_pose("spin-bell").expect("the bell spinner");
+        let card = rt.presented_pose("spin-card").expect("the card spinner");
+        assert_eq!(bell.rotation(), 0.0);
+
+        rt.update(|s, _| s.state.now_ms += 250);
+        rt.frame(0.0);
+        let turned_bell = rt.presented_pose("spin-bell").expect("the bell spinner");
+        let turned_card = rt.presented_pose("spin-card").expect("the card spinner");
+        let quarter = |from: f32, to: f32| (to - from).rem_euclid(TAU);
+        assert!(
+            (quarter(bell.rotation(), turned_bell.rotation()) - FRAC_PI_2).abs() < 1e-3,
+            "the bell spinner turned {:?} in 250 ms",
+            turned_bell.rotation() - bell.rotation()
+        );
+        assert!(
+            (quarter(card.rotation(), turned_card.rotation()) - FRAC_PI_2).abs() < 1e-3,
+            "the card spinner turned {:?} in 250 ms",
+            turned_card.rotation() - card.rotation()
+        );
+    }
+
+    #[test]
+    fn the_spinner_keeps_its_loop_without_reduced_motion() {
+        let mut state = demo_state("working");
+        state.shell = ShellState::Expanded;
+        state.view = ShellView::Deck;
+        state.reduced_motion = false;
+        let mut rt = Runtime::new(
+            Demo { state },
+            demo_view,
+            (1100.0, 800.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        assert!(rt.presented_pose("spin-bell").is_some());
+        assert!(rt.presented_pose("spin-card").is_some());
     }
 
     #[test]
