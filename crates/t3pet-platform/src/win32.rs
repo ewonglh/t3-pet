@@ -7,11 +7,15 @@
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::ptr;
+use std::slice;
 
 use t3pet_core::DisplayRect;
-use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HWND, POINT, RECT};
+use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HWND, LocalFree, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
+};
+use windows_sys::Win32::Security::Cryptography::{
+    CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
 };
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, REG_VALUE_TYPE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
@@ -457,6 +461,80 @@ pub fn set_app_user_model_id(id: &str) {
     }
 }
 
+/// Encrypts bytes for this Windows account with DPAPI (`CryptProtectData`).
+///
+/// The result can only be read by the same user on this machine, which is what keeps the live
+/// source's pairing token out of another account's reach.
+pub fn protect_data(plain: &[u8]) -> Result<Vec<u8>, String> {
+    crypt(plain, true)
+}
+
+/// Decrypts what [`protect_data`] wrote. A file from another account or machine fails here.
+pub fn unprotect_data(sealed: &[u8]) -> Result<Vec<u8>, String> {
+    crypt(sealed, false)
+}
+
+/// DPAPI as the token store's [`t3pet_core::Cipher`]: the pairing token is sealed for this
+/// Windows account, so another account cannot read the file.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DpapiCipher;
+
+impl t3pet_core::Cipher for DpapiCipher {
+    fn encrypt(&self, plain: &[u8]) -> Result<Vec<u8>, String> {
+        protect_data(plain)
+    }
+
+    fn decrypt(&self, sealed: &[u8]) -> Result<Vec<u8>, String> {
+        unprotect_data(sealed)
+    }
+}
+
+/// One DPAPI call. `CRYPTPROTECT_UI_FORBIDDEN` keeps it from ever showing a prompt.
+fn crypt(input: &[u8], protect: bool) -> Result<Vec<u8>, String> {
+    let input_blob = CRYPT_INTEGER_BLOB {
+        cbData: input.len() as u32,
+        pbData: input.as_ptr().cast_mut(),
+    };
+    let mut output_blob = CRYPT_INTEGER_BLOB::default();
+    // SAFETY: both blobs are live locals; `input_blob` describes `input` and `output_blob` is
+    // written by the call. On success Windows allocates `output_blob.pbData`, released below with
+    // `LocalFree`. The `unsafe` calls take only pointers to these locals and no aliasing data.
+    let result = unsafe {
+        if protect {
+            CryptProtectData(
+                &input_blob,
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output_blob,
+            )
+        } else {
+            CryptUnprotectData(
+                &input_blob,
+                ptr::null_mut(),
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output_blob,
+            )
+        }
+    };
+    if result == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    // SAFETY: on success Windows set `pbData` to a buffer of `cbData` bytes owned by the call.
+    let output = unsafe { slice::from_raw_parts(output_blob.pbData, output_blob.cbData as usize) };
+    let output = output.to_vec();
+    // SAFETY: `pbData` is the `LocalAlloc` block DPAPI just returned, freed exactly once.
+    unsafe {
+        LocalFree(output_blob.pbData.cast());
+    }
+    Ok(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -560,5 +638,30 @@ mod tests {
     fn an_empty_url_is_an_error() {
         assert!(open_url("").is_err());
         assert!(open_url("   ").is_err());
+    }
+
+    #[test]
+    fn dpapi_round_trips_a_token_and_refuses_garbage() {
+        let plain = "a pairing token with an accent: é";
+        let sealed = protect_data(plain.as_bytes()).expect("to protect");
+        assert_ne!(sealed, plain.as_bytes(), "the bytes are encrypted");
+        assert_eq!(
+            unprotect_data(&sealed).expect("to unprotect"),
+            plain.as_bytes()
+        );
+        assert!(
+            unprotect_data(b"not a DPAPI blob").is_err(),
+            "garbage is an error, not a panic"
+        );
+    }
+
+    #[test]
+    fn the_token_cipher_is_dpapi() {
+        let cipher = DpapiCipher;
+        let sealed = t3pet_core::Cipher::encrypt(&cipher, b"a-token").expect("to seal");
+        assert_eq!(
+            t3pet_core::Cipher::decrypt(&cipher, &sealed).expect("to open"),
+            b"a-token"
+        );
     }
 }

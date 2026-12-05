@@ -1,13 +1,15 @@
 //! Reads T3's state.
 //!
 //! All knowledge of T3's internals lives here: every table, column and file name stays in this
-//! crate, so a change in a T3 update is a one-crate fix. [`SqliteStatusPoller`] is the entry point;
-//! the app only consumes its [`StatusEvent`]s.
+//! crate, so a change in a T3 update is a one-crate fix. [`SqliteStatusPoller`] is the default
+//! entry point, and the optional [`live::LiveStatusSource`] follows the same runs over T3 Code's
+//! own WebSocket. Both emit [`StatusEvent`]s, so the app consumes one interface.
 //!
 //! **T3 data is read-only.** Databases are opened with [`OpenFlags::SQLITE_OPEN_READ_ONLY`] and
 //! `PRAGMA query_only`, and only the two files T3 owns are named: `~/.t3/userdata/statev2.sqlite`
 //! and `~/.t3/userdata/environment-id`. Nothing else under `~/.t3/userdata` (especially `secrets`)
-//! is read, listed or logged.
+//! is read, listed or logged. The live source's pairing token is stored by the app, beside
+//! `settings.json`, never under `~/.t3`.
 
 #![forbid(unsafe_code)]
 
@@ -16,12 +18,16 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OpenFlags};
 
 mod environment;
+pub mod live;
 mod poller;
 mod queries;
+pub mod token;
 
 pub use environment::{environment_id_path, read_environment_id, read_environment_id_from};
+pub use live::{LiveConfig, LiveStatusSource, WebSocketTransport};
 pub use poller::{SourceMode, SqliteStatusPoller, StatusEvent};
 pub use queries::{ActivityStatus, LOOKBACK_MS, Queries, RECENT_MS};
+pub use token::{Cipher, TOKEN_FILE, TokenStore};
 
 /// `~/.t3/userdata`, the only folder this crate reads from.
 pub(crate) fn userdata_dir() -> PathBuf {

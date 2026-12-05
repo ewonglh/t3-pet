@@ -14,9 +14,9 @@ pub mod win32;
 pub use single_instance::SingleInstance;
 pub use tray::{TrayCommand, TrayHandle, TrayState, tray_icon_from_sheet};
 pub use win32::{
-    MonitorInfo, cursor_pos, foreground_rect, lend_foreground, monitors, mouse_buttons_down,
-    open_protocol_app, open_url, reassert_topmost, set_app_user_model_id, system_reduced_motion,
-    system_uses_dark_theme,
+    DpapiCipher, MonitorInfo, cursor_pos, foreground_rect, lend_foreground, monitors,
+    mouse_buttons_down, open_protocol_app, open_url, protect_data, reassert_topmost,
+    set_app_user_model_id, system_reduced_motion, system_uses_dark_theme, unprotect_data,
 };
 
 /// A NUL-terminated UTF-16 copy of `text`, the form every Win32 `W` call takes.

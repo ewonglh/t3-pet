@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 pub mod cards;
 pub mod pet_model;
 pub mod physics;
+pub mod secret;
 pub mod settings;
 pub mod shell;
 pub mod thread_link;
@@ -23,6 +24,7 @@ pub use physics::{
     ChangeReason, DisplayRect, GazeFrame, GazeKind, Mode, PetBox, PetSimulation, PressKind, RectF,
     SheetMetrics, Status, ViewportBox,
 };
+pub use secret::Cipher;
 pub use settings::{
     DisplayMode, FollowUpBehavior, IdleDelay, Keymap, PetScale, Section, Settings, ThemeChoice,
     WindowSize, read_settings, resolve_theme, write_settings,

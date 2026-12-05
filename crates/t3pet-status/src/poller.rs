@@ -3,7 +3,8 @@
 //! One thread per source, woken by a condvar, so a poll never touches the frame thread and no
 //! async runtime is needed for Phase 2-3.
 //!
-//! shortcut: SQLite polling only; add WebSocket LiveStatusSource after Phase 3 overlay check.
+//! shortcut: SQLite polling is the only wired source; the optional WebSocket live source is in
+//! `crate::live` and is wired into the app in a later phase.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

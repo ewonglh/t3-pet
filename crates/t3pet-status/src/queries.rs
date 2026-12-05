@@ -683,7 +683,7 @@ fn collapse_spaces(text: &str) -> String {
 /// Epoch milliseconds from an ISO-8601 timestamp; `None` when it cannot be read. T3 writes UTC
 /// strings, with or without `Z` or milliseconds, and a space may stand in for `T`. A column that
 /// holds epoch milliseconds or seconds instead is read too, as T3's text affinity would keep it.
-fn parse_time(value: Option<&str>) -> Option<u64> {
+pub(crate) fn parse_time(value: Option<&str>) -> Option<u64> {
     let value = value?.trim();
     let bytes = value.as_bytes();
     if !bytes.is_empty() && bytes.iter().all(u8::is_ascii_digit) {
