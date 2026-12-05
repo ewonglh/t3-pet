@@ -46,7 +46,11 @@ const KEYCAP: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0).mono();
 /// here also holds the value and reset button).
 const TRACK: f32 = 168.0;
 const TILE_W: f32 = 168.0;
-const TILE_H: f32 = 112.0;
+const TILE_H: f32 = 128.0;
+/// The map key for Pip's preview: the built-in pet has no folder name.
+pub const PIP_THUMB_KEY: &str = ":pip";
+/// The pet preview drawn in a tile. A 128px thumbnail, kept under one frame's height.
+const PET_THUMB: f32 = 44.0;
 /// One row in the Browse list, tall enough for a thumbnail.
 const BROWSE_ROW_H: f32 = 48.0;
 /// The Browse row thumbnail.
@@ -503,6 +507,9 @@ pub struct SettingsUi {
     pub query: String,
     pub query_edit: TextEdit,
     pub pets: Vec<PetTile>,
+    /// Frame 0 of each installed pet's sheet, keyed by folder name ([`PIP_THUMB_KEY`] for Pip).
+    /// A tile without an entry draws the paw until the app's loader sends one.
+    pub pet_thumbs: HashMap<String, Pixels>,
     /// The Petdex Browse tab, its catalogue and its download state.
     pub pet_tab: PetTab,
     pub browse: BrowseState,
@@ -554,6 +561,7 @@ impl SettingsUi {
             query: String::new(),
             query_edit: TextEdit::new(""),
             pets: Vec::new(),
+            pet_thumbs: HashMap::new(),
             pet_tab: PetTab::Installed,
             browse,
             chosen: None,
@@ -2155,7 +2163,14 @@ fn pet_picker<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
             grid = grid.child(line);
             line = row().w_full().gap(8.0).items_start();
         }
-        line = line.child(pet_tile(t, pet, s.chosen.as_deref(), on));
+        line = line.child(pet_tile(
+            t,
+            pet,
+            s.pet_thumbs
+                .get(pet.key.as_deref().unwrap_or(PIP_THUMB_KEY)),
+            s.chosen.as_deref(),
+            on,
+        ));
     }
     if !s.pets.is_empty() {
         grid = grid.child(line);
@@ -2184,10 +2199,35 @@ fn pet_picker<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
     group_surface(t, picker)
 }
 
-fn pet_tile<S: 'static>(t: &ThemeTokens, pet: &PetTile, chosen: Option<&str>, on: Sink<S>) -> El {
+fn pet_tile<S: 'static>(
+    t: &ThemeTokens,
+    pet: &PetTile,
+    thumb: Option<&Pixels>,
+    chosen: Option<&str>,
+    on: Sink<S>,
+) -> El {
     let selected = pet.key.as_deref() == chosen;
     let key = pet.key.clone();
+    let name = pet.key.as_deref().unwrap_or("pip");
     let label = format!("Use {}", pet.name);
+    let art = match thumb {
+        // Decorative: the tile's label already names the pet.
+        Some(pixels) => el()
+            .key(format!("settings-pet-thumb-{name}"))
+            .size(PET_THUMB, PET_THUMB)
+            .radius(6.0)
+            .pixels(pixels)
+            .image_filter(rune::ImageFilter::Linear),
+        None => el()
+            .key(format!("settings-pet-paw-{name}"))
+            .size(PET_THUMB, PET_THUMB)
+            .center()
+            .child(icon(&icons::PAW_PRINT, 24.0).color(if selected {
+                t.primary
+            } else {
+                t.muted_foreground
+            })),
+    };
     let mut tile = col()
         .key(format!(
             "settings-pet-{}",
@@ -2240,11 +2280,7 @@ fn pet_tile<S: 'static>(t: &ThemeTokens, pet: &PetTile, chosen: Option<&str>, on
     tile.on_press_tx::<S>(move |state, _| {
         on(state, SettingsEvent::PickPet(key.clone()));
     })
-    .child(icon(&icons::PAW_PRINT, 24.0).color(if selected {
-        t.primary
-    } else {
-        t.muted_foreground
-    }))
+    .child(row().w_full().center().child(art))
     .child(
         text(pet.name.clone())
             .font(LABEL)
@@ -3253,6 +3289,14 @@ pub fn demo_state(scene: &str, theme: ResolvedTheme) -> SettingsUi {
             source: PetSource::Codex,
         },
     ];
+    // Solid stand-ins so the headless scene proves the preview path; the app sends real sheets.
+    for (key, colour) in [
+        (PIP_THUMB_KEY, [214, 168, 96, 255]),
+        ("boba", [96, 116, 136, 255]),
+        ("kumo", [112, 132, 116, 255]),
+    ] {
+        ui.pet_thumbs.insert(key.to_owned(), solid_thumb(colour));
+    }
     ui
 }
 
@@ -3785,9 +3829,28 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("settings-pet-pip").is_some());
         assert!(rt.find("settings-pet-boba").is_some());
+        assert!(
+            rt.find("settings-pet-thumb-pip").is_some(),
+            "Pip draws its sheet's first frame"
+        );
+        assert!(
+            rt.find("settings-pet-paw-pip").is_none(),
+            "the paw is only the fallback"
+        );
         assert!(rt.find(ROW_FOLLOW).is_some());
         assert!(rt.find("settings-slider-size").is_some());
         assert!(rt.find("settings-slider-radius").is_some());
+    }
+
+    #[test]
+    fn a_tile_without_a_thumbnail_keeps_the_paw() {
+        let mut ui = demo_state("settings-pets", ResolvedTheme::Dark);
+        ui.pet_thumbs.clear();
+        let mut rt = Runtime::new(Demo { ui }, demo_view, SETTINGS_SIZE, Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("settings-pet-paw-pip").is_some());
+        assert!(rt.find("settings-pet-paw-boba").is_some());
+        assert!(rt.find("settings-pet-thumb-pip").is_none());
     }
 
     #[test]

@@ -230,9 +230,11 @@ impl Pet {
         self.app = Some(app);
     }
 
-    /// Set once the settings window exists, so the gear, the menu and the tray can open it.
+    /// Set once the settings window exists, so the gear, the menu and the tray can open it. The
+    /// first push also starts loading the pet previews, before anyone opens the window.
     pub fn attach_settings(&mut self, window: AppHandle<SettingsWindow>) {
         self.settings_window = Some(window);
+        self.push_settings();
     }
 
     /// Whether the live socket is up and synchronised, from the backend. Losing it closes the bar

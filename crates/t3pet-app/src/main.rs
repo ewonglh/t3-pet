@@ -56,9 +56,7 @@ use t3pet_ui::settings::{SETTINGS_SIZE, SettingsEvent, SettingsUi};
 use backend::{BackendIn, KeyMsg};
 use live_service::LiveService;
 use pet::{Pet, apply_fps, load_chosen, work_area_placement};
-use settings_window::SettingsWindow;
-
-const PIP_SHEET: &[u8] = include_bytes!("../../../assets/pets/pip/spritesheet.png");
+use settings_window::{PIP_SHEET, SettingsWindow};
 
 /// The windowless app's state: only what the global-key handlers need.
 pub struct Host {

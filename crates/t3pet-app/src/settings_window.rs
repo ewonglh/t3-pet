@@ -25,6 +25,9 @@ use crate::update;
 /// How many thumbnails download at once, so scrolling a page does not flood the network.
 const THUMB_ACTIVE: usize = 3;
 
+/// Pip's sheet, compiled into the exe. The tray icon and the pet tile both cut frame 0 from it.
+pub const PIP_SHEET: &[u8] = include_bytes!("../../../assets/pets/pip/spritesheet.png");
+
 pub struct SettingsWindow {
     pub ui: SettingsUi,
     overlay: OverlayHandle<Pet>,
@@ -40,6 +43,9 @@ pub struct SettingsWindow {
     /// Slugs already queued this session, successful or not.
     thumb_tried: HashSet<String>,
     thumbs_dir: PathBuf,
+    /// Pet previews already attempted this session, keyed as the tiles are, so a sync does not
+    /// re-decode a sheet and a folder that cannot be read is not retried on every refresh.
+    pet_thumbs_tried: HashSet<String>,
 }
 
 impl SettingsWindow {
@@ -71,6 +77,7 @@ impl SettingsWindow {
             thumb_active: 0,
             thumb_tried: HashSet::new(),
             thumbs_dir,
+            pet_thumbs_tried: HashSet::new(),
         }
     }
 
@@ -156,9 +163,57 @@ impl SettingsWindow {
     }
 
     /// The app's copy of the settings and folders, pushed when the window opens and after every
-    /// change the tray or the menu makes.
+    /// change the tray or the menu makes. Also starts any pet preview the tiles are missing.
     pub fn sync(&mut self, snapshot: SettingsSnapshot) {
         self.ui.sync(snapshot);
+        self.ensure_pet_thumbs();
+    }
+
+    /// Loads frame 0 of each installed pet's sheet off the UI thread, once per key, and drops the
+    /// previews of folders that are gone. A sheet that cannot be read keeps its paw.
+    fn ensure_pet_thumbs(&mut self) {
+        let live: Vec<String> = self
+            .ui
+            .pets
+            .iter()
+            .map(|pet| {
+                pet.key
+                    .clone()
+                    .unwrap_or_else(|| ui::PIP_THUMB_KEY.to_owned())
+            })
+            .collect();
+        self.ui.pet_thumbs.retain(|key, _| live.contains(key));
+        self.pet_thumbs_tried.retain(|key| live.contains(key));
+        for key in live {
+            if self.pet_thumbs_tried.contains(&key) {
+                continue;
+            }
+            self.pet_thumbs_tried.insert(key.clone());
+            let folder = if key == ui::PIP_THUMB_KEY {
+                None
+            } else {
+                Some(key.clone())
+            };
+            let finished = key.clone();
+            let me = self.me.clone();
+            let spawned = rune::task::spawn("t3pet pet thumbnail", move || {
+                let result = load_pet_thumb(folder.as_deref());
+                me.update(move |window, _| window.finish_pet_thumb(finished, result));
+            });
+            if spawned.is_err() {
+                self.pet_thumbs_tried.remove(&key);
+                eprintln!("t3-pet: could not start a pet preview");
+            }
+        }
+    }
+
+    fn finish_pet_thumb(&mut self, key: String, result: Result<Thumbnail, String>) {
+        if let Ok(thumb) = result {
+            self.ui.pet_thumbs.insert(
+                key,
+                Pixels::from_rgba(thumb.width, thumb.height, thumb.rgba),
+            );
+        }
     }
 
     /// Turns the About pane's update controls on, or off with the reason this copy may not check.
@@ -518,6 +573,16 @@ pub fn tiles(installed: &[ListedPet]) -> Vec<PetTile> {
     pets
 }
 
+/// Frame 0 of one pet's sheet: Pip's embedded one, or the installed folder's. Callers run this
+/// off the UI thread.
+fn load_pet_thumb(folder: Option<&str>) -> Result<Thumbnail, String> {
+    let sheet: std::borrow::Cow<[u8]> = match folder {
+        None => PIP_SHEET.into(),
+        Some(folder) => thumbnails::installed_sheet(&pet_model::pet_roots(), folder)?.into(),
+    };
+    thumbnails::decode_thumbnail(&sheet)
+}
+
 /// The catalogue from the day cache, else the network, else the stale cache when offline.
 fn load_catalogue(force: bool, cache: Option<&Path>) -> Result<Vec<CataloguePet>, String> {
     if !force
@@ -545,5 +610,20 @@ fn friendly(error: &str) -> &str {
         "check your connection and press Refresh."
     } else {
         error
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pip_decodes_a_preview_from_the_embedded_sheet() {
+        let thumb = load_pet_thumb(None).unwrap();
+        assert_eq!(
+            (thumb.width, thumb.height),
+            (thumbnails::THUMB, thumbnails::THUMB)
+        );
+        assert_eq!(thumb.rgba.len(), (thumb.width * thumb.height * 4) as usize);
     }
 }
