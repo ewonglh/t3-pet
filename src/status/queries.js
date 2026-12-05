@@ -167,14 +167,22 @@ function snoozeState(db, now = Date.now()) {
 // The threads that are asleep right now, by the same rules the live path uses (#111): their ids,
 // for filtering runs and activity.
 function asleepThreads(db, now = Date.now()) {
-  return new Set(snoozeState(db, now).filter((t) => t.state.asleep).map((t) => t.threadId));
+  return asleepSet(snoozeState(db, now));
 }
 
-// Priority: waiting on you > error > done > working > idle.
-function computeStatus(db, now = Date.now()) {
+// The same set, made from entries already read by snoozeState: one poll reads the snoozed list once
+// and hands its asleep set to computeStatus and finishedRuns (#210).
+function asleepSet(entries) {
+  return new Set((Array.isArray(entries) ? entries : []).filter((t) => t.state.asleep).map((t) => t.threadId));
+}
+
+// Priority: waiting on you > error > done > working > idle. `asleep` is the set from asleepSet(); a
+// caller that has already read the snoozed list passes it so the list is not scanned again (#210).
+// Without one this reads it itself, so other callers and the tests work as they did.
+function computeStatus(db, now = Date.now(), asleep = null) {
   const s = stmts(db);
-  const asleep = asleepThreads(db, now);
-  const keep = (rows) => (asleep.size ? rows.filter((r) => !asleep.has(r.thread_id)) : rows);
+  const asleepIds = asleep || asleepThreads(db, now);
+  const keep = (rows) => (asleepIds.size ? rows.filter((r) => !asleepIds.has(r.thread_id)) : rows);
   const pending = keep(s.pending.all());
   const fresh = (v) => !(now - parseTime(v) > STALE_RUN_MS);
   const busy = s.busy ? keep(s.busy.all()).filter((r) => fresh(r.started_at)) : [];
@@ -277,11 +285,12 @@ function answerSnippet(db, runId) {
 // Finished runs for cards, newest first, in the shape onRunCompleted emits. Only runs whose
 // thread is live (not archived or deleted) and that finished within the look-back window. A run on
 // an asleep thread is left out, as a settled one is (#111); a woken thread's card shows as usual.
-function finishedRuns(db, now = Date.now()) {
+// `asleep` is the same optional set computeStatus takes, so one poll reads the snoozed list once.
+function finishedRuns(db, now = Date.now(), asleep = null) {
   const since = new Date(now - LOOKBACK_MS).toISOString();
-  const asleep = asleepThreads(db, now);
+  const asleepIds = asleep || asleepThreads(db, now);
   return stmts(db).cards.all(since, MAX_CARD_RUNS)
-    .filter((r) => !asleep.has(r.thread_id))
+    .filter((r) => !asleepIds.has(r.thread_id))
     .map((r) => ({
       runId: r.run_id,
       threadId: r.thread_id,
@@ -311,4 +320,4 @@ function latestTitle(db) {
   }
 }
 
-module.exports = { asleepThreads, computeStatus, finishedRuns, makeSnippet, latestTitle, snoozeState, LOOKBACK_MS, parseTime, RECENT_MS };
+module.exports = { asleepSet, asleepThreads, computeStatus, finishedRuns, makeSnippet, latestTitle, snoozeState, LOOKBACK_MS, parseTime, RECENT_MS };
