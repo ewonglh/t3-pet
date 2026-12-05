@@ -214,7 +214,7 @@ switches to it. Grid view downloads about 2 MB per pet for its picture. Browse n
 connection; pets you already installed keep working offline. It has its own **Refresh** for the
 list and a **Clear cache** for the downloaded pictures.
 
-![Settings → Pet with Browse open in list view: the search field, kind filter and list/grid switch above rows of Petdex pets with their creators and kinds, and the pet count with Clear cache underneath. The list view draws no pet pictures, and any thumbnail that did appear was blurred](docs/images/settings-pet-browse.png)
+![Settings → Pet with Browse open in list view: the search field, kind filter and list/grid switch above rows of Petdex pets with their creators and kinds, and the pet count with Clear cache underneath. The list view draws no pet pictures](docs/images/settings-pet-browse.png)
 
 ### Installed
 
