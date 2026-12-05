@@ -119,6 +119,12 @@ away rather than a log of every run. It holds the 20 most recent threads, and dr
 one in front with three peeking out behind, stepped through with the two chips on the front card's
 edge, the wheel or the keys. Clicking a card opens that thread in T3 Code.
 
+When the live connection is up, the live card also has Stop (and a message button while the thread
+is working), and a completed card has Reply. Either opens the follow-up bar under the stack: a
+Reply starts a new turn on a finished thread, while Queue waits behind the running turn and Steer
+feeds it. Enter sends the primary action, Ctrl+Enter the other, and Escape closes the bar. The bar
+takes the keyboard only while it is open, and the pet's hover keys step aside until it closes.
+
 Dismiss the front card with its x, or swipe it sideways: past about 96 px, or a quick flick, the
 card goes, and a short drag springs back. Dismissing hides the card and keeps it hidden, but it does
 not settle the thread in T3 Code (see [Limits](#limits)).

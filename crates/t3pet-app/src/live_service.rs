@@ -6,8 +6,8 @@
 //! sent to the overlay or the settings window and never logged.
 
 use t3pet_status::{
-    FallbackStatusSource, LiveConfig, LiveInfo, LivePhase, LiveStatusSource, Pairing,
-    SqliteStatusPoller, StatusEvent,
+    FallbackStatusSource, FollowUp, LiveConfig, LiveError, LiveInfo, LivePhase, LiveStatusSource,
+    Pairing, SqliteStatusPoller, StatusEvent,
 };
 use t3pet_ui::settings::{ConnectionStatus, ConnectionView};
 
@@ -51,6 +51,29 @@ impl LiveService {
 
     pub fn info(&self) -> LiveInfo {
         self.source.live_info()
+    }
+
+    /// The live socket is up and has synchronised: Stop, Reply, Queue and Steer can be sent.
+    pub fn can_command(&self) -> bool {
+        self.source.is_connected()
+    }
+
+    /// Stops a run (`run.interrupt`). Refused when the live socket is not ready: the poller cannot
+    /// write. The answer arrives as [`StatusEvent::Command`].
+    pub fn interrupt(&self, thread_id: &str, run_id: &str) -> Result<(), LiveError> {
+        self.source.interrupt(thread_id, run_id)
+    }
+
+    /// Sends a follow-up (`message.dispatch`), with the same refusal.
+    pub fn dispatch(
+        &self,
+        thread_id: &str,
+        text: &str,
+        follow_up: FollowUp,
+        target_run_id: Option<&str>,
+    ) -> Result<(), LiveError> {
+        self.source
+            .dispatch(thread_id, text, follow_up, target_run_id)
     }
 
     /// The settings pane's view: a status chip, whether it lasts this run only, and a failure

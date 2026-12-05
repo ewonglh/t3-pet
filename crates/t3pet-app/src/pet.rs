@@ -9,7 +9,7 @@ use std::sync::mpsc::{Sender, SyncSender};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rune::{AppHandle, DisplayTarget, NativeDisplayId, OverlayHandle, OverlayPlacement};
-use t3pet_core::cards::{self, CardStore, LiveCard, LiveState};
+use t3pet_core::cards::{self, CardStore, DeckCard, LiveCard, LiveState};
 use t3pet_core::pet_model::{self, ListedPet};
 use t3pet_core::physics::{self, ChangeReason, DisplayRect};
 use t3pet_core::settings::{self, DisplayMode, Settings};
@@ -20,8 +20,10 @@ use t3pet_platform::{
     MonitorInfo, TrayCommand, TrayState, foreground_rect, lend_foreground, open_protocol_app,
     open_url, system_reduced_motion,
 };
-use t3pet_status::{SourceMode, StatusEvent, read_environment_id};
-use t3pet_ui::overlay::{self, MenuState, OverlayEvent, OverlayViewState};
+use t3pet_status::{
+    CommandKind, CommandOutcome, FollowUp, SourceMode, StatusEvent, read_environment_id,
+};
+use t3pet_ui::overlay::{self, MenuState, OverlayEvent, OverlayViewState, ReplyMode};
 use t3pet_ui::settings::SettingsSnapshot;
 use t3pet_ui::sprite::LoadedSprite;
 
@@ -104,6 +106,10 @@ pub struct Pet {
     keys_on: bool,
     cards_since: u64,
     status_seen: bool,
+    /// The live socket can take commands: Stop, Reply, Queue and Steer exist only then.
+    can_command: bool,
+    /// The card (its id and thread token) the open bar belongs to; a new front card closes it.
+    reply_target: Option<(String, Option<String>)>,
     app: Option<AppHandle<Host>>,
     overlay: Option<OverlayHandle<Pet>>,
     settings_window: Option<AppHandle<SettingsWindow>>,
@@ -197,6 +203,8 @@ impl Pet {
             keys_on: false,
             cards_since: now,
             status_seen: false,
+            can_command: false,
+            reply_target: None,
             app: None,
             overlay: None,
             settings_window: None,
@@ -225,6 +233,22 @@ impl Pet {
     /// Set once the settings window exists, so the gear, the menu and the tray can open it.
     pub fn attach_settings(&mut self, window: AppHandle<SettingsWindow>) {
         self.settings_window = Some(window);
+    }
+
+    /// Whether the live socket is up and synchronised, from the backend. Losing it closes the bar
+    /// and clears Stop's busy state, because neither has a socket to send to.
+    pub fn set_can_command(&mut self, on: bool) {
+        if self.can_command == on {
+            return;
+        }
+        self.can_command = on;
+        if !on {
+            self.vs.stop_busy = false;
+            if self.vs.reply.open {
+                self.close_reply();
+            }
+        }
+        self.send_tick();
     }
 
     /// One frame's worth of simulation and layout. `dt_ms` is measured by the cursor thread.
@@ -292,11 +316,38 @@ impl Pet {
         self.vs.now_ms = now_ms();
         self.vs.reduced_motion = self.settings.reduce_motion || system_reduced_motion();
         self.vs.view = shell::shell_view(self.vs.shell, self.vs.sim.held);
+        self.vs.can_command = self.can_command;
         self.vs.rest_dot = shell::rest_dot(
             self.vs.live.as_ref().map(|l| l.state.as_str()),
             self.vs.unread,
         );
+        self.prepare_reply();
         self.vs.prepare();
+    }
+
+    /// Hides the bar when the socket drops, its card leaves the front, or the card can no longer
+    /// take a follow-up, and gives the keys back. The app is the only place that knows all three.
+    fn prepare_reply(&mut self) {
+        if !self.vs.reply.open {
+            return;
+        }
+        let front = self.vs.deck().get(self.vs.front_index()).cloned();
+        let target = front
+            .as_ref()
+            .map(|card| (card.id().to_owned(), card.thread().map(str::to_owned)));
+        let wanted = target.is_some()
+            && target == self.reply_target
+            && self.vs.view == ShellView::Deck
+            && cards::reply_bar_wanted(front.as_ref(), true, true, self.can_command);
+        if !wanted {
+            self.vs.reply.open = false;
+            self.vs.reply.busy = false;
+            self.vs.reply.error = None;
+            self.reply_target = None;
+            if let Some(overlay) = &self.overlay {
+                overlay.release_keys();
+            }
+        }
     }
 
     fn refresh_cards(&mut self) {
@@ -472,7 +523,8 @@ impl Pet {
     fn refresh_shell(&mut self, now: u64) {
         if self.vs.sim.held {
             self.leave_at = None;
-        } else if self.over_pet || self.over_shell {
+        } else if self.over_pet || self.over_shell || self.vs.reply.open {
+            // The open bar keeps the deck up while the pointer wanders off to type elsewhere.
             self.leave_at = None;
             if self.vs.shell == ShellState::Idle {
                 self.vs.shell = shell::next_state(self.vs.shell, ShellEvent::Enter);
@@ -497,7 +549,8 @@ impl Pet {
         let on = self.vs.view == ShellView::Deck
             && (self.over_pet || self.over_shell)
             && !self.vs.sim.held
-            && !self.vs.menu.open;
+            && !self.vs.menu.open
+            && !self.vs.reply.open;
         if on == self.keys_on {
             return;
         }
@@ -552,7 +605,35 @@ impl Pet {
                     self.send_tick();
                 }
             }
+            StatusEvent::Command(outcome) => self.on_command(outcome),
         }
+    }
+
+    /// A Stop or a send answered (or timed out). Success closes the bar and keeps the card; a
+    /// refusal shows its reason in the bar, with the typed text still there.
+    fn on_command(&mut self, outcome: CommandOutcome) {
+        self.vs.stop_busy = false;
+        self.vs.reply.busy = false;
+        if outcome.ok {
+            if outcome.kind == CommandKind::Send {
+                self.vs.reply_edit.clear();
+            }
+            if self.vs.reply.open {
+                self.close_reply();
+            } else {
+                self.send_tick();
+            }
+            return;
+        }
+        let message = outcome
+            .error
+            .unwrap_or_else(|| "T3 Code refused it.".to_owned());
+        if !self.vs.reply.open {
+            // A failed Stop has no bar of its own; open the card's message bar to say why.
+            self.open_reply();
+        }
+        self.vs.reply.error = Some(message);
+        self.send_tick();
     }
 
     pub fn on_tray(&mut self, command: TrayCommand) {
@@ -927,6 +1008,113 @@ impl Pet {
         self.send_tick();
     }
 
+    // ---- live commands ---------------------------------------------------------------------
+
+    /// Stop the live card's run. Only with the live socket up and a run to name.
+    fn stop_live(&mut self) {
+        if !self.can_command || self.vs.stop_busy {
+            return;
+        }
+        let Some(live) = &self.live else {
+            return;
+        };
+        let (Some(thread_id), Some(run_id)) = (live.thread_id.clone(), live.run_id.clone()) else {
+            return;
+        };
+        self.vs.stop_busy = true;
+        let _ = self
+            .backend
+            .send(BackendIn::Interrupt { thread_id, run_id });
+        self.send_tick();
+    }
+
+    /// Open the follow-up bar on the front card, and take the keys for its field: the pet's global
+    /// shortcuts give way until the bar closes.
+    fn open_reply(&mut self) {
+        if !self.can_command {
+            return;
+        }
+        let front = self.vs.deck().get(self.vs.front_index()).cloned();
+        if !cards::followable(front.as_ref()) {
+            return;
+        }
+        self.reply_target =
+            front.map(|card| (card.id().to_owned(), card.thread().map(str::to_owned)));
+        self.vs.reply.open = true;
+        self.vs.reply.busy = false;
+        self.vs.reply.error = None;
+        self.sync_keys();
+        if let Some(overlay) = &self.overlay {
+            overlay.request_keys();
+        }
+        self.send_tick();
+    }
+
+    fn close_reply(&mut self) {
+        self.vs.reply.open = false;
+        self.vs.reply.busy = false;
+        self.vs.reply.error = None;
+        self.reply_target = None;
+        if let Some(overlay) = &self.overlay {
+            overlay.release_keys();
+        }
+        self.send_tick();
+        self.sync_keys();
+    }
+
+    /// Send the typed text as the chosen action: a Reply on a completed card, a Queue or a Steer on
+    /// the live one. The bar stays open with a busy state until the answer arrives.
+    fn send_reply(&mut self, mode: ReplyMode) {
+        if !self.can_command || self.vs.reply.busy {
+            return;
+        }
+        let text = self.vs.reply_edit.text.trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        let Some(front) = self.vs.deck().get(self.vs.front_index()).cloned() else {
+            return;
+        };
+        let kind = cards::bar_kind(Some(&front));
+        let thread = match &front {
+            DeckCard::Live(live) => live.thread_id.clone(),
+            DeckCard::Completed(reference) => self
+                .cards
+                .get(&reference.id)
+                .map(|card| card.thread_id.clone()),
+        };
+        let Some(thread) = thread else {
+            return;
+        };
+        let (follow_up, target_run_id) = match (kind, mode) {
+            (cards::BarKind::Reply, ReplyMode::Start) => (FollowUp::Start, None),
+            (cards::BarKind::Live, ReplyMode::Queue) => (FollowUp::Queue, None),
+            (cards::BarKind::Live, ReplyMode::Steer) => {
+                let run_id = self
+                    .live
+                    .as_ref()
+                    .filter(|live| live.thread_id.as_deref() == Some(thread.as_str()))
+                    .and_then(|live| live.run_id.clone());
+                let Some(run_id) = run_id else {
+                    self.vs.reply.error = Some("That thread is not running any more.".to_owned());
+                    self.send_tick();
+                    return;
+                };
+                (FollowUp::Steer, Some(run_id))
+            }
+            _ => return,
+        };
+        self.vs.reply.busy = true;
+        self.vs.reply.error = None;
+        let _ = self.backend.send(BackendIn::Dispatch {
+            thread_id: thread,
+            text,
+            follow_up,
+            target_run_id,
+        });
+        self.send_tick();
+    }
+
     fn quit(&mut self) {
         if self.quit {
             return;
@@ -1187,6 +1375,10 @@ impl Pet {
                 self.send_tick();
             }
             OverlayEvent::MenuClose => self.close_menu(),
+            OverlayEvent::StopLive => self.stop_live(),
+            OverlayEvent::ReplyOpen => self.open_reply(),
+            OverlayEvent::ReplyClose => self.close_reply(),
+            OverlayEvent::ReplySend(mode) => self.send_reply(mode),
         }
     }
 }

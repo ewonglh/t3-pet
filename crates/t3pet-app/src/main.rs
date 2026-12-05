@@ -8,10 +8,10 @@
 //! ```
 //!
 //! `T3PET_SCENE` picks the scene and `T3PET_THEME` picks `dark` (default) or `light`. Overlay
-//! scenes: `idle`, `working`, `waiting`, `expanded-stack`, `context-menu`. Settings scenes:
-//! `settings-general`, `settings-pets`, `settings-browse` (gallery), `settings-browse-list`,
-//! `settings-cards`, `settings-connection`, `settings-keyboard`, `settings-about`.
-//! `scripts/snap-scenes.ps1` renders every scene in both themes.
+//! scenes: `idle`, `working`, `waiting`, `expanded-stack`, `live-stop`, `reply-bar`, `live-reply`,
+//! `context-menu`. Settings scenes: `settings-general`, `settings-pets`, `settings-browse`
+//! (gallery), `settings-browse-list`, `settings-cards`, `settings-connection`, `settings-keyboard`,
+//! `settings-about`. `scripts/snap-scenes.ps1` renders every scene in both themes.
 //!
 //! `T3PET_OPEN_SETTINGS=1` opens the settings window at start-up, for checking it without the tray.
 
@@ -35,9 +35,9 @@ use std::sync::atomic::{AtomicBool, AtomicU8};
 use std::sync::mpsc;
 
 use rune::{
-    App, AppHandle, AppSpec, Cx, DisplayTarget, El, NativeDisplayId, OverlayHandle, OverlayInput,
-    OverlayLevel, OverlayOptions, OverlayPlacement, OverlaySpec, Shortcut, ShortcutId, Tx,
-    WindowOptions, WindowSpec, el,
+    App, AppHandle, AppSpec, Cx, DisplayTarget, El, KeyPolicy, NativeDisplayId, OverlayHandle,
+    OverlayInput, OverlayLevel, OverlayOptions, OverlayPlacement, OverlaySpec, Shortcut,
+    ShortcutId, Tx, WindowOptions, WindowSpec, el,
 };
 use t3pet_core::Keymap;
 use t3pet_core::cards::{CAP, CardStore};
@@ -171,7 +171,12 @@ fn snap_init() -> Snap {
 
 fn snap_view(snap: &Snap, _: &mut Cx<Snap>) -> El {
     match &snap.kind {
-        SnapKind::Overlay(vs) => overlay::view(vs, snap_sink),
+        SnapKind::Overlay(vs) => {
+            overlay::view(vs, snap_sink, |snap: &mut Snap| match &mut snap.kind {
+                SnapKind::Overlay(vs) => &mut vs.reply_edit,
+                SnapKind::Settings(_) => unreachable!("an overlay view has overlay state"),
+            })
+        }
         SnapKind::Settings(ui) => t3pet_ui::settings::view(
             ui,
             SETTINGS_SIZE.0,
@@ -367,7 +372,8 @@ fn windowed() {
             display: DisplayTarget::Native(NativeDisplayId::Windows(monitor_id)),
             level: OverlayLevel::AboveOverlays,
             input: OverlayInput::Regions,
-            keys: rune::KeyPolicy::None,
+            // OnDemand lets the reply bar take the keys when it opens, and never merely on show.
+            keys: KeyPolicy::OnDemand,
             ..Default::default()
         }),
         pet,
@@ -502,7 +508,7 @@ fn windowed() {
 
 fn pet_view(pet: &Pet, cx: &mut Cx<Pet>) -> El {
     cx.reduced_motion(pet.vs.reduced_motion);
-    overlay::view(&pet.vs, on_event)
+    overlay::view(&pet.vs, on_event, |pet: &mut Pet| &mut pet.vs.reply_edit)
 }
 
 fn on_event(pet: &mut Pet, event: OverlayEvent) {

@@ -29,11 +29,13 @@ pub use environment::{environment_id_path, read_environment_id, read_environment
 pub use fallback::{
     FallbackStatusSource, LiveInfo, LivePhase, RunDeduper, prefer_live, with_thought,
 };
-pub use live::{HttpExchanger, LiveConfig, LiveStatusSource, WebSocketTransport};
+pub use live::{
+    FollowUp, HttpExchanger, LiveConfig, LiveError, LiveStatusSource, WebSocketTransport,
+};
 pub use pairing::{
     Pairing, PairingError, PairingStore, pair_error, pair_with, server_from_input, token_from_input,
 };
-pub use poller::{SourceMode, SqliteStatusPoller, StatusEvent};
+pub use poller::{CommandKind, CommandOutcome, SourceMode, SqliteStatusPoller, StatusEvent};
 pub use queries::{ActivityStatus, LOOKBACK_MS, Queries, RECENT_MS};
 pub use token::{Cipher, TOKEN_FILE, TokenStore};
 

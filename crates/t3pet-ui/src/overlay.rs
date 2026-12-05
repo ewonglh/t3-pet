@@ -6,8 +6,8 @@
 //! owns no state machine and no T3 access.
 
 use rune::{
-    Color, Cursor, El, ImageFilter, LoopSpec, Phase, PointerPress, Shadow, TextStyle, WheelEvent,
-    col, el, icon, row, text,
+    Color, Cursor, El, ImageFilter, Key, LoopSpec, Phase, PointerPress, Shadow, TextEdit,
+    TextStyle, WheelEvent, col, edit_access, el, icon, row, text, text_input,
 };
 use t3pet_core::cards::{
     self, CardView, CompletedCardRef, DeckCard, LiveCard, LiveState, one_line, rel_time,
@@ -26,9 +26,13 @@ use crate::icons;
 use crate::sprite::LoadedSprite;
 use crate::tokens::{
     CARD_HEIGHT, CARD_WIDTH, DECK_GAP, DECK_HEIGHT, MENU_ITEM_HEIGHT, MENU_PAD, MENU_SEP_HEIGHT,
-    MENU_WIDTH, PILL_BUTTON, PILL_HEIGHT, PILL_WIDTH, RADIUS_CARD, RADIUS_PILL, ROUND_BTN,
-    STACK_STEP_FADE, STACK_STEP_SCALE, STACK_STEP_Y, ThemeTokens, glass_surface, pill_surface,
+    MENU_WIDTH, PILL_BUTTON, PILL_HEIGHT, PILL_WIDTH, RADIUS_CARD, RADIUS_PILL, REPLY_BAR_HEIGHT,
+    ROUND_BTN, STACK_STEP_FADE, STACK_STEP_SCALE, STACK_STEP_Y, ThemeTokens, glass_surface,
+    pill_surface,
 };
+
+/// The reply field's element key, for focus and tests.
+pub const REPLY_INPUT: &str = "reply-input";
 
 /// Everything the user can do to the overlay. `t3pet-app` turns these into actions.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,6 +61,32 @@ pub enum OverlayEvent {
     MenuHover(usize),
     MenuSubmenu(bool),
     MenuClose,
+    /// Stop the live card's run (`run.interrupt`).
+    StopLive,
+    /// Open the follow-up bar for the front card (nothing when it cannot take one).
+    ReplyOpen,
+    /// Close it, keeping nothing typed.
+    ReplyClose,
+    /// Send the typed text: a Reply, a Queue or a Steer.
+    ReplySend(ReplyMode),
+}
+
+/// How the bar sends: a Reply starts a run, a Queue waits behind it, a Steer feeds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplyMode {
+    Start,
+    Queue,
+    Steer,
+}
+
+/// The follow-up bar's state. The field's own model lives in [`OverlayViewState::reply_edit`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReplyState {
+    pub open: bool,
+    /// A command is on its way; buttons wait.
+    pub busy: bool,
+    /// Why the last send was refused; the text stays.
+    pub error: Option<String>,
 }
 
 /// The right-click menu: which rows are drawn, where it is anchored and what is highlighted.
@@ -118,6 +148,13 @@ pub struct OverlayViewState {
     pub swipe_x: f32,
     pub keys_active: bool,
     pub menu: MenuState,
+    /// The live socket can take commands: Stop, Reply and the follow-up bar exist only then.
+    pub can_command: bool,
+    /// A Stop is waiting for its answer.
+    pub stop_busy: bool,
+    pub reply: ReplyState,
+    /// The reply field's model, drawn by [`view`] and edited through its lens.
+    pub reply_edit: TextEdit,
     pub theme: ThemeTokens,
     pub reduced_motion: bool,
     pub viewport_origin: (f32, f32),
@@ -146,6 +183,10 @@ impl OverlayViewState {
             swipe_x: 0.0,
             keys_active: false,
             menu: MenuState::default(),
+            can_command: false,
+            stop_busy: false,
+            reply: ReplyState::default(),
+            reply_edit: TextEdit::new(""),
             theme: ThemeTokens::for_theme(ResolvedTheme::Light),
             reduced_motion: false,
             viewport_origin: (0.0, 0.0),
@@ -161,11 +202,14 @@ impl OverlayViewState {
         if let Some(live) = &self.live {
             deck.push(DeckCard::Live(live.clone()));
         }
-        deck.extend(
-            self.cards
-                .iter()
-                .map(|card| DeckCard::Completed(CompletedCardRef::new(card.id.clone(), None))),
-        );
+        deck.extend(self.cards.iter().map(|card| {
+            // The view has no thread ids; its own card id is an opaque token good enough for the
+            // bar's "can this card take a reply" rule, which is all the deck reads it for.
+            DeckCard::Completed(CompletedCardRef::new(
+                card.id.clone(),
+                Some(card.id.clone()),
+            ))
+        }));
         deck
     }
 
@@ -185,6 +229,17 @@ impl OverlayViewState {
 
     pub fn card_view(&self, id: &str) -> Option<&CardView> {
         self.cards.iter().find(|card| card.id == id)
+    }
+
+    /// Whether the follow-up bar is drawn: open, on the deck, over a card that can take it, with
+    /// the live socket connected.
+    pub fn reply_shown(&self) -> bool {
+        if self.view != ShellView::Deck || !self.reply.open {
+            return false;
+        }
+        let deck = self.deck();
+        let front = deck.get(self.front_index());
+        cards::reply_bar_wanted(front, true, true, self.can_command)
     }
 
     /// Copies the active pet frame and redraws the ground shadow. Call before [`view`]; nothing
@@ -229,7 +284,17 @@ impl OverlayViewState {
 
     fn shell_box(&self) -> (f32, f32) {
         match self.view {
-            ShellView::Deck => (CARD_WIDTH, PILL_HEIGHT + DECK_GAP + DECK_HEIGHT),
+            ShellView::Deck => (
+                CARD_WIDTH,
+                PILL_HEIGHT
+                    + DECK_GAP
+                    + DECK_HEIGHT
+                    + if self.reply_shown() {
+                        reply_lift()
+                    } else {
+                        0.0
+                    },
+            ),
             _ => (PILL_WIDTH, PILL_HEIGHT),
         }
     }
@@ -237,13 +302,18 @@ impl OverlayViewState {
     fn layout(&self) -> ShellLayout {
         let (width, height) = self.shell_box();
         let (w, h) = self.work;
+        let bar = if self.reply_shown() {
+            REPLY_BAR_HEIGHT
+        } else {
+            0.0
+        };
         let reserve = shell::reserve_height(
             PILL_HEIGHT,
             shell::GAP,
             CARD_HEIGHT,
             STACK_STEP_Y,
             cards::BEHIND as f32,
-            0.0,
+            bar,
         );
         let placement = shell::place(
             self.pet_box(),
@@ -274,9 +344,16 @@ impl OverlayViewState {
             pill_shift,
             chips,
             has_deck: self.view == ShellView::Deck,
+            has_bar: self.reply_shown(),
             shell_width: width,
         }
     }
+}
+
+/// The height the bar adds to the deck: its own, one gap from the front card, less the peeking
+/// edges it hangs over (Electron's negative margin).
+fn reply_lift() -> f32 {
+    REPLY_BAR_HEIGHT + DECK_GAP - cards::BEHIND as f32 * STACK_STEP_Y
 }
 
 /// One frame's shell placement, shared by drawing and by [`compute_overlay_box`].
@@ -285,6 +362,7 @@ struct ShellLayout {
     pill_shift: f32,
     chips: ChipSide,
     has_deck: bool,
+    has_bar: bool,
     shell_width: f32,
 }
 
@@ -292,7 +370,7 @@ impl ShellLayout {
     fn pill_top(&self) -> f32 {
         match self.placement.side {
             // Above a closed pill reserves only PILL_HEIGHT, so there is no deck to clear.
-            Side::Above if self.has_deck => self.placement.top + DECK_HEIGHT + DECK_GAP,
+            Side::Above if self.has_deck => self.deck_top() + DECK_HEIGHT + DECK_GAP,
             _ => self.placement.top,
         }
     }
@@ -300,7 +378,8 @@ impl ShellLayout {
     fn deck_top(&self) -> f32 {
         match self.placement.side {
             Side::Below => self.placement.top + PILL_HEIGHT + DECK_GAP,
-            Side::Above => self.placement.top,
+            // The bar lives in the extra room above the deck; the deck keeps its place.
+            Side::Above => self.placement.top + if self.has_bar { reply_lift() } else { 0.0 },
         }
     }
 
@@ -333,6 +412,19 @@ impl ShellLayout {
             Side::Above => deck.y + deck.height - CARD_HEIGHT / 2.0,
         };
         RectF::new(x, card_centre - CHIP_HEIGHT / 2.0, CHIP_WIDTH, CHIP_HEIGHT)
+    }
+
+    /// The bar hangs off the front card's far edge, one gap away, over the peeking cards.
+    fn reply_rect(&self) -> Option<RectF> {
+        if !self.has_bar {
+            return None;
+        }
+        let deck = self.deck_rect();
+        let y = match self.placement.side {
+            Side::Below => deck.y + CARD_HEIGHT + DECK_GAP,
+            Side::Above => deck.y + deck.height - CARD_HEIGHT - DECK_GAP - REPLY_BAR_HEIGHT,
+        };
+        Some(RectF::new(deck.x, y, CARD_WIDTH, REPLY_BAR_HEIGHT))
     }
 }
 
@@ -426,6 +518,9 @@ pub fn compute_overlay_box(v: &OverlayViewState, work_w: f32, work_h: f32) -> Vi
         rects.push(layout.pill_rect());
         if v.view == ShellView::Deck {
             rects.push(layout.deck_rect());
+            if let Some(bar) = layout.reply_rect() {
+                rects.push(bar);
+            }
             if v.cards.len() + usize::from(v.live.is_some()) >= 2 {
                 rects.push(layout.chips_rect());
             }
@@ -449,8 +544,13 @@ fn put(e: El, x: f32, y: f32, origin: (f32, f32)) -> El {
     e.absolute(x - origin.0, y - origin.1)
 }
 
-/// The whole overlay for this state.
-pub fn view<S: 'static>(v: &OverlayViewState, on: Sink<S>) -> El {
+/// The whole overlay for this state. `edit` is the lens to the reply field's model, which the app
+/// owns.
+pub fn view<S: 'static>(
+    v: &OverlayViewState,
+    on: Sink<S>,
+    edit: fn(&mut S) -> &mut TextEdit,
+) -> El {
     let t = &v.theme;
     let origin = v.viewport_origin;
     let layout = v.layout();
@@ -475,6 +575,9 @@ pub fn view<S: 'static>(v: &OverlayViewState, on: Sink<S>) -> El {
         children.push(pill(v, &layout, t, on));
         if v.view == ShellView::Deck {
             children.extend(deck(v, &layout, t, on));
+            if v.reply_shown() {
+                children.push(reply_bar(v, &layout, t, on, edit));
+            }
         }
     }
     if v.menu.open {
@@ -830,7 +933,7 @@ fn deck_card<S: 'static>(
             .on_hover_change::<S>(move |state, inside, _| {
                 on(state, OverlayEvent::ShellHover(inside))
             })
-            .child(card_body(v, card, t)),
+            .child(card_body(v, card, t, on)),
         on,
     )
 }
@@ -849,7 +952,12 @@ fn wheel_step<S: 'static>(el: El, on: Sink<S>) -> El {
     })
 }
 
-fn card_body(v: &OverlayViewState, card: &DeckCard, t: &ThemeTokens) -> El {
+fn card_body<S: 'static>(
+    v: &OverlayViewState,
+    card: &DeckCard,
+    t: &ThemeTokens,
+    on: Sink<S>,
+) -> El {
     let (status_icon, status_colour, status_word) = match card {
         DeckCard::Live(live) if live.state == LiveState::Waiting => (
             &icons::ALERT_CIRCLE,
@@ -974,6 +1082,71 @@ fn card_body(v: &OverlayViewState, card: &DeckCard, t: &ThemeTokens) -> El {
         );
     }
 
+    // Commands (#25): the live card can be stopped and, while it works, messaged; a completed
+    // card can be replied to. All of them only while the live socket is connected.
+    let title = match card {
+        DeckCard::Live(live) => live.title.clone(),
+        DeckCard::Completed(reference) => v
+            .card_view(&reference.id)
+            .map(|c| c.title.clone())
+            .unwrap_or_default(),
+    };
+    let mut controls: Vec<El> = Vec::new();
+    match card {
+        DeckCard::Live(live) if v.can_command && live.thread_id.is_some() => {
+            if cards::followable(Some(card)) {
+                controls.push(
+                    card_action(t, &format!("Message {}", title))
+                        .key("card-message")
+                        .child(icon(&icons::MESSAGE_SQUARE, 12.0).color(t.foreground))
+                        .on_press_tx::<S>(move |state, tx| {
+                            on(state, OverlayEvent::ReplyOpen);
+                            tx.focus(REPLY_INPUT, false);
+                        }),
+                );
+            }
+            if live.run_id.is_some() {
+                let busy = v.stop_busy;
+                let label = if busy {
+                    format!("Stopping {title}")
+                } else {
+                    format!("Stop {title}")
+                };
+                let button = card_action(t, &label)
+                    .key("card-stop")
+                    .disabled(busy)
+                    .child(if busy {
+                        spinner(
+                            v,
+                            "spin-stop",
+                            12.0,
+                            icon(&icons::LOADER, 12.0).color(t.muted_foreground),
+                        )
+                    } else {
+                        icon(&icons::SQUARE, 12.0).color(t.foreground)
+                    })
+                    .on_press_tx::<S>(move |state, _| on(state, OverlayEvent::StopLive));
+                controls.push(button);
+            }
+        }
+        DeckCard::Completed(reference) if v.can_command && v.card_view(&reference.id).is_some() => {
+            controls.push(
+                card_action(t, &format!("Reply to {title}"))
+                    .key("card-reply")
+                    .child(icon(&icons::MESSAGE_SQUARE, 12.0).color(t.foreground))
+                    .on_press_tx::<S>(move |state, tx| {
+                        on(state, OverlayEvent::ReplyOpen);
+                        tx.focus(REPLY_INPUT, false);
+                    }),
+            );
+        }
+        _ => {}
+    }
+    let width = controls.len() as f32 * ROUND_BTN + (controls.len().saturating_sub(1)) as f32 * 6.0;
+    if width > 0.0 {
+        column = column.max_w((284.0 - width - 8.0).max(96.0));
+    }
+
     let mut main = row()
         .size(CARD_WIDTH, CARD_HEIGHT)
         .pl(14.0)
@@ -983,6 +1156,9 @@ fn card_body(v: &OverlayViewState, card: &DeckCard, t: &ThemeTokens) -> El {
         .hit()
         .child(status)
         .child(column);
+    if !controls.is_empty() {
+        main = main.child(row().gap(6.0).children(controls));
+    }
 
     if let DeckCard::Completed(reference) = card
         && let Some(view) = v.card_view(&reference.id)
@@ -996,6 +1172,146 @@ fn card_body(v: &OverlayViewState, card: &DeckCard, t: &ThemeTokens) -> El {
         );
     }
     main
+}
+
+/// A round action inside a card: Stop, Message or Reply.
+fn card_action(t: &ThemeTokens, label: &str) -> El {
+    el().size(ROUND_BTN, ROUND_BTN)
+        .radius(RADIUS_PILL)
+        .center()
+        .fill(t.popover)
+        .border(1.0, t.card_border)
+        .shadow(2.0, 6.0, Color::BLACK.alpha(0.25))
+        .hover_fill(t.pill_hover)
+        .hit()
+        .role("button")
+        .label(label.to_owned())
+}
+
+/// The follow-up bar: one line under (or over) the front card, as wide as it, with the text field
+/// and the actions the card allows. Enter sends the primary action; Ctrl+Enter the other on a live
+/// card.
+fn reply_bar<S: 'static>(
+    v: &OverlayViewState,
+    layout: &ShellLayout,
+    t: &ThemeTokens,
+    on: Sink<S>,
+    edit: fn(&mut S) -> &mut TextEdit,
+) -> El {
+    let Some(rect) = layout.reply_rect() else {
+        return el().key("reply-bar");
+    };
+    let deck = v.deck();
+    let live = matches!(deck.get(v.front_index()), Some(DeckCard::Live(_)));
+    let has_run = matches!(
+        deck.get(v.front_index()),
+        Some(DeckCard::Live(live)) if live.run_id.is_some()
+    );
+    let empty = v.reply_edit.text.trim().is_empty();
+    let busy = v.reply.busy;
+
+    let field = text_input(&v.reply_edit, TextStyle::new(13.0, 400.0))
+        .key(REPLY_INPUT)
+        .single_line()
+        .max_len(2000)
+        .label("Follow-up message")
+        .placeholder("Send a follow-up.", t.muted_foreground)
+        .caret(t.foreground, t.primary.alpha(0.22))
+        .grow(1.0)
+        .min_w(0.0)
+        .on_edit(edit_access(edit))
+        .on_input_key(move |state: &mut S, event, tx: &mut rune::Tx| {
+            if event.key == Key::Escape {
+                on(state, OverlayEvent::ReplyClose);
+                tx.instant();
+                return true;
+            }
+            if event.key != Key::Enter {
+                return false;
+            }
+            let mode = if !live {
+                ReplyMode::Start
+            } else if event.mods.ctrl {
+                ReplyMode::Steer
+            } else {
+                ReplyMode::Queue
+            };
+            on(state, OverlayEvent::ReplySend(mode));
+            tx.instant();
+            true
+        });
+
+    let mut bar = glass_surface(
+        put(row().key("reply-bar"), rect.x, rect.y, v.viewport_origin),
+        t,
+        RADIUS_PILL,
+        false,
+    )
+    .size(CARD_WIDTH, REPLY_BAR_HEIGHT)
+    .pl(16.0)
+    .pr(5.0)
+    .gap(8.0)
+    .center_y()
+    .hit()
+    .role("group")
+    .label("Follow-up")
+    .child(field);
+
+    if let Some(error) = &v.reply.error {
+        bar = bar.child(
+            text(one_line(error, 64))
+                .font(TextStyle::new(12.0, 400.0))
+                .color(t.error_foreground)
+                .max_w(150.0)
+                .truncate(),
+        );
+    }
+
+    if busy {
+        bar = bar.child(spinner(
+            v,
+            "spin-reply",
+            14.0,
+            icon(&icons::LOADER, 14.0).color(t.muted_foreground),
+        ));
+    } else if live {
+        bar = bar
+            .child(
+                card_action(t, "Queue message")
+                    .key("reply-queue")
+                    .disabled(empty)
+                    .child(icon(&icons::LIST_END, 12.0).color(t.foreground))
+                    .on_press_tx::<S>(move |state, _| {
+                        on(state, OverlayEvent::ReplySend(ReplyMode::Queue))
+                    }),
+            )
+            .child(
+                card_action(t, "Steer run with message")
+                    .key("reply-steer")
+                    .disabled(empty || !has_run)
+                    .child(icon(&icons::NAVIGATION, 12.0).color(t.foreground))
+                    .on_press_tx::<S>(move |state, _| {
+                        on(state, OverlayEvent::ReplySend(ReplyMode::Steer))
+                    }),
+            );
+    } else {
+        bar = bar.child(
+            card_action(t, "Send follow-up")
+                .key("reply-send")
+                .disabled(empty)
+                .child(icon(&icons::ARROW_UP, 12.0).color(t.foreground))
+                .on_press_tx::<S>(move |state, _| {
+                    on(state, OverlayEvent::ReplySend(ReplyMode::Start))
+                }),
+        );
+    }
+
+    bar.child(
+        card_action(t, "Close follow-up")
+            .key("reply-close")
+            .child(icon(&icons::X, 12.0).color(t.foreground))
+            .on_press_tx::<S>(move |state, _| on(state, OverlayEvent::ReplyClose)),
+    )
 }
 
 fn round_button(t: &ThemeTokens, glyph: &'static rune::Icon, label: &str) -> El {
@@ -1231,6 +1547,35 @@ pub fn demo_state_with_theme(scene: &str, theme: ResolvedTheme) -> OverlayViewSt
             state.keys_active = true;
             state.cards.truncate(4);
         }
+        "live-stop" => {
+            state.shell = ShellState::Expanded;
+            state.view = ShellView::Deck;
+            state.rest_dot = None;
+            state.live = Some(demo_live(LiveState::Working));
+            state.can_command = true;
+            state.cards.truncate(2);
+            state.sim.frame.row = 7;
+        }
+        "reply-bar" => {
+            state.shell = ShellState::Expanded;
+            state.view = ShellView::Deck;
+            state.rest_dot = None;
+            state.can_command = true;
+            state.reply.open = true;
+            state.reply_edit = TextEdit::new("Send the release notes first.");
+            state.cards.truncate(2);
+        }
+        "live-reply" => {
+            state.shell = ShellState::Expanded;
+            state.view = ShellView::Deck;
+            state.rest_dot = None;
+            state.live = Some(demo_live(LiveState::Working));
+            state.can_command = true;
+            state.reply.open = true;
+            state.reply_edit = TextEdit::new("Also check the timer on the second card.");
+            state.cards.truncate(2);
+            state.sim.frame.row = 7;
+        }
         "context-menu" => {
             state.view = ShellView::Pill;
             state.shell = ShellState::Hovered;
@@ -1250,6 +1595,7 @@ fn demo_live(state: LiveState) -> LiveCard {
         state,
         title: "Fix the flaky card spinner".to_owned(),
         thread_id: Some("thread-1".to_owned()),
+        run_id: Some("run-live".to_owned()),
         more: 2,
         subagents: 1,
         thread_ids: vec!["thread-1".to_owned(), "thread-2".to_owned()],
@@ -1310,15 +1656,69 @@ mod tests {
     use super::*;
     use rune::{Cx, Env, Runtime};
 
-    /// The overlay's real view, with a state that ignores events: a headless frame runs the same
-    /// element tree, Taffy layout and hit lists the app would.
+    /// The overlay's real view, with a state that records the events it gets. A headless frame
+    /// runs the same element tree, Taffy layout and hit lists the app would.
     struct Demo {
         state: OverlayViewState,
+        events: Vec<OverlayEvent>,
+    }
+
+    impl Demo {
+        fn new(state: OverlayViewState) -> Self {
+            Self {
+                state,
+                events: Vec::new(),
+            }
+        }
+    }
+
+    fn demo_sink(s: &mut Demo, event: OverlayEvent) {
+        // The app's half, only as far as the view needs it: opening and closing the bar.
+        match &event {
+            OverlayEvent::ReplyOpen => s.state.reply.open = true,
+            OverlayEvent::ReplyClose => s.state.reply.open = false,
+            _ => {}
+        }
+        s.events.push(event);
     }
 
     fn demo_view(s: &Demo, cx: &mut Cx<Demo>) -> El {
         cx.reduced_motion(s.state.reduced_motion);
-        view(&s.state, |_: &mut Demo, _: OverlayEvent| {})
+        view(&s.state, demo_sink, |demo: &mut Demo| {
+            &mut demo.state.reply_edit
+        })
+    }
+
+    fn demo_runtime(state: OverlayViewState) -> Runtime<Demo> {
+        Runtime::new(
+            Demo::new(state),
+            demo_view,
+            (1100.0, 800.0),
+            Env::new(true, 1.0),
+        )
+    }
+
+    fn press_at(rt: &mut Runtime<Demo>, key: &str) {
+        let rect = rect_of(rt, key);
+        let (x, y) = (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn labels(rt: &Runtime<Demo>) -> Vec<String> {
+        rt.elements()
+            .into_iter()
+            .filter(|info| !info.exiting)
+            .filter_map(|info| info.label)
+            .collect()
+    }
+
+    fn focused_key(rt: &Runtime<Demo>) -> Option<String> {
+        rt.elements()
+            .into_iter()
+            .find(|element| element.focused)
+            .and_then(|element| element.key)
     }
 
     #[test]
@@ -1330,25 +1730,21 @@ mod tests {
             "expanded-stack",
             "context-menu",
         ] {
-            let mut rt = Runtime::new(
-                Demo {
-                    state: demo_state(scene),
-                },
-                demo_view,
-                (1100.0, 800.0),
-                Env::new(true, 1.0),
-            );
+            let mut rt = demo_runtime(demo_state(scene));
             rt.frame(0.0);
             assert_eq!(rt.state.state.view, demo_state(scene).view);
         }
     }
 
     fn rect_of(rt: &Runtime<Demo>, key: &str) -> [f32; 4] {
+        rect_of_opt(rt, key).unwrap_or_else(|| panic!("no element keyed {key}"))
+    }
+
+    fn rect_of_opt(rt: &Runtime<Demo>, key: &str) -> Option<[f32; 4]> {
         rt.elements()
             .into_iter()
-            .find(|info| info.key.as_deref() == Some(key))
-            .unwrap_or_else(|| panic!("no element keyed {key}"))
-            .rect
+            .find(|info| info.key.as_deref() == Some(key) && !info.exiting)
+            .map(|info| info.rect)
     }
 
     #[test]
@@ -1358,14 +1754,7 @@ mod tests {
         let layout = state.layout();
         let deck = layout.deck_rect();
         let pill = layout.pill_rect();
-        let mut rt = Runtime::new(
-            Demo {
-                state: demo_state("expanded-stack"),
-            },
-            demo_view,
-            (1100.0, 800.0),
-            Env::new(true, 1.0),
-        );
+        let mut rt = demo_runtime(demo_state("expanded-stack"));
         rt.frame(0.0);
 
         // The drawn sheet frame is 192 art px wide at scale 1, feet on the ground; the element
@@ -1428,12 +1817,7 @@ mod tests {
             assert!(rect.x >= 0.0 && rect.right() <= state.work.0);
             assert!(rect.y >= 0.0 && rect.bottom() <= state.work.1);
         }
-        let mut rt = Runtime::new(
-            Demo { state },
-            demo_view,
-            (1100.0, 800.0),
-            Env::new(true, 1.0),
-        );
+        let mut rt = demo_runtime(state);
         rt.frame(0.0);
         assert!(rect_of(&rt, "menu")[3] > 0.0);
         assert!(rect_of(&rt, "menu-sub")[3] > 0.0);
@@ -1446,6 +1830,9 @@ mod tests {
             "working",
             "waiting",
             "expanded-stack",
+            "live-stop",
+            "reply-bar",
+            "live-reply",
             "context-menu",
         ] {
             let state = demo_state(scene);
@@ -1543,12 +1930,7 @@ mod tests {
             0,
             "the test starts at the top of a turn"
         );
-        let mut rt = Runtime::new(
-            Demo { state },
-            demo_view,
-            (1100.0, 800.0),
-            Env::new(true, 1.0),
-        );
+        let mut rt = demo_runtime(state);
         rt.frame(0.0);
         let bell = rt.presented_pose("spin-bell").expect("the bell spinner");
         let card = rt.presented_pose("spin-card").expect("the card spinner");
@@ -1577,12 +1959,7 @@ mod tests {
         state.shell = ShellState::Expanded;
         state.view = ShellView::Deck;
         state.reduced_motion = false;
-        let mut rt = Runtime::new(
-            Demo { state },
-            demo_view,
-            (1100.0, 800.0),
-            Env::new(true, 1.0),
-        );
+        let mut rt = demo_runtime(state);
         rt.frame(0.0);
         assert!(rt.presented_pose("spin-bell").is_some());
         assert!(rt.presented_pose("spin-card").is_some());
@@ -1591,14 +1968,7 @@ mod tests {
     #[test]
     fn the_bell_button_has_one_status_icon() {
         for scene in ["working", "waiting"] {
-            let mut rt = Runtime::new(
-                Demo {
-                    state: demo_state(scene),
-                },
-                demo_view,
-                (1100.0, 800.0),
-                Env::new(true, 1.0),
-            );
+            let mut rt = demo_runtime(demo_state(scene));
             rt.frame(0.0);
             let elements = rt.elements();
             let bell = elements
@@ -1616,18 +1986,179 @@ mod tests {
     }
 
     #[test]
+    fn stop_and_message_exist_only_on_a_connected_live_card() {
+        let mut rt = demo_runtime(demo_state("live-stop"));
+        rt.frame(0.0);
+        let words = labels(&rt);
+        assert!(
+            words
+                .iter()
+                .any(|label| label == "Stop Fix the flaky card spinner"),
+            "{words:?}"
+        );
+        assert!(
+            words
+                .iter()
+                .any(|label| label == "Message Fix the flaky card spinner"),
+            "{words:?}"
+        );
+        assert!(rect_of(&rt, "card-stop")[3] > 0.0);
+
+        // No live socket, no commands.
+        rt.update(|demo, _| demo.state.can_command = false);
+        rt.frame(0.0);
+        let words = labels(&rt);
+        assert!(
+            !words.iter().any(|label| label.starts_with("Stop ")),
+            "{words:?}"
+        );
+        assert!(
+            !words.iter().any(|label| label.starts_with("Message ")),
+            "{words:?}"
+        );
+    }
+
+    #[test]
+    fn the_reply_bar_opens_focused_sends_and_closes() {
+        let mut state = demo_state("expanded-stack");
+        state.can_command = true;
+        let mut rt = demo_runtime(state);
+        rt.frame(0.0);
+        assert!(
+            labels(&rt)
+                .iter()
+                .any(|label| label.starts_with("Reply to ")),
+            "a completed card can be replied to"
+        );
+
+        press_at(&mut rt, "card-reply");
+        assert!(rt.state.state.reply.open);
+        assert!(rt.state.events.contains(&OverlayEvent::ReplyOpen));
+        assert_eq!(
+            focused_key(&rt).as_deref(),
+            Some(REPLY_INPUT),
+            "the field takes the keys when the bar opens"
+        );
+        assert!(rect_of(&rt, "reply-send")[3] > 0.0);
+        assert!(
+            labels(&rt)
+                .iter()
+                .all(|label| label != "Queue message" && label != "Steer run with message"),
+            "a completed card sends, it does not queue or steer"
+        );
+
+        rt.key(rune::KeyEvent {
+            key: Key::Escape,
+            mods: Default::default(),
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.state.reply.open, "Escape closes the bar");
+        assert!(rt.state.events.contains(&OverlayEvent::ReplyClose));
+        assert_eq!(focused_key(&rt), None, "the field gives the keys back");
+        assert!(rect_of_opt(&rt, "reply-bar").is_none(), "the bar is gone");
+
+        press_at(&mut rt, "card-reply");
+        rt.key(rune::KeyEvent {
+            key: Key::Text("H".into()),
+            mods: Default::default(),
+        });
+        rt.key(rune::KeyEvent {
+            key: Key::Text("i".into()),
+            mods: Default::default(),
+        });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.state.state.reply_edit.text, "Hi",
+            "typing reaches the app's field"
+        );
+        press_at(&mut rt, "reply-send");
+        assert!(
+            rt.state
+                .events
+                .contains(&OverlayEvent::ReplySend(ReplyMode::Start)),
+            "Send is usable once there is text"
+        );
+    }
+
+    #[test]
+    fn a_live_card_chooses_queue_or_steer() {
+        let mut rt = demo_runtime(demo_state("live-reply"));
+        rt.frame(0.0);
+        let labels = labels(&rt);
+        assert!(
+            labels.iter().any(|label| label == "Queue message"),
+            "{labels:?}"
+        );
+        assert!(
+            labels.iter().any(|label| label == "Steer run with message"),
+            "{labels:?}"
+        );
+        assert!(
+            labels.iter().all(|label| label != "Send follow-up"),
+            "a live card queues or steers rather than starting a run"
+        );
+        assert!(rect_of(&rt, "reply-queue")[3] > 0.0);
+        assert!(rect_of(&rt, "reply-steer")[3] > 0.0);
+
+        press_at(&mut rt, "reply-queue");
+        assert!(
+            rt.state
+                .events
+                .contains(&OverlayEvent::ReplySend(ReplyMode::Queue))
+        );
+        press_at(&mut rt, "reply-steer");
+        assert!(
+            rt.state
+                .events
+                .contains(&OverlayEvent::ReplySend(ReplyMode::Steer))
+        );
+    }
+
+    #[test]
+    fn the_reply_bar_sits_one_gap_from_the_front_card_inside_the_box() {
+        let state = demo_state("reply-bar");
+        let layout = state.layout();
+        let bar = layout.reply_rect().expect("a bar");
+        let deck = layout.deck_rect();
+        let below = layout.placement.side == Side::Below;
+        let card_y = if below {
+            deck.y
+        } else {
+            deck.y + deck.height - CARD_HEIGHT
+        };
+        let expected = if below {
+            card_y + CARD_HEIGHT + DECK_GAP
+        } else {
+            card_y - DECK_GAP - REPLY_BAR_HEIGHT
+        };
+        assert!((bar.y - expected).abs() < 0.01, "bar {bar:?}");
+        assert_eq!(bar.width, CARD_WIDTH);
+        assert_eq!(bar.height, REPLY_BAR_HEIGHT);
+        let boxed = compute_overlay_box(&state, state.work.0, state.work.1);
+        assert!(boxed.y <= bar.y && boxed.bottom() >= bar.bottom());
+
+        // Opening the bar reserves its room, so the deck and the pill do not move.
+        let mut closed = demo_state("reply-bar");
+        closed.reply.open = false;
+        let open_layout = state.layout();
+        let closed_layout = closed.layout();
+        assert!((open_layout.deck_rect().y - closed_layout.deck_rect().y).abs() < 0.01);
+        assert!((open_layout.pill_rect().y - closed_layout.pill_rect().y).abs() < 0.01);
+
+        let mut rt = demo_runtime(demo_state("reply-bar"));
+        rt.frame(0.0);
+        let drawn = rect_of(&rt, "reply-bar");
+        let (_, oy) = demo_state("reply-bar").viewport_origin;
+        assert!((drawn[1] - (bar.y - oy)).abs() < 0.5, "{drawn:?}");
+        assert!((drawn[3] - REPLY_BAR_HEIGHT).abs() < 0.5, "{drawn:?}");
+    }
+
+    #[test]
     fn a_click_on_the_transparent_margin_does_not_grab_the_pet() {
         let state = demo_state("expanded-stack");
         let (ox, oy) = state.viewport_origin;
         let b = state.pet_box();
-        let mut rt = Runtime::new(
-            Demo {
-                state: demo_state("expanded-stack"),
-            },
-            demo_view,
-            (1100.0, 800.0),
-            Env::new(true, 1.0),
-        );
+        let mut rt = demo_runtime(demo_state("expanded-stack"));
         rt.frame(0.0);
         let art = rect_of(&rt, "pet-art");
         // Inside the drawn frame, just outside the painted pet's left edge.

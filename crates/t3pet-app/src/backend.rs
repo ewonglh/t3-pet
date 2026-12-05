@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use rune::AppHandle;
 use rune::OverlayHandle;
 use t3pet_platform::{MonitorInfo, TrayCommand, TrayHandle, TrayState, cursor_pos, monitors};
-use t3pet_status::Pairing;
+use t3pet_status::{CommandKind, CommandOutcome, FollowUp, Pairing, StatusEvent};
 use t3pet_ui::settings::ConnectionView;
 
 use crate::Host;
@@ -39,6 +39,18 @@ pub enum BackendIn {
     Pairing(Result<Pairing, String>),
     Unpair,
     Retry,
+    /// Stop a run (`run.interrupt`).
+    Interrupt {
+        thread_id: String,
+        run_id: String,
+    },
+    /// Send a follow-up (`message.dispatch`): a Reply, a Queue or a Steer.
+    Dispatch {
+        thread_id: String,
+        text: String,
+        follow_up: FollowUp,
+        target_run_id: Option<String>,
+    },
     Stop,
 }
 
@@ -86,6 +98,9 @@ pub fn spawn_backend(
                 let view = service.view();
                 if published.as_ref() != Some(&view) {
                     published = Some(view.clone());
+                    let connected = service.can_command();
+                    let pet = overlay.clone();
+                    pet.update(move |pet, _| pet.set_can_command(connected));
                     let settings = settings.clone();
                     settings.update(move |window, _| window.set_connection(view));
                 }
@@ -113,6 +128,35 @@ pub fn spawn_backend(
                     Ok(BackendIn::Pairing(Err(message))) => service.set_message(message),
                     Ok(BackendIn::Unpair) => service.apply_pairing(None, false),
                     Ok(BackendIn::Retry) => service.retry(),
+                    Ok(BackendIn::Interrupt { thread_id, run_id }) => {
+                        if let Err(error) = service.interrupt(&thread_id, &run_id) {
+                            let outcome = CommandOutcome::refused(
+                                CommandKind::Stop,
+                                thread_id,
+                                error.message,
+                            );
+                            let pet = overlay.clone();
+                            pet.update(move |pet, _| pet.on_status(StatusEvent::Command(outcome)));
+                        }
+                    }
+                    Ok(BackendIn::Dispatch {
+                        thread_id,
+                        text,
+                        follow_up,
+                        target_run_id,
+                    }) => {
+                        if let Err(error) =
+                            service.dispatch(&thread_id, &text, follow_up, target_run_id.as_deref())
+                        {
+                            let outcome = CommandOutcome::refused(
+                                CommandKind::Send,
+                                thread_id,
+                                error.message,
+                            );
+                            let pet = overlay.clone();
+                            pet.update(move |pet, _| pet.on_status(StatusEvent::Command(outcome)));
+                        }
+                    }
                     Ok(BackendIn::Stop) => break,
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,

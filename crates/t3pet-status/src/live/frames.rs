@@ -19,8 +19,12 @@ pub const PROTOCOL: u32 = 2;
 
 /// The streaming call the live source uses: the whole thread list, then deltas.
 pub const SUBSCRIBE_SHELL: &str = "orchestration.subscribeShell";
-/// The one mutating call the pet needs; sent by the reply bar (a later milestone).
+/// The one mutating call the pet needs, for Stop and a follow-up.
 pub const DISPATCH_COMMAND: &str = "orchestration.dispatchCommand";
+/// The `dispatchCommand` command that stops a run.
+pub const INTERRUPT_COMMAND: &str = "run.interrupt";
+/// The `dispatchCommand` command that sends a message.
+pub const MESSAGE_DISPATCH: &str = "message.dispatch";
 
 /// A short-lived WebSocket ticket from `POST /api/auth/websocket-ticket/rpc`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -336,6 +340,137 @@ pub fn subscribe_shell_input() -> Value {
     json!({ "requestCompletionMarker": true })
 }
 
+// ---- commands -----------------------------------------------------------------------------
+//
+// The input to `orchestration.dispatchCommand` is T3's own command union. Both builders are pure:
+// the caller supplies a fresh id per command, so there is no clock and no socket here. Optional
+// fields are left out when unset, never sent as `null`.
+
+/// How a message reaches a thread: immediately (an idle thread), queued behind the run that is
+/// going, or fed into it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DispatchMode {
+    /// Start a run now; what a Reply on a completed card sends.
+    StartImmediately,
+    /// Wait behind the run that is going (Queue).
+    QueueAfterActive,
+    /// Feed the run that is going (Steer); needs its run id.
+    SteerActive,
+}
+
+impl DispatchMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::StartImmediately => "start_immediately",
+            Self::QueueAfterActive => "queue_after_active",
+            Self::SteerActive => "steer_active",
+        }
+    }
+
+    /// A mode named by a settings value or a test; anything else is `None`.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "start_immediately" => Some(Self::StartImmediately),
+            "queue_after_active" => Some(Self::QueueAfterActive),
+            "steer_active" => Some(Self::SteerActive),
+            _ => None,
+        }
+    }
+}
+
+/// A command the pet refuses to build. It never reaches the socket.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CommandError {
+    /// A dispatch mode the contract does not have.
+    UnknownMode(String),
+    /// `steer_active` needs the run it steers.
+    SteerNeedsRun,
+}
+
+impl std::fmt::Display for CommandError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownMode(mode) => write!(formatter, "unsupported dispatch mode: {mode}"),
+            Self::SteerNeedsRun => formatter.write_str("a steer needs the run it steers"),
+        }
+    }
+}
+
+impl std::error::Error for CommandError {}
+
+/// A `run.interrupt` command. `reason` and `holdQueue` are optional and left out when unset.
+pub fn interrupt_command(
+    command_id: &str,
+    thread_id: &str,
+    run_id: &str,
+    reason: Option<&str>,
+    hold_queue: Option<bool>,
+) -> Value {
+    let mut command = json!({
+        "type": INTERRUPT_COMMAND,
+        "commandId": command_id,
+        "threadId": thread_id,
+        "runId": run_id,
+    });
+    if let Some(reason) = reason.filter(|reason| !reason.is_empty())
+        && let Some(map) = command.as_object_mut()
+    {
+        map.insert("reason".to_owned(), Value::String(reason.to_owned()));
+    }
+    if let Some(hold_queue) = hold_queue
+        && let Some(map) = command.as_object_mut()
+    {
+        map.insert("holdQueue".to_owned(), Value::Bool(hold_queue));
+    }
+    command
+}
+
+/// The `dispatchMode` object. `steer_active` without its target run is rejected rather than sent.
+pub fn dispatch_mode(
+    mode: DispatchMode,
+    target_run_id: Option<&str>,
+) -> Result<Value, CommandError> {
+    Ok(match mode {
+        DispatchMode::StartImmediately | DispatchMode::QueueAfterActive => {
+            json!({ "type": mode.as_str() })
+        }
+        DispatchMode::SteerActive => {
+            let target = target_run_id
+                .filter(|run| !run.is_empty())
+                .ok_or(CommandError::SteerNeedsRun)?;
+            json!({ "type": mode.as_str(), "targetRunId": target })
+        }
+    })
+}
+
+/// A `message.dispatch` command, with the actor and source T3's own web client sends. The
+/// attachments list is always sent, empty: the contract requires it.
+pub fn message_dispatch_command(
+    command_id: &str,
+    message_id: &str,
+    thread_id: &str,
+    text: &str,
+    mode: DispatchMode,
+    target_run_id: Option<&str>,
+) -> Result<Value, CommandError> {
+    Ok(json!({
+        "type": MESSAGE_DISPATCH,
+        "commandId": command_id,
+        "threadId": thread_id,
+        "messageId": message_id,
+        "text": text,
+        "attachments": [],
+        "createdBy": "user",
+        "creationSource": "web",
+        "dispatchMode": dispatch_mode(mode, target_run_id)?,
+    }))
+}
+
+/// The Request that sends a built command.
+pub fn dispatch_request_frame(id: impl ToString, command: Value) -> Frame {
+    request_frame(id, DISPATCH_COMMAND, command)
+}
+
 /// `{ ticket, expiresAt }` from the websocket-ticket call, however the server wrapped it: a bare
 /// object, an RPC `Exit` around one, or a success value holding another `value`. `None` when there
 /// is no usable ticket.
@@ -529,5 +664,110 @@ mod tests {
         let string = Frame::parse(r#"{"_tag":"Ack","requestId":"12"}"#).expect("an ack");
         assert_eq!(string.request_id(), Some("12"));
         assert_eq!(number, string);
+    }
+
+    #[test]
+    fn an_interrupt_names_the_thread_and_run_and_omits_what_is_unset() {
+        assert_eq!(
+            interrupt_command("c1", "th-1", "r1", None, None),
+            json!({
+                "type": "run.interrupt",
+                "commandId": "c1",
+                "threadId": "th-1",
+                "runId": "r1",
+            })
+        );
+        let held = interrupt_command("c2", "th-1", "r1", Some("because"), Some(true));
+        assert_eq!(held["reason"], "because");
+        assert_eq!(held["holdQueue"], true);
+        assert!(held.get("reason").is_some() && held.get("holdQueue").is_some());
+    }
+
+    #[test]
+    fn a_dispatch_mode_is_the_contract_shape_and_a_steer_needs_its_run() {
+        assert_eq!(
+            dispatch_mode(DispatchMode::StartImmediately, None),
+            Ok(json!({ "type": "start_immediately" }))
+        );
+        assert_eq!(
+            dispatch_mode(DispatchMode::QueueAfterActive, None),
+            Ok(json!({ "type": "queue_after_active" }))
+        );
+        assert_eq!(
+            dispatch_mode(DispatchMode::SteerActive, Some("r9")),
+            Ok(json!({ "type": "steer_active", "targetRunId": "r9" }))
+        );
+        assert_eq!(
+            dispatch_mode(DispatchMode::SteerActive, None),
+            Err(CommandError::SteerNeedsRun)
+        );
+        assert_eq!(
+            dispatch_mode(DispatchMode::SteerActive, Some("")),
+            Err(CommandError::SteerNeedsRun)
+        );
+        assert_eq!(
+            DispatchMode::parse("teleport").map(|_| ()),
+            None,
+            "an unknown mode parses to nothing"
+        );
+    }
+
+    #[test]
+    fn a_message_dispatch_carries_the_required_contract_fields() {
+        let command = message_dispatch_command(
+            "c1",
+            "m1",
+            "th-1",
+            "Hello",
+            DispatchMode::QueueAfterActive,
+            None,
+        )
+        .expect("a command");
+        assert_eq!(
+            command,
+            json!({
+                "type": "message.dispatch",
+                "commandId": "c1",
+                "threadId": "th-1",
+                "messageId": "m1",
+                "text": "Hello",
+                "attachments": [],
+                "createdBy": "user",
+                "creationSource": "web",
+                "dispatchMode": { "type": "queue_after_active" },
+            })
+        );
+        let steer = message_dispatch_command(
+            "c2",
+            "m2",
+            "th-1",
+            "Go",
+            DispatchMode::SteerActive,
+            Some("r1"),
+        )
+        .expect("a steer");
+        assert_eq!(
+            steer["dispatchMode"],
+            json!({ "type": "steer_active", "targetRunId": "r1" })
+        );
+        assert_eq!(
+            message_dispatch_command("c3", "m3", "th-1", "Go", DispatchMode::SteerActive, None),
+            Err(CommandError::SteerNeedsRun)
+        );
+    }
+
+    #[test]
+    fn a_command_request_uses_the_dispatch_tag() {
+        let frame = dispatch_request_frame("4", interrupt_command("c1", "t", "r", None, None));
+        match &frame {
+            Frame::Request {
+                id, tag, payload, ..
+            } => {
+                assert_eq!(id, "4");
+                assert_eq!(tag, DISPATCH_COMMAND);
+                assert_eq!(payload["type"], INTERRUPT_COMMAND);
+            }
+            other => panic!("not a request: {other:?}"),
+        }
     }
 }

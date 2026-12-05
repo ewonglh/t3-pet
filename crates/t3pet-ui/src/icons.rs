@@ -153,6 +153,20 @@ lucide!(
     r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#,
 );
 lucide!(
+    LIST_END,
+    "list-end",
+    r#"<path d="M16 12H3"/>"#,
+    r#"<path d="M16 6H3"/>"#,
+    r#"<path d="M10 18H3"/>"#,
+    r#"<path d="M21 6v10a2 2 0 0 1-2 2h-5"/>"#,
+    r#"<path d="m16 16-2 2 2 2"/>"#,
+);
+lucide!(
+    NAVIGATION,
+    "navigation",
+    r#"<path d="M3 11 22 2 13 21 11 13 3 11"/>"#,
+);
+lucide!(
     SEARCH,
     "search",
     r#"<path d="m21 21-4.34-4.34"/>"#,

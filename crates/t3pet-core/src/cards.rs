@@ -482,6 +482,9 @@ pub struct LiveCard {
     pub state: LiveState,
     pub title: String,
     pub thread_id: Option<String>,
+    /// The run going now, as `run.interrupt` names it: the Stop button's target, and a Steer's
+    /// `targetRunId`. Both sources fill it while the card is working; it is `None` when idle.
+    pub run_id: Option<String>,
     pub more: u32,
     pub subagents: u32,
     pub thread_ids: Vec<String>,
@@ -1241,6 +1244,7 @@ mod tests {
             state: LiveState::Working,
             title: "Fix it".into(),
             thread_id: Some("t2".into()),
+            run_id: None,
             more: 1,
             subagents: 0,
             thread_ids: vec!["t2".into(), "t1".into()],

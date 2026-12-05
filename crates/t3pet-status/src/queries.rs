@@ -491,6 +491,12 @@ fn live_of(
         let r = running.first()?;
         (&r.thread_id, &r.title)
     };
+    // The run going on the card's thread, for Stop and a Steer; a parent busy only through its
+    // subagents has no run of its own, so there is nothing to name.
+    let top_run = running
+        .iter()
+        .find(|r| r.thread_id == *top_thread)
+        .and_then(|r| r.run_id.clone());
     let mut threads: Vec<String> = Vec::new();
     for id in pending
         .iter()
@@ -510,6 +516,7 @@ fn live_of(
         },
         title: top_title.clone().unwrap_or_default(),
         thread_id: top_thread.clone().filter(|id| !id.is_empty()),
+        run_id: top_run,
         more: threads.len().saturating_sub(1) as u32,
         subagents: top_thread
             .as_ref()

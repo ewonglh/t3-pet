@@ -15,7 +15,7 @@ use std::collections::HashSet;
 
 use t3pet_core::cards::{CompletedRun, LiveState};
 
-use crate::live::LiveStatusSource;
+use crate::live::{FollowUp, LiveError, LiveStatusSource};
 use crate::poller::{SourceMode, SqliteStatusPoller, StatusEvent};
 use crate::queries::ActivityStatus;
 
@@ -189,6 +189,33 @@ impl FallbackStatusSource {
         }
     }
 
+    /// Stops a run on the live socket. Refused when the socket is not live: the poller cannot
+    /// write, so a click with no live connection has nothing behind it.
+    pub fn interrupt(&self, thread_id: &str, run_id: &str) -> Result<(), LiveError> {
+        let live = self
+            .live
+            .as_ref()
+            .filter(|live| live.is_ready())
+            .ok_or_else(LiveError::not_connected)?;
+        live.interrupt(thread_id, run_id)
+    }
+
+    /// Sends a message over the live socket (Reply, Queue or Steer), with the same refusal.
+    pub fn dispatch(
+        &self,
+        thread_id: &str,
+        text: &str,
+        follow_up: FollowUp,
+        target_run_id: Option<&str>,
+    ) -> Result<(), LiveError> {
+        let live = self
+            .live
+            .as_ref()
+            .filter(|live| live.is_ready())
+            .ok_or_else(LiveError::not_connected)?;
+        live.dispatch(thread_id, text, follow_up, target_run_id)
+    }
+
     pub fn set_poll_ms(&self, ms: u64) {
         self.poller.set_poll_ms(ms);
     }
@@ -201,13 +228,16 @@ impl FallbackStatusSource {
                 StatusEvent::Activity(activity) => self.poll_activity = activity,
                 StatusEvent::RunCompleted(run) => completed.push(run),
                 StatusEvent::Mode(mode) => self.poll_mode = Some(mode),
+                StatusEvent::Command(_) => {} // the poller has no socket to answer on
             }
         }
+        let mut commands = Vec::new();
         if let Some(live) = self.live.as_ref() {
             for event in live.drain() {
                 match event {
                     StatusEvent::Activity(activity) => self.live_activity = activity,
                     StatusEvent::RunCompleted(run) => completed.push(run),
+                    StatusEvent::Command(outcome) => commands.push(outcome),
                     StatusEvent::Mode(mode) => match mode {
                         SourceMode::Live => self.live_failed = false,
                         SourceMode::Error => {
@@ -221,6 +251,9 @@ impl FallbackStatusSource {
         }
 
         let mut events = Vec::new();
+        for outcome in commands {
+            events.push(StatusEvent::Command(outcome));
+        }
         let mode = if self.is_connected() {
             Some(SourceMode::Live)
         } else {
@@ -291,6 +324,7 @@ mod tests {
             state,
             title: thread.to_owned(),
             thread_id: Some(thread.to_owned()),
+            run_id: None,
             more: 0,
             subagents: 0,
             thread_ids: vec![thread.to_owned()],

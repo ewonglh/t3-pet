@@ -307,3 +307,34 @@ thread-detail subscription per live thread.
 
 Not used: `queued-run.cancel`, `queued-run.edit`, `queued-run.reorder` and
 `queued-message.promote-to-steer` (the user manages the queue in T3 Code).
+
+## As built in Rust (milestone 8c)
+
+The port keeps the wire shapes above and the same one-socket rule:
+
+- **Builders.** `crates/t3pet-status/src/live/frames.rs` has `interrupt_command` and
+  `message_dispatch_command` next to the frame shapes. A fresh UUID is made per command by the
+  live source. `dispatch_mode` rejects `steer_active` without its run and refuses a mode the
+  contract does not have (`CommandError`), so a bad value never reaches the socket.
+- **Requests and answers.** `LiveStatusSource` queues a Stop or a send to the thread that owns
+  the socket. That thread sends a `Request` and matches the `Exit` by request id, with a 5 s
+  timeout (`LiveConfig::request_timeout_ms`); a dropped socket fails everything in flight. The
+  answer arrives as `StatusEvent::Command`, and the streaming `subscribeShell` path (chunks,
+  `Ack`, `Ping`/`Pong`) is untouched by a request in flight.
+- **Who may write.** `LiveStatusSource::interrupt(thread, run)` and
+  `dispatch(thread, text, FollowUp, target)` refuse unless the shell has synchronised.
+  `FallbackStatusSource` and `LiveService` forward that refusal; the database poller still
+  cannot write anything.
+- **The card's run.** `LiveCard` carries the active run id (from the shell's `activeRunId`,
+  else its latest run), so Stop and a Steer name the run without a second status shape. A thread
+  that has ended has no live card, so no old run id leaks out.
+- **The overlay.** The live card has Stop and, while it works, Message; a completed card has
+  Reply. The bar's field is the app's `TextEdit` reached through a lens, so typing and the
+  caret never live in the view's copy. Enter sends the card's primary action (Reply, or Queue on a
+  live card), Ctrl+Enter steers, Escape closes. The overlay takes the keyboard only while the bar
+  is open (`KeyPolicy::OnDemand` with `request_keys` / `release_keys`), and the hover-scoped
+  card shortcuts step aside until it closes.
+- **Steer shape.** This milestone follows the task: Steer sends the contract's
+  `{ type: "steer_active", targetRunId }`, with the active run the shell gave the card. The
+  Electron app sent `start_immediately` + `deliveryIntent: "steer"` instead (above); both are
+  in the contract's union, and the Rust port uses the one that names the run it steers.

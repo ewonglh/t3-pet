@@ -13,6 +13,7 @@ rusqlite = { workspace = true }
 # The optional live source: a ticket over HTTP, then T3 Code's own WebSocket on a plain thread.
 reqwest = { workspace = true }
 tungstenite = { workspace = true }
+uuid = { workspace = true }
 # Kept (unused) so Cargo.lock stays put while sibling crates change in parallel: the status poll
 # loop and the live source are plain std threads. Drop this if tokio never earns its place.
 tokio = { workspace = true }

@@ -554,6 +554,9 @@ fn live_of(waiting: &[&LiveThread], running: &[&LiveThread]) -> Option<LiveCard>
         },
         title: top.title.clone(),
         thread_id: Some(top.thread_id.clone()),
+        // The active run, for Stop and a Steer; the latest run is only a fallback (a waiting
+        // thread can still have one, but a thread whose run has ended is not in this list).
+        run_id: top.active_run_id.clone().or_else(|| top.run_id.clone()),
         more: thread_ids.len().saturating_sub(1) as u32,
         subagents: 0, // the shell does not say how many subagents a thread has
         thread_ids,
@@ -842,6 +845,29 @@ mod tests {
             }
             .is_live()
         );
+    }
+
+    #[test]
+    fn the_live_card_carries_the_active_run_for_stop_and_steer() {
+        let model = model();
+        let live = model.activity(NOW).live.expect("a live card");
+        assert_eq!(live.thread_id.as_deref(), Some("a"));
+        assert_eq!(
+            live.run_id.as_deref(),
+            Some("ra"),
+            "the working thread's active run"
+        );
+
+        // A thread that has finished is not the live card, so no run id leaks from an old turn.
+        let mut done = model;
+        done.apply(&item(json!({
+            "kind": "thread.updated",
+            "thread": {
+                "threadId": "a", "title": "Build the parser", "status": "completed",
+                "latestRunId": "ra", "latestRunCompletedAt": iso(100),
+            },
+        })));
+        assert_eq!(done.activity(NOW).live, None);
     }
 
     #[test]

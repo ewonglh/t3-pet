@@ -14,6 +14,8 @@ pub const ROUND_BTN: f32 = 24.0;
 pub const RADIUS_CARD: f32 = 12.0;
 /// A capsule. Rune clamps a radius to half the box, so the CSS `999px` never needs more.
 pub const RADIUS_PILL: f32 = 999.0;
+/// The follow-up bar: one line, as wide as a card (`--reply-bar-height`).
+pub const REPLY_BAR_HEIGHT: f32 = 36.0;
 pub const STACK_STEP_Y: f32 = 7.0;
 pub const STACK_STEP_SCALE: f32 = 0.02;
 pub const STACK_STEP_FADE: f32 = 0.22;

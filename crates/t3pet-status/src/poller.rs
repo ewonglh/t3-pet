@@ -33,6 +33,39 @@ pub enum SourceMode {
     Error,
 }
 
+/// What a command over the live socket was: Stop, or a sent message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandKind {
+    Stop,
+    Send,
+}
+
+/// The outcome of one live command, reported once the socket answered, refused, or timed out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandOutcome {
+    pub kind: CommandKind,
+    /// The thread the command was for, so the card that asked can clear its busy state.
+    pub thread_id: String,
+    pub ok: bool,
+    /// A short reason for the card when `ok` is false. Never the token or a message body.
+    pub error: Option<String>,
+}
+
+impl CommandOutcome {
+    pub fn refused(
+        kind: CommandKind,
+        thread_id: impl Into<String>,
+        error: impl Into<String>,
+    ) -> Self {
+        Self {
+            kind,
+            thread_id: thread_id.into(),
+            ok: false,
+            error: Some(error.into()),
+        }
+    }
+}
+
 /// One change worth waking the overlay for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StatusEvent {
@@ -41,6 +74,8 @@ pub enum StatusEvent {
     /// A finished run, oldest first, each reported once.
     RunCompleted(CompletedRun),
     Mode(SourceMode),
+    /// A live command's answer. Only the live source emits these; the poller cannot write.
+    Command(CommandOutcome),
 }
 
 /// What the background thread needs from its handle.
