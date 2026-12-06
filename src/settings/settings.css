@@ -177,13 +177,6 @@ mark { background: color-mix(in srgb, var(--primary) 24%, transparent); color: i
 :root[data-motion="reduce"] .dialog[open] { animation: none; }
 .dialog__title { margin: 0 0 var(--space-2); font-size: var(--text-lg); font-weight: var(--weight-semibold); }
 .dialog__body { margin: 0 0 var(--space-2); font-size: var(--text-sm); color: var(--muted-foreground); line-height: 1.5; }
-/* A Codex pet's removal also takes it out of Codex (#165), so that case is marked as a warning: the
-   same amber as the live card's "needs your input", on the chip tint, so it reads as a warning
-   without becoming a second error or a colour-only cue (the words carry the meaning). */
-.dialog__warn[hidden] { display: none; }
-.dialog__warn { margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-3); border-left: 2px solid var(--waiting-foreground);
-  border-radius: var(--radius-sm); background: color-mix(in srgb, var(--waiting-foreground) 10%, transparent);
-  font-size: var(--text-sm); color: var(--foreground); line-height: 1.5; }
 .dialog__error[hidden] { display: none; }
 .dialog__error { margin: 0 0 var(--space-2); font-size: var(--text-sm); color: var(--error-foreground); }
 .dialog__actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }

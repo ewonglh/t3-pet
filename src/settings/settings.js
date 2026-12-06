@@ -578,9 +578,8 @@
   }
 
   // Removing a pet (#164, #165) asks first, in a modal dialog in T3 Code's style: it names the pet,
-  // says which folder is deleted. A Codex pet is also removed from Codex, which shares ~/.codex/pets,
-  // so that case gets a warning above the buttons; Petdex keeps the plain sentence. Nothing is sent
-  // until Remove is pressed, and the main process checks the folder again before deleting it, using
+  // says which folder is deleted: for a Codex pet, the folder Codex itself reads (~/.codex/pets),
+  // which says enough without a separate warning box. Nothing is sent until Remove is pressed, and the main process checks the folder again before deleting it, using
   // the source it listed the pet under. The answer carries the new tiles, so the picker, Browse and
   // the tray all agree at once. One dialog, reused; a state push repainting the tiles behind it
   // leaves it alone.
@@ -590,16 +589,9 @@
     if (!removeDlg || removeDlg.open) return;
     removing = p;
     $('prd-title').textContent = 'Remove ' + p.name + '?';
-    const warn = $('prd-warn');
-    if (p.source === 'codex') {
-      $('prd-body').textContent = "This deletes its folder from Codex's pets folder (~/.codex/pets).";
-      warn.textContent = 'Codex uses this folder too, so the pet is removed from Codex as well.';
-      warn.hidden = false;
-    } else {
-      $('prd-body').textContent = 'This deletes its folder from the Petdex pets folder. You can install it again from Browse.';
-      warn.textContent = '';
-      warn.hidden = true;
-    }
+    $('prd-body').textContent = p.source === 'codex'
+      ? "This deletes its folder from Codex's pets folder (~/.codex/pets)."
+      : 'This deletes its folder from the Petdex pets folder. You can install it again from Browse.';
     const err = $('prd-error'); err.hidden = true; err.textContent = '';
     $('prd-go').disabled = false; $('prd-cancel').disabled = false;
     removeDlg.showModal();
