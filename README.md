@@ -84,9 +84,17 @@ one in front with three peeking out behind, stepped through with the two chips o
 edge, the wheel or the keys. Clicking a card opens that thread in T3 Code. A thread that newly
 finishes, fails or starts waiting on you opens the stack on its own, with its card in front.
 
+A thread you have snoozed in T3 Code gets no card either, and is not counted as unread. When it
+wakes, because its timer has passed or because it needs something from you, its card comes back at
+the front of the stack with a small alarm clock and the word "Woke", and the stack opens. Opening the
+card, dismissing it or visiting the thread in T3 Code clears the chip. See
+[docs/cards.md](docs/cards.md) for the rules.
+
 Dismiss the front card with its x, or swipe it sideways: past about 96 px, or a quick flick, the
 card goes, and a short drag springs back. Dismissing hides the card and keeps it hidden, but it does
 not settle the thread in T3 Code (see [Limits](#limits)).
+
+![Pip with the pill open and a live card at the front of the stack, showing a line of what the agent is thinking in place of "Working…", with the two edge chips reading 1 / 4](docs/images/live-card-thought.png)
 
 ![Pip's nine rows](assets/animations.png)
 
@@ -156,6 +164,8 @@ Stop, Reply, Queue and Steer need the connection; without it they are absent, no
 Everything else works unpaired: the pet reads T3 Code's local database, read-only, to make the cards
 and the status.
 
+![Settings → Connection while paired: the Connection row reads Connected, and the Paired connection row offers Replace token and Unpair](docs/images/settings-connection-paired.png)
+
 ## Settings
 
 Open Settings from the gear in the pill, the right-click menu or the tray. The search box at the top
@@ -204,6 +214,8 @@ switches to it. Grid view downloads about 2 MB per pet for its picture. Browse n
 connection; pets you already installed keep working offline. It has its own **Refresh** for the
 list and a **Clear cache** for the downloaded pictures.
 
+![Settings → Pet with Browse open in list view: the search field, kind filter and list/grid switch above rows of Petdex pets with their creators and kinds, and the pet count with Clear cache underneath. The list view draws no pet pictures](docs/images/settings-pet-browse.png)
+
 ### Installed
 
 Pets are read from `~/.petdex/pets` and `~/.codex/pets`, one folder each with a `pet.json` and a
@@ -217,6 +229,8 @@ To remove a pet, press the small cross beside it and confirm. This works for Pet
 alike and deletes only that pet's folder. Pip is built in, so it cannot be removed. A Codex pet
 lives in `~/.codex/pets`, which Codex uses too, so removing one also removes it from Codex; the
 dialog says so before anything is deleted.
+
+![The remove dialog for a Codex pet: "Remove Pip?", saying it deletes the folder from Codex's pets folder, with the warning that Codex uses this folder too so the pet is removed from Codex as well, above Cancel and Remove](docs/images/remove-codex-pet.png)
 
 ### Gaze frames
 
