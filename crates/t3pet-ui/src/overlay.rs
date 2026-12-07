@@ -1883,7 +1883,7 @@ mod tests {
         rt.frame(0.0);
         assert!(shows_woke(&rt));
 
-        rt.state.state.cards[0].woke_at = None;
+        rt.update(|demo, _| demo.state.cards[0].woke_at = None);
         rt.frame(1.0 / 60.0);
         assert!(!shows_woke(&rt));
     }
