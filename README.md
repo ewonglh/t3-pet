@@ -57,17 +57,16 @@ see `docs/release.md`.
 ### The Rust rewrite (in development)
 
 A native rewrite in Rust with the [Rune](https://github.com/anomalyco/rune) UI toolkit lives beside
-the Electron app under `crates/` (`Cargo.toml` pins the toolchain in `rust-toolchain.toml`). It is
+the Electron app under `crates/`; `rust-toolchain.toml` selects its toolchain. It is
 **not shipped yet**: the Electron app is still the product, and the two trees stay together until
 the owner has accepted the native build on Windows. When the rewrite lands, it will be the same pet,
 card stack and settings window as one native Windows binary.
 
 - The crates are split by job: `t3pet-core` (pure logic), `t3pet-status` (reads T3 state),
-  `t3pet-platform` (Win32 glue), `t3pet-ui` (the Rune views) and `t3pet-app` (the wiring).
+  `t3pet-petdex` (pet downloads), `t3pet-platform` (Win32 glue), `t3pet-ui` (the Rune views)
+  and `t3pet-app` (the wiring).
 - Build it with `cargo run -p t3pet-app`; check it with `cargo test --workspace`,
   `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings`.
-- Do not add features to the Electron tree for the rewrite and do not add features to the rewrite
-  for the Electron release; see `AGENTS.md`.
 - The proposed native CI workflow is documented in `docs/native-ci.md` and is not enabled. The
   active release path is still the Electron installer.
 

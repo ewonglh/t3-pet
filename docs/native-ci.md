@@ -32,20 +32,23 @@ It would trigger on a push to `main`, on every pull request, and by hand with `w
 
 ## Why it is not enabled here
 
-- The owner has not accepted the native build on Windows yet. Until then the Electron app is the
+- The owner has not authorised execution of the proposed native code yet. The Electron app is the
   shipping product, and adding a Rust CI job would run the rewrite's code on every push and pull
-  request before that acceptance.
+  request before that execution approval.
 - The contributor's own workflow also pinned their `feat/rust-rune-rewrite` branch by name. On
   `main` after the fork's rename, that line would be stale.
 
 ## Enabling it later
 
-Once the owner has accepted the native build:
+After static review and explicit owner approval to build and test the native code:
 
 1. Add the workflow back at `.github/workflows/ci.yml` with the steps above (the contributor's
    version in PR #207 is the starting point).
 2. Drop the contributor's branch entry from `push.branches`, leaving `main`.
 3. Keep `pull_request: {}` so every pull request is checked.
 4. Optionally fold the same checks into `.github/workflows/release.yml` before the packaging step, so
-   a tagged release cannot ship what a pull request would have failed. This is the one change to the
+   a tagged release cannot ship what a pull request would have failed. This is a separate change to the
    active release path, and it needs the owner's approval.
+
+Enabling checks supports Windows validation; it does not approve shipping the native app. The
+owner must still accept the tested build and approve each merge and any release separately.

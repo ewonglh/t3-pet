@@ -1753,13 +1753,6 @@ mod tests {
         assert!(only.join("boba").exists());
         remove(only);
     }
-                .unwrap_err()
-                .0
-                .contains("could not find")
-        );
-        remove(root);
-        remove(codex);
-    }
 
     #[test]
     fn plan_removal_switches_to_pip_only_for_the_chosen_pet() {
