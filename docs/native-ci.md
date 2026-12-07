@@ -10,6 +10,8 @@ workflow, and exposes a manual dispatch event. The Electron app remains the ship
 The workflow checks formatting, runs Clippy and workspace tests with the lockfile, and renders
 headless scenes into `target/snaps`. Scene images are uploaded as `native-scenes`. A run is limited
 to 45 minutes; a newer run for the same pull request cancels the previous one.
+A formatting failure also uploads a `native-format` patch for review, so formatting can be fixed
+without running native tools locally. The workflow does not commit or push that patch.
 
 The checkout has read-only repository permissions and does not retain Git credentials. No installer,
 release, tag or publication step is included. Tests and scenes use temporary home, application-data,

@@ -35,7 +35,23 @@ jobs:
         with:
           cache-on-failure: true
       - name: Check formatting
+        id: format
         run: cargo fmt --all --check
+      - name: Prepare formatting patch
+        if: failure() && steps.format.outcome == 'failure'
+        shell: pwsh
+        run: |
+          cargo fmt --all
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $formatPatch = Join-Path $env:RUNNER_TEMP 'native-format.patch'
+          git diff --binary --no-ext-diff --no-textconv "--output=$formatPatch"
+      - name: Keep formatting patch
+        if: failure() && steps.format.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-format
+          path: ${{ runner.temp }}/native-format.patch
+          if-no-files-found: ignore
       - name: Lint
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Prepare synthetic runtime paths
