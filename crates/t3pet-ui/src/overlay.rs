@@ -1357,23 +1357,29 @@ fn chips<S: 'static>(
 ) -> El {
     let rect = layout.chips_rect();
     let active = v.keys_active;
-    let border = if active {
-        t.accent_glass
-    } else {
-        t.card_border
-    };
     let count = format!("{} / {}", front + 1, total);
     let chip = |glyph: &'static rune::Icon, label: &str| {
-        el().size(ROUND_BTN, ROUND_BTN)
+        let surface = el()
+            .size(ROUND_BTN, ROUND_BTN)
             .radius(RADIUS_PILL)
             .center()
             .fill(t.popover)
-            .border(1.0, border)
+            .border(1.0, t.card_border)
             .hover_fill(t.pill_hover)
             .hit()
             .role("button")
-            .label(label.to_owned())
-            .child(icon(glyph, 12.0).color(t.foreground))
+            .label(label.to_owned());
+        let surface = if active {
+            surface.child(
+                el().absolute(0.0, 0.0)
+                    .size(ROUND_BTN, ROUND_BTN)
+                    .radius(RADIUS_PILL)
+                    .fill(t.pill_hover),
+            )
+        } else {
+            surface
+        };
+        surface.child(icon(glyph, 12.0).color(t.foreground))
     };
     put(col(), rect.x, rect.y, v.viewport_origin)
         .size(rect.width, rect.height)
