@@ -133,14 +133,14 @@ pub fn to_screen(rect: RectF, area: RectF) -> RectF {
 
 /// How long the window keeps a size its content has grown out of before it shrinks. A card deck
 /// opening and closing, or a menu, changes the content for a moment; shrinking on the same frame
-/// would resize the window back and forth and tear the drawing surface down twice.
+/// would add another resize during a brief layout transition.
 pub const VIEWPORT_SHRINK_MS: u64 = 130;
 
 /// The overlay window's size while the pet-sized viewport follows what it draws (#189). The
 /// window's position is not smoothed: it moves with the content every frame, so only the size
 /// needs care. A grow happens at once, because content that does not fit would be clipped, and a
-/// shrink waits [`VIEWPORT_SHRINK_MS`] for the smaller size to hold, because a resize tears down
-/// and remakes the drawing surface.
+/// shrink waits [`VIEWPORT_SHRINK_MS`] for the smaller size to hold, to reduce repeated
+/// surface reconfiguration.
 ///
 /// Pure and clock-free: the caller passes the frame's time, so a headless test can drive it. The
 /// content's position is never passed in, so a pet walking while the size holds still cannot keep
@@ -2141,7 +2141,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sizer_does_not_shrink_while_the_pet_moves_differently_each_frame() {
+    fn moving_content_does_not_postpone_a_stable_size_shrink() {
         // A pet walking with the deck closed: the size stays put, and the shrinking size is the
         // same in every frame even though the window keeps moving, so the delay runs down.
         let mut sizer = ViewportSizer::start_at((300.0, 600.0));

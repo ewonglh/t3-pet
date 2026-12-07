@@ -481,8 +481,8 @@ impl Pet {
             overlay.set_display(DisplayTarget::Native(NativeDisplayId::Windows(m.id)));
         }
         // A fixed-size overlay takes the `Rect`'s width and height as its content size on every
-        // placement, so one request moves and resizes together. Rune applies both in the same
-        // event-loop turn, so the window never draws a frame at the old size in the new place.
+        // placement. Queue it with the renderer origin above; visible resize and DPI behaviour
+        // still needs Windows verification.
         overlay.set_placement(Some(OverlayPlacement::Rect {
             x,
             y,

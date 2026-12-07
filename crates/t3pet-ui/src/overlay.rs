@@ -2237,13 +2237,14 @@ mod tests {
 
     /// Re-origins a demo scene onto a pet-sized window, as the app does each frame: the box is the
     /// content's union and the origin is where the window sits, kept inside the work area.
-    fn pet_sized(state: &mut OverlayViewState) {
+    fn pet_sized(state: &mut OverlayViewState) -> ViewportBox {
         let b = compute_overlay_box(state, state.work.0, state.work.1);
         state.viewport_origin = (b.x, b.y);
+        b
     }
 
     #[test]
-    fn children_are_never_above_or_left_of_a_nonzero_viewport_origin() {
+    fn visible_children_fit_inside_the_pet_sized_runtime() {
         // The window shows only the box around the content and the renderer subtracts the box's
         // origin from every position (#189). So with the origin well away from the work area's
         // top-left corner, no drawn element may land at a negative window coordinate: that is the
@@ -2258,11 +2259,16 @@ mod tests {
             "live-reply",
             "context-menu",
         ] {
-            let mut rt = demo_runtime(demo_state(scene));
-            // Nudge the pet toward the middle-right so the origin is well away from (0, 0).
-            rt.state.state.sim.x = 900.0;
-            pet_sized(&mut rt.state.state);
-            let (ox, oy) = rt.state.state.viewport_origin;
+            let mut state = demo_state(scene);
+            state.sim.x = 900.0;
+            let bounds = pet_sized(&mut state);
+            let (ox, oy) = state.viewport_origin;
+            let mut rt = Runtime::new(
+                Demo::new(state),
+                demo_view,
+                (bounds.width, bounds.height),
+                Env::new(true, 1.0),
+            );
             assert!(
                 ox > 0.0 && oy >= 0.0,
                 "{scene}: origin {ox},{oy} is at the corner"
@@ -2285,6 +2291,10 @@ mod tests {
                     "{scene}: {key} at {x},{y} is above or left of the window origin"
                 );
                 assert!(w >= 0.0 && h >= 0.0, "{scene}: {key} has a negative size");
+                assert!(
+                    x + w <= bounds.width + 1.0 && y + h <= bounds.height + 1.0,
+                    "{scene}: {key} extends past the viewport's right or bottom edge"
+                );
             }
         }
     }
