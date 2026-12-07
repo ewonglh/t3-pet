@@ -23,7 +23,7 @@ pub use cards::{
 pub use pet_model::{AnimKind, LoadedPet, PetAnim, PetError, PetImage, SheetScan};
 pub use physics::{
     ChangeReason, DisplayRect, GazeFrame, GazeKind, Mode, PetBox, PetSimulation, PressKind, RectF,
-    SheetMetrics, Status, ViewportBox,
+    SheetMetrics, Status, ViewportBox, ViewportSizer,
 };
 pub use secret::Cipher;
 pub use settings::{

@@ -2234,4 +2234,58 @@ mod tests {
         assert!(menu_contains(&state, sub.x + 4.0, sub.y + 4.0));
         assert!(!menu_contains(&state, 0.0, 0.0));
     }
+
+    /// Re-origins a demo scene onto a pet-sized window, as the app does each frame: the box is the
+    /// content's union and the origin is where the window sits, kept inside the work area.
+    fn pet_sized(state: &mut OverlayViewState) {
+        let b = compute_overlay_box(state, state.work.0, state.work.1);
+        state.viewport_origin = (b.x, b.y);
+    }
+
+    #[test]
+    fn children_are_never_above_or_left_of_a_nonzero_viewport_origin() {
+        // The window shows only the box around the content and the renderer subtracts the box's
+        // origin from every position (#189). So with the origin well away from the work area's
+        // top-left corner, no drawn element may land at a negative window coordinate: that is the
+        // cut-off a wrong origin causes, and a full-work-area window could not show it.
+        for scene in [
+            "idle",
+            "working",
+            "waiting",
+            "expanded-stack",
+            "live-stop",
+            "reply-bar",
+            "live-reply",
+            "context-menu",
+        ] {
+            let mut rt = demo_runtime(demo_state(scene));
+            // Nudge the pet toward the middle-right so the origin is well away from (0, 0).
+            rt.state.state.sim.x = 900.0;
+            pet_sized(&mut rt.state.state);
+            let (ox, oy) = rt.state.state.viewport_origin;
+            assert!(
+                ox > 0.0 && oy >= 0.0,
+                "{scene}: origin {ox},{oy} is at the corner"
+            );
+            rt.frame(0.0);
+            for key in [
+                "pet",
+                "pill",
+                "deck",
+                "card-run-1",
+                "rest-dot",
+                "reply-bar",
+                "menu",
+            ] {
+                let Some([x, y, w, h]) = rect_of_opt(&rt, key) else {
+                    continue;
+                };
+                assert!(
+                    x >= -1.0 && y >= -1.0,
+                    "{scene}: {key} at {x},{y} is above or left of the window origin"
+                );
+                assert!(w >= 0.0 && h >= 0.0, "{scene}: {key} has a negative size");
+            }
+        }
+    }
 }

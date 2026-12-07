@@ -131,6 +131,113 @@ pub fn to_screen(rect: RectF, area: RectF) -> RectF {
     RectF::new(area.x + rect.x, area.y + rect.y, rect.width, rect.height)
 }
 
+/// How long the window keeps a size its content has grown out of before it shrinks. A card deck
+/// opening and closing, or a menu, changes the content for a moment; shrinking on the same frame
+/// would resize the window back and forth and tear the drawing surface down twice.
+pub const VIEWPORT_SHRINK_MS: u64 = 130;
+
+/// The overlay window's size while the pet-sized viewport follows what it draws (#189). The
+/// window's position is not smoothed: it moves with the content every frame, so only the size
+/// needs care. A grow happens at once, because content that does not fit would be clipped, and a
+/// shrink waits [`VIEWPORT_SHRINK_MS`] for the smaller size to hold, because a resize tears down
+/// and remakes the drawing surface.
+///
+/// Pure and clock-free: the caller passes the frame's time, so a headless test can drive it. The
+/// content's position is never passed in, so a pet walking while the size holds still cannot keep
+/// a shrink waiting.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ViewportSizer {
+    /// The size the window is at, in DIP. `None` before the first frame: that frame's wanted size
+    /// is taken as it is, so the window starts at the pet rather than at the whole work area.
+    size: Option<(f32, f32)>,
+    /// A smaller size the content has wanted since the given millisecond.
+    pending: Option<((f32, f32), u64)>,
+}
+
+impl ViewportSizer {
+    /// A sizer already at `size`, for the box `main` creates the window at before the first tick.
+    pub fn start_at(size: (f32, f32)) -> Self {
+        Self {
+            size: Some((size.0.max(1.0), size.1.max(1.0))),
+            pending: None,
+        }
+    }
+
+    /// Forgets the size and any pending shrink: a new display, scale or work area is a new frame
+    /// of reference, so the box that arrives with it is taken as it is.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// This frame's window size for content wanting `want` DIP, at `now_ms`. `hold` keeps the
+    /// current size and forgets a pending shrink: a held pet, an open menu or a swipe is content
+    /// about to change again, and shrinking under the user's hand resizes the surface mid-gesture.
+    pub fn step(&mut self, want: (f32, f32), now_ms: u64, hold: bool) -> (f32, f32) {
+        let want = (want.0.max(1.0), want.1.max(1.0));
+        let Some(size) = self.size else {
+            self.size = Some(want);
+            return want;
+        };
+        if want.0 > size.0 || want.1 > size.1 {
+            // Grow at once on the axes that need it and leave the others alone; a smaller axis is
+            // a shrink, which waits below.
+            let grown = (size.0.max(want.0), size.1.max(want.1));
+            self.size = Some(grown);
+            self.pending = None;
+            return grown;
+        }
+        if want == size || hold {
+            self.pending = None;
+            return size;
+        }
+        match self.pending {
+            Some((held, since)) if held == want => {
+                if now_ms.saturating_sub(since) >= VIEWPORT_SHRINK_MS {
+                    self.size = Some(want);
+                    self.pending = None;
+                    want
+                } else {
+                    size
+                }
+            }
+            _ => {
+                self.pending = Some((want, now_ms));
+                size
+            }
+        }
+    }
+
+    /// When a pending shrink falls due, so a caller with an idle pet can wake it for that frame.
+    pub fn pending_shrink_at(&self) -> Option<u64> {
+        self.pending.map(|(_, since)| since + VIEWPORT_SHRINK_MS)
+    }
+
+    /// The size the window is at, once a frame has run.
+    pub fn size(&self) -> Option<(f32, f32)> {
+        self.size
+    }
+}
+
+/// The window's rectangle in work-area DIP: `content`'s box at the sizer's `size`, kept inside
+/// `area` and moved as little as possible off the content.
+///
+/// The window's origin is the point the renderer subtracts from every position (#189), so the
+/// content is only fully visible when it fits `size` and starts at or after the origin; the sizer
+/// keeps the size at or above the content for that reason, and this clamps the window to the work
+/// area at the screen's edges.
+pub fn viewport_window(content: RectF, size: (f32, f32), area: RectF) -> RectF {
+    let right = area.x + area.width;
+    let bottom = area.y + area.height;
+    let width = size.0.clamp(1.0, area.width.max(1.0));
+    let height = size.1.clamp(1.0, area.height.max(1.0));
+    // The content's near edge if it fits, otherwise the far edge that keeps the window on screen;
+    // the content is drawn exactly at its work-area position, so this also keeps its origin
+    // within the window whenever it fits the size.
+    let x = content.x.clamp(area.x, (right - width).max(area.x));
+    let y = content.y.clamp(area.y, (bottom - height).max(area.y));
+    RectF::new(x, y, width, height)
+}
+
 /// Whether a window got the rectangle it was asked for. A size 1 DIP off at a fractional scale is
 /// Windows rounding, so it counts as applied.
 pub fn rect_matches(want: RectF, got: RectF) -> bool {
@@ -1975,6 +2082,123 @@ mod tests {
             RectF::new(10.0, 20.0, 136.0, 216.0),
             RectF::new(10.0, 20.0, 138.0, 216.0)
         ));
+    }
+
+    #[test]
+    fn the_viewport_window_holds_the_content_and_stays_in_the_area() {
+        let area = RectF::new(0.0, 0.0, 1920.0, 1040.0);
+        // The window is the same size as its content. It sits exactly on the content (the content
+        // is never above or left of its own origin), so nothing is cut.
+        let content = RectF::new(400.0, 500.0, 300.0, 400.0);
+        assert_eq!(
+            viewport_window(content, (300.0, 400.0), area),
+            RectF::new(400.0, 500.0, 300.0, 400.0)
+        );
+        // A window taller than its content never covers the content's top edge: the origin stays
+        // at or above it, so the content is still drawn from its own coordinates.
+        let win = viewport_window(RectF::new(400.0, 100.0, 120.0, 200.0), (300.0, 700.0), area);
+        assert_eq!(win, RectF::new(400.0, 100.0, 300.0, 700.0));
+        // At the screen edges it is clamped, and an oversized axis is cut to the work area.
+        let edge = viewport_window(RectF::new(1880.0, 1010.0, 40.0, 40.0), (300.0, 200.0), area);
+        assert_eq!(edge, RectF::new(1620.0, 840.0, 300.0, 200.0));
+        let big = viewport_window(RectF::new(-20.0, -10.0, 40.0, 40.0), (4000.0, 3000.0), area);
+        assert_eq!(big, area);
+    }
+
+    #[test]
+    fn the_sizer_moves_a_moving_pet_at_a_constant_size_with_no_trail() {
+        let mut sizer = ViewportSizer::default();
+        let (w, h) = (300.0, 420.0);
+        let mut now = 0;
+        for i in 0..120 {
+            now += 16;
+            // The content slides across the screen: only its size reaches the sizer.
+            let got = sizer.step((w, h), now, false);
+            assert_eq!(got, (w, h), "the window walked at frame {i}");
+        }
+        assert_eq!(sizer.size(), Some((w, h)));
+        assert_eq!(sizer.pending_shrink_at(), None);
+    }
+
+    #[test]
+    fn the_sizer_grows_at_once_and_waits_for_a_smaller_size_to_hold() {
+        let mut sizer = ViewportSizer::default();
+        assert_eq!(sizer.step((120.0, 200.0), 0, false), (120.0, 200.0));
+        // A deck opening grows the window on that frame, on both axes.
+        assert_eq!(sizer.step((260.0, 600.0), 16, false), (260.0, 600.0));
+        // One axis growing keeps the other.
+        assert_eq!(sizer.step((300.0, 400.0), 32, false), (300.0, 600.0));
+        // The deck closing is a smaller size: held until it has wanted it for the whole delay.
+        assert_eq!(sizer.step((120.0, 200.0), 48, false), (300.0, 600.0));
+        assert_eq!(sizer.pending_shrink_at(), Some(48 + VIEWPORT_SHRINK_MS));
+        assert_eq!(sizer.step((120.0, 200.0), 100, false), (300.0, 600.0));
+        assert_eq!(
+            sizer.step((120.0, 200.0), 48 + VIEWPORT_SHRINK_MS, false),
+            (120.0, 200.0),
+            "the smaller size held for the delay"
+        );
+        assert_eq!(sizer.pending_shrink_at(), None);
+    }
+
+    #[test]
+    fn the_sizer_does_not_shrink_while_the_pet_moves_differently_each_frame() {
+        // A pet walking with the deck closed: the size stays put, and the shrinking size is the
+        // same in every frame even though the window keeps moving, so the delay runs down.
+        let mut sizer = ViewportSizer::start_at((300.0, 600.0));
+        let mut now = 0;
+        for _ in 0..8 {
+            now += 16;
+            assert_eq!(sizer.step((120.0, 200.0), now, false), (300.0, 600.0));
+        }
+        assert_eq!(sizer.step((120.0, 200.0), 200, false), (120.0, 200.0));
+    }
+
+    #[test]
+    fn the_sizer_gives_up_a_shrink_that_grows_back() {
+        let mut sizer = ViewportSizer::start_at((300.0, 600.0));
+        assert_eq!(sizer.step((120.0, 200.0), 0, false), (300.0, 600.0));
+        assert_eq!(sizer.pending_shrink_at(), Some(VIEWPORT_SHRINK_MS));
+        // The content grows again before the delay: the pending shrink is forgotten, not paused, so
+        // a deck that closes and reopens does not leave a stale deadline behind.
+        assert_eq!(sizer.step((320.0, 600.0), 50, false), (320.0, 600.0));
+        assert_eq!(sizer.pending_shrink_at(), None);
+        assert_eq!(sizer.step((120.0, 200.0), 60, false), (320.0, 600.0));
+        assert_eq!(sizer.pending_shrink_at(), Some(60 + VIEWPORT_SHRINK_MS));
+    }
+
+    #[test]
+    fn the_sizer_holds_its_size_while_a_gesture_is_in_flight() {
+        let mut sizer = ViewportSizer::start_at((300.0, 600.0));
+        let mut now = 0;
+        while now < 1000 {
+            now += 16;
+            assert_eq!(
+                sizer.step((120.0, 200.0), now, true),
+                (300.0, 600.0),
+                "held at {now}"
+            );
+        }
+        assert_eq!(sizer.pending_shrink_at(), None, "no shrink was ever queued");
+        // The gesture ends and the smaller size holds for the delay, then applies.
+        assert_eq!(sizer.step((120.0, 200.0), 1016, false), (300.0, 600.0));
+        assert_eq!(
+            sizer.step((120.0, 200.0), 1016 + VIEWPORT_SHRINK_MS, false),
+            (120.0, 200.0)
+        );
+    }
+
+    #[test]
+    fn the_sizer_takes_the_first_frame_and_resets_cleanly() {
+        let mut sizer = ViewportSizer::default();
+        // The first frame is the pet-sized window, never the whole work area.
+        assert_eq!(sizer.step((180.0, 260.0), 0, false), (180.0, 260.0));
+        assert_eq!(sizer.size(), Some((180.0, 260.0)));
+        assert_eq!(sizer.step((120.0, 200.0), 10, false), (180.0, 260.0));
+        // A new display's box arrives as it is, with no shrink carried across.
+        sizer.reset();
+        assert_eq!(sizer.size(), None);
+        assert_eq!(sizer.pending_shrink_at(), None);
+        assert_eq!(sizer.step((90.0, 160.0), 20, false), (90.0, 160.0));
     }
 
     fn grounded() -> PetSimulation {
