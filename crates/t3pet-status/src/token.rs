@@ -4,9 +4,9 @@
 //! under `~/.t3`. The file holds ciphertext from the platform's DPAPI, entered through the
 //! [`Cipher`] trait so the file logic is testable without the real cipher.
 //!
-//! A token is a secret: it is never logged, and a file that cannot be read (a different Windows
-//! account, a corrupt write, or something too large) is treated as no token and removed, so it
-//! cannot keep failing. An empty token means "not paired" and removes the file.
+//! A token is never logged. An unreadable file is treated as no token without changing its bytes:
+//! another account or reader format must not erase a pairing during migration. An explicit unpair
+//! or saving an empty token removes the file.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -46,28 +46,24 @@ impl<C: Cipher> TokenStore<C> {
         &self.file
     }
 
-    /// The saved token, or `""`. A file that cannot be decrypted is no token, and is removed.
+    /// The saved token, or `""`. Failed reads leave the saved ciphertext unchanged.
     pub fn read(&self) -> String {
         let Ok(metadata) = fs::metadata(&self.file) else {
             return String::new();
         };
         if metadata.len() > MAX_BYTES as u64 {
-            self.remove();
             return String::new();
         }
         let Ok(sealed) = fs::read(&self.file) else {
             return String::new();
         };
         if sealed.len() > MAX_BYTES {
-            self.remove();
             return String::new();
         }
         let Ok(plain) = self.cipher.decrypt(&sealed) else {
-            self.remove();
             return String::new();
         };
         let Ok(text) = String::from_utf8(plain) else {
-            self.remove();
             return String::new();
         };
         text.trim().to_owned()
@@ -186,27 +182,27 @@ mod tests {
     }
 
     #[test]
-    fn a_corrupt_file_is_no_token_and_is_removed() {
+    fn an_unreadable_file_is_no_token_and_is_preserved() {
         let dir = temp_dir("corrupt");
         let store = TokenStore::in_dir(&dir, Broken);
         fs::write(store.file(), b"something else").unwrap();
         assert_eq!(store.read(), "");
-        assert!(!store.file().exists(), "the unusable file is removed");
+        assert_eq!(fs::read(store.file()).unwrap(), b"something else");
         let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
-    fn a_file_over_the_maximum_is_no_token_and_is_removed() {
+    fn a_file_over_the_maximum_is_no_token_and_is_preserved() {
         let dir = temp_dir("large");
         let store = TokenStore::in_dir(&dir, Flip);
         fs::write(store.file(), vec![0u8; MAX_BYTES + 1]).unwrap();
         assert_eq!(store.read(), "");
-        assert!(!store.file().exists());
+        assert_eq!(fs::read(store.file()).unwrap(), vec![0u8; MAX_BYTES + 1]);
         let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
-    fn invalid_utf8_after_decryption_is_no_token_and_is_removed() {
+    fn invalid_utf8_after_decryption_is_no_token_and_is_preserved() {
         let dir = temp_dir("utf8");
         struct Garbage;
         impl Cipher for Garbage {
@@ -220,7 +216,23 @@ mod tests {
         let store = TokenStore::in_dir(&dir, Garbage);
         fs::write(store.file(), b"x").unwrap();
         assert_eq!(store.read(), "");
-        assert!(!store.file().exists());
+        assert_eq!(fs::read(store.file()).unwrap(), b"x");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_different_reader_keeps_the_original_pairing_usable() {
+        let dir = temp_dir("reader-migration");
+        let original = TokenStore::in_dir(&dir, Flip);
+        assert!(original.write("kept"));
+        let saved = fs::read(original.file()).unwrap();
+
+        let incompatible = TokenStore::in_dir(&dir, Broken);
+        assert_eq!(incompatible.read(), "");
+        assert_eq!(fs::read(original.file()).unwrap(), saved);
+        assert_eq!(original.read(), "kept");
+        assert!(incompatible.remove());
+        assert!(!original.file().exists());
         let _ = fs::remove_dir_all(dir);
     }
 
