@@ -511,10 +511,9 @@ impl ShellModel {
                 // The thread as a card, as the Electron model's `cardOf`: any thread with a
                 // completion time, whatever its status (a wait still carries the last turn).
                 run: (thread.completed_at_ms > 0).then(|| CompletedRun {
-                    run_id: thread
-                        .run_id
-                        .clone()
-                        .unwrap_or_else(|| format!("{}:{}", thread.thread_id, thread.completed_at_ms)),
+                    run_id: thread.run_id.clone().unwrap_or_else(|| {
+                        format!("{}:{}", thread.thread_id, thread.completed_at_ms)
+                    }),
                     thread_id: thread.thread_id.clone(),
                     title: thread.title.clone(),
                     status: if thread.status == ThreadStatus::Failed {

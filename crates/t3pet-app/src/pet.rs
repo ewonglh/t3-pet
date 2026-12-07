@@ -1757,7 +1757,10 @@ mod tests {
             DisplayRect::new(0, 0.0, 0.0, 1920.0, 1040.0),
             1.0,
         );
-        assert_eq!(viewport_placement(&at_100, viewport), (40.0, 300.0, 260.0, 400.0));
+        assert_eq!(
+            viewport_placement(&at_100, viewport),
+            (40.0, 300.0, 260.0, 400.0)
+        );
         // 150% with a top taskbar 40 physical px high: the work area starts 26.67 logical points
         // down the display, and the box is added to that.
         let at_150 = monitor(
@@ -1776,7 +1779,10 @@ mod tests {
             DisplayRect::new(1, -1872.0, 0.0, 1872.0, 1040.0),
             1.0,
         );
-        assert_eq!(viewport_placement(&offset, viewport), (88.0, 300.0, 260.0, 400.0));
+        assert_eq!(
+            viewport_placement(&offset, viewport),
+            (88.0, 300.0, 260.0, 400.0)
+        );
     }
 
     #[test]
@@ -1795,7 +1801,10 @@ mod tests {
         // The pet at the default scale draws in a box well inside the 1920 by 1040 work area, so
         // the window starts there rather than covering it, and the first frame agrees.
         let (work_w, work_h) = pet.vs.work;
-        assert!(w < work_w && h < work_h, "a pet-sized window, not {w} by {h}");
+        assert!(
+            w < work_w && h < work_h,
+            "a pet-sized window, not {w} by {h}"
+        );
         assert_eq!(pet.sizer.size(), Some((w, h)), "the first frame agrees");
     }
 

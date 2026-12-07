@@ -114,9 +114,7 @@ impl Reader {
         let status = self
             .queries
             .compute_status(&self.conn, now, Some(&asleep))?;
-        let runs = self
-            .queries
-            .finished_runs(&self.conn, now, Some(&asleep))?;
+        let runs = self.queries.finished_runs(&self.conn, now, Some(&asleep))?;
         let title = self.queries.latest_title(&self.conn);
         Ok(Poll {
             status,

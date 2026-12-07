@@ -1535,7 +1535,10 @@ mod tests {
                 .finished_at(since - 60_000)
                 .woke_at(Some(since + 5000)),
         )];
-        assert_eq!(new_card_id(&BTreeSet::new(), &woken, since).as_deref(), Some("woke1"));
+        assert_eq!(
+            new_card_id(&BTreeSet::new(), &woken, since).as_deref(),
+            Some("woke1")
+        );
     }
 
     #[test]

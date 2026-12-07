@@ -131,15 +131,19 @@ impl Sql {
                      GROUP BY s.thread_id ORDER BY MAX(s.started_at) DESC"
                 )
             }),
-            pending: if has_requests { format!(
-                "SELECT q.thread_id, q.created_at, t.title
+            pending: if has_requests {
+                format!(
+                    "SELECT q.thread_id, q.created_at, t.title
                  FROM orchestration_v2_projection_runtime_requests q
                  LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = q.thread_id
                  WHERE q.status = 'pending' AND ({LIVE}) {settled}
                    AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r
                      WHERE r.thread_id = q.thread_id AND r.status = 'running')
                  ORDER BY q.created_at DESC"
-            ) } else { "SELECT NULL, NULL, NULL WHERE 0".to_owned() },
+                )
+            } else {
+                "SELECT NULL, NULL, NULL WHERE 0".to_owned()
+            },
             finished: format!(
                 "SELECT r.run_id, r.thread_id, r.status, r.completed_at, t.title
                  FROM orchestration_v2_projection_runs r
@@ -436,10 +440,7 @@ impl Queries {
             }
         };
         let keep = |thread: &Option<String>| {
-            asleep.is_empty()
-                || !thread
-                    .as_deref()
-                    .is_some_and(|id| asleep.contains(id))
+            asleep.is_empty() || !thread.as_deref().is_some_and(|id| asleep.contains(id))
         };
         let pending: Vec<PendingRow> = self
             .pending(conn)?
@@ -581,9 +582,7 @@ impl Queries {
         };
         let mut runs = Vec::with_capacity(rows.len());
         for row in rows {
-            if asleep
-                .contains(row.thread_id.as_deref().unwrap_or_default())
-            {
+            if asleep.contains(row.thread_id.as_deref().unwrap_or_default()) {
                 continue;
             }
             let Some(completed_at_ms) = parse_time(row.completed_at.as_deref()) else {
@@ -1622,7 +1621,10 @@ mod tests {
         .unwrap();
         let mut queries = Queries::for_connection(&db).unwrap();
         let snoozes = queries.snooze_state(&db, NOW).unwrap();
-        assert!(!asleep_set(&snoozes, NOW).contains("th-sleep"), "a past timer is awake");
+        assert!(
+            !asleep_set(&snoozes, NOW).contains("th-sleep"),
+            "a past timer is awake"
+        );
 
         // With the future timer, the asleep thread is out of the status and the cards.
         let db = snooze_db();

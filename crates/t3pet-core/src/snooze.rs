@@ -289,7 +289,10 @@ impl SnoozeFacts {
         if self.request_kind.as_deref() == Some("user_input")
             && (self.snoozed_at.is_none()
                 || self.request_created_at.is_none()
-                || !le(self.request_created_at.as_deref(), self.snoozed_at.as_deref()))
+                || !le(
+                    self.request_created_at.as_deref(),
+                    self.snoozed_at.as_deref(),
+                ))
         {
             // Snoozing an existing question means "ask me later": only a newer question wakes it
             // early. A missing or unusable time keeps the request visible, as T3 does.
@@ -312,7 +315,10 @@ impl SnoozeFacts {
 
     /// Whether the snooze timer never fires by itself.
     pub fn is_indefinite_snooze(&self) -> bool {
-        match (ms(self.snoozed_until.as_deref()), parse_iso_ms(INDEFINITE_SNOOZE_UNTIL)) {
+        match (
+            ms(self.snoozed_until.as_deref()),
+            parse_iso_ms(INDEFINITE_SNOOZE_UNTIL),
+        ) {
             (Some(until), Some(indefinite)) => until >= indefinite,
             _ => false,
         }
@@ -361,22 +367,17 @@ pub fn thread_woke_at(f: &SnoozeFacts, now_ms: u64) -> Option<String> {
             _ => None,
         };
         let question_at = f.pending_question_at();
-        let fresh_failure = failed_at.is_some_and(|at| {
-            f.snoozed_at.is_none() || gt(Some(at), f.snoozed_at.as_deref())
-        });
-        let fresh_question = question_at.is_some_and(|at| {
-            f.snoozed_at.is_some() && gt(Some(at), f.snoozed_at.as_deref())
-        });
+        let fresh_failure = failed_at
+            .is_some_and(|at| f.snoozed_at.is_none() || gt(Some(at), f.snoozed_at.as_deref()));
+        let fresh_question = question_at
+            .is_some_and(|at| f.snoozed_at.is_some() && gt(Some(at), f.snoozed_at.as_deref()));
         if fresh_failure && (!fresh_question || le(question_at, failed_at)) {
             return failed_at.map(str::to_owned);
         }
         if fresh_question {
             return question_at.map(str::to_owned);
         }
-        return f
-            .updated_at
-            .clone()
-            .or_else(|| f.snoozed_at.clone());
+        return f.updated_at.clone().or_else(|| f.snoozed_at.clone());
     }
     if wake_at <= now_ms {
         Some(until.to_owned())
@@ -575,7 +576,10 @@ impl SnoozeWatcher {
                 out.push(base(true, None, false));
             } else if let Some(woke_at) = state.woke_at {
                 out.push(base(false, Some(woke_at), !state.chip));
-            } else if previous.as_deref().is_some_and(|prev| prev.starts_with("wake")) {
+            } else if previous
+                .as_deref()
+                .is_some_and(|prev| prev.starts_with("wake"))
+            {
                 out.push(base(false, None, false));
             }
         }
@@ -611,7 +615,10 @@ mod tests {
     #[test]
     fn the_constants_and_parser_agree_with_the_javascript() {
         assert_eq!(parse_iso_ms(FUTURE_WAKE), Some(1_775_898_000_000));
-        assert_eq!(parse_iso_ms(JS_NOW_MS.to_string().as_str()), Some(JS_NOW_MS));
+        assert_eq!(
+            parse_iso_ms(JS_NOW_MS.to_string().as_str()),
+            Some(JS_NOW_MS)
+        );
         assert_eq!(parse_iso_ms("not-a-date"), None);
         assert_eq!(parse_iso_ms(""), None);
         assert_eq!(
@@ -623,7 +630,10 @@ mod tests {
             parse_iso_ms("2026-04-10T10:00:00+02:00"),
             Some(1_775_808_000_000)
         );
-        assert_eq!(parse_iso_ms("2026-04-10 10:00:00.000Z"), Some(1_775_815_200_000));
+        assert_eq!(
+            parse_iso_ms("2026-04-10 10:00:00.000Z"),
+            Some(1_775_815_200_000)
+        );
     }
 
     #[test]
@@ -644,10 +654,7 @@ mod tests {
         assert_eq!(thread_woke_at(&f, now_ms_js()), None);
         let at_timer = parse_iso_ms(FUTURE_WAKE).unwrap();
         assert!(!f.effective_snoozed(at_timer));
-        assert_eq!(
-            thread_woke_at(&f, at_timer).as_deref(),
-            Some(FUTURE_WAKE)
-        );
+        assert_eq!(thread_woke_at(&f, at_timer).as_deref(), Some(FUTURE_WAKE));
     }
 
     #[test]
@@ -791,10 +798,7 @@ mod tests {
             f.updated_at = Some(PAST_WAKE.into());
         });
         let after_timer = parse_iso_ms(FUTURE_WAKE).unwrap();
-        assert_eq!(
-            thread_woke_at(&f, after_timer).as_deref(),
-            Some(PAST_WAKE)
-        );
+        assert_eq!(thread_woke_at(&f, after_timer).as_deref(), Some(PAST_WAKE));
     }
 
     #[test]
@@ -830,8 +834,20 @@ mod tests {
 
     #[test]
     fn next_wake_in_takes_the_earliest_future_timer_and_skips_an_indefinite_one() {
-        let a = SnoozeFacts::new(Some("2026-04-10T13:00:00.000Z"), Some(SNOOZED_AT), None, None, None);
-        let b = SnoozeFacts::new(Some("2026-04-10T12:30:00.000Z"), Some(SNOOZED_AT), None, None, None);
+        let a = SnoozeFacts::new(
+            Some("2026-04-10T13:00:00.000Z"),
+            Some(SNOOZED_AT),
+            None,
+            None,
+            None,
+        );
+        let b = SnoozeFacts::new(
+            Some("2026-04-10T12:30:00.000Z"),
+            Some(SNOOZED_AT),
+            None,
+            None,
+            None,
+        );
         let c = SnoozeFacts::new(
             Some(INDEFINITE_SNOOZE_UNTIL),
             Some(SNOOZED_AT),
@@ -839,7 +855,10 @@ mod tests {
             None,
             None,
         );
-        assert_eq!(next_wake_in([&a, &b, &c], now_ms_js()), Some(30 * 60 * 1000));
+        assert_eq!(
+            next_wake_in([&a, &b, &c], now_ms_js()),
+            Some(30 * 60 * 1000)
+        );
         assert_eq!(next_wake_in([&c], now_ms_js()), None);
         let none: [&SnoozeFacts; 0] = [];
         assert_eq!(next_wake_in(none, now_ms_js()), None);
@@ -943,11 +962,14 @@ mod tests {
         assert_eq!(card.status, RunOutcome::Failed);
         assert_eq!(card.snippet, "");
         let generated = CompletedRun::new("", "th-1", "", RunOutcome::Completed, 1_000, "");
-        assert_eq!(
-            woke_card(&generated, 5_000).unwrap().run_id,
-            "th-1:1000"
+        assert_eq!(woke_card(&generated, 5_000).unwrap().run_id, "th-1:1000");
+        assert!(
+            woke_card(
+                &CompletedRun::new("r", "th-1", "", RunOutcome::Completed, 0, ""),
+                5_000
+            )
+            .is_none()
         );
-        assert!(woke_card(&CompletedRun::new("r", "th-1", "", RunOutcome::Completed, 0, ""), 5_000).is_none());
         assert!(woke_card(&run, 0).is_none());
     }
 

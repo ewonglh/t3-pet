@@ -397,7 +397,8 @@ impl CardStore {
             return replaced;
         }
         self.cards.push(Self::card_of(run));
-        self.cards.sort_by_key(|card| std::cmp::Reverse(Self::sort_at(card)));
+        self.cards
+            .sort_by_key(|card| std::cmp::Reverse(Self::sort_at(card)));
         self.cards.truncate(self.cap);
         self.cards.iter().any(|card| card.run_id == run.run_id) || replaced
     }
@@ -408,7 +409,8 @@ impl CardStore {
             return false;
         }
         let before = self.cards.len();
-        self.cards.retain(|card| Self::key_of_card(card) != thread_id);
+        self.cards
+            .retain(|card| Self::key_of_card(card) != thread_id);
         self.cards.len() != before
     }
 
@@ -417,7 +419,13 @@ impl CardStore {
     /// with no chip and its marks intact, or leaves it dismissed. `run` is the wake's thread as a
     /// card; without one there is no card to bring back (the wake shows as the live card instead).
     /// Returns true if the list changed.
-    pub fn wake(&mut self, thread_id: &str, run: &CompletedRun, woke_at_ms: u64, seen: bool) -> bool {
+    pub fn wake(
+        &mut self,
+        thread_id: &str,
+        run: &CompletedRun,
+        woke_at_ms: u64,
+        seen: bool,
+    ) -> bool {
         if thread_id.is_empty()
             || !is_valid_id(&run.run_id)
             || run.completed_at_ms == 0
@@ -426,11 +434,19 @@ impl CardStore {
             return false;
         }
         // This wake was already opened or dismissed in the pet (maybe before a restart).
-        if self.woke_gone.get(&run.run_id).is_some_and(|at| *at >= woke_at_ms) {
+        if self
+            .woke_gone
+            .get(&run.run_id)
+            .is_some_and(|at| *at >= woke_at_ms)
+        {
             return false;
         }
         let mut seen = seen;
-        if self.woke_seen.get(&run.run_id).is_some_and(|at| *at >= woke_at_ms) {
+        if self
+            .woke_seen
+            .get(&run.run_id)
+            .is_some_and(|at| *at >= woke_at_ms)
+        {
             seen = true;
             self.read.entry(run.run_id.clone()).or_insert(woke_at_ms);
         }
@@ -513,8 +529,7 @@ impl CardStore {
         let cards = self.cards.clone();
         for card in &cards {
             if !self.read.contains_key(&card.run_id) {
-                self.read
-                    .insert(card.run_id.clone(), Self::mark_at(card));
+                self.read.insert(card.run_id.clone(), Self::mark_at(card));
                 changed = true;
             }
             if card.woke_at_ms.is_some() {
@@ -1666,7 +1681,11 @@ mod tests {
             woke_at,
             false
         ));
-        assert_eq!(store.view()[0].woke_at, None, "a replayed wake keeps its chip off");
+        assert_eq!(
+            store.view()[0].woke_at,
+            None,
+            "a replayed wake keeps its chip off"
+        );
         assert_eq!(store.unread_count(), 0);
 
         // A dismissed wake stays dismissed across a restart.
@@ -1679,7 +1698,10 @@ mod tests {
             woke_at,
             false
         ));
-        assert!(store.view().is_empty(), "a dismissed wake does not come back");
+        assert!(
+            store.view().is_empty(),
+            "a dismissed wake does not come back"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
