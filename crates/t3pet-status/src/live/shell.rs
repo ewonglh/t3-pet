@@ -499,7 +499,7 @@ impl ShellModel {
     /// Every thread that has ever been snoozed, with its facts, its state right now, and the
     /// thread as a card when its latest run can supply one (for a wake to bring the card back).
     /// This is what a [`SnoozeWatcher`](t3pet_core::snooze::SnoozeWatcher) observes.
-    pub fn snoozed_threads(&self, now: u64) -> Vec<SnoozeEntry> {
+    pub fn snoozed_threads(&self, _now: u64) -> Vec<SnoozeEntry> {
         self.order
             .iter()
             .filter_map(|id| self.threads.get(id))
