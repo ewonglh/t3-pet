@@ -368,6 +368,14 @@ impl CardStore {
             return false;
         }
         let key = Self::key_of(run);
+        if self.cards.iter().any(|card| card.run_id == run.run_id) {
+            return false;
+        }
+        if let Some(seen) = self.latest.get(&key)
+            && run.completed_at_ms <= *seen
+        {
+            return false; // an older turn
+        }
         // A new turn on a thread that woke earlier ends that wake: its old card (with the chip) is
         // replaced by the fresh one below.
         if self.awake.remove(&key) {
@@ -380,14 +388,6 @@ impl CardStore {
             for run_id in stale {
                 self.clear_chip(&run_id);
             }
-        }
-        if self.cards.iter().any(|card| card.run_id == run.run_id) {
-            return false;
-        }
-        if let Some(seen) = self.latest.get(&key)
-            && run.completed_at_ms <= *seen
-        {
-            return false; // an older turn
         }
         self.latest.insert(key.clone(), run.completed_at_ms);
         let before = self.cards.len();
@@ -1630,14 +1630,14 @@ mod tests {
         assert_eq!(view[0].id, "run-1");
         assert!(!view[0].read);
         assert_eq!(view[0].woke_at, Some(woke_at), "the chip shows");
-        // The woken card sorts by its wake, so it comes to the front.
+        // Wake time determines order even when an older wake arrives later.
         assert!(store.wake(
             "th-2",
             &wake_run("run-2", "th-2", NOW - 90_000),
             NOW - 40_000,
             false
         ));
-        assert_eq!(store.view()[0].id, "run-2");
+        assert_eq!(store.view()[0].id, "run-1");
     }
 
     #[test]
@@ -1746,6 +1746,20 @@ mod tests {
             true
         ));
         assert!(store.get("run-2").is_none());
+    }
+
+    #[test]
+    fn replaying_a_woken_turn_preserves_the_wake_chip() {
+        let mut store = fixed_store(CAP);
+        let woke_at = NOW - 30_000;
+        let completed = wake_run("run-1", "th-1", NOW - 60_000);
+        assert!(store.wake("th-1", &completed, woke_at, false));
+        assert!(!store.add(&completed));
+        assert_eq!(store.view()[0].woke_at, Some(woke_at));
+
+        let older = wake_run("run-old", "th-1", NOW - 90_000);
+        assert!(!store.add(&older));
+        assert_eq!(store.view()[0].woke_at, Some(woke_at));
     }
 
     #[test]
