@@ -16,9 +16,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rusqlite::Connection;
 
 use t3pet_core::cards::CompletedRun;
+use t3pet_core::snooze::{SnoozeChange, SnoozeEntry, SnoozeWatcher};
 
 use crate::open_read_only;
-use crate::queries::{ActivityStatus, Queries};
+use crate::queries::{ActivityStatus, Queries, asleep_set};
 
 /// How often to look again while T3's database is missing.
 const DEMO_RECHECK_MS: u64 = 5_000;
@@ -76,6 +77,9 @@ pub enum StatusEvent {
     Mode(SourceMode),
     /// A live command's answer. Only the live source emits these; the poller cannot write.
     Command(CommandOutcome),
+    /// A thread went to sleep, woke, or stopped being snoozed (#111). See
+    /// [`SnoozeChange`](t3pet_core::snooze::SnoozeChange).
+    Snooze(SnoozeChange),
 }
 
 /// What the background thread needs from its handle.
@@ -101,11 +105,26 @@ struct Reader {
 }
 
 impl Reader {
-    fn read(&mut self, now: u64) -> rusqlite::Result<(ActivityStatus, Vec<CompletedRun>, String)> {
-        let status = self.queries.compute_status(&self.conn, now)?;
-        let runs = self.queries.finished_runs(&self.conn, now)?;
+    fn read(&mut self, now: u64) -> rusqlite::Result<Poll> {
+        // Snooze first (#111): an asleep thread is not a card or the live thread, and both reads
+        // filter it out. Read once and pass the asleep set down, so one poll scans the snoozed
+        // list once (#210).
+        let snoozes = self.queries.snooze_state(&self.conn, now)?;
+        let asleep = asleep_set(&snoozes, now);
+        let status = self
+            .queries
+            .compute_status(&self.conn, now, Some(&asleep))?;
+        let runs = self
+            .queries
+            .finished_runs(&self.conn, now, Some(&asleep))?;
         let title = self.queries.latest_title(&self.conn);
-        Ok((status, runs, title))
+        Ok(Poll {
+            status,
+            runs,
+            title,
+            snoozes,
+            now,
+        })
     }
 }
 
@@ -114,6 +133,9 @@ struct Poll {
     status: ActivityStatus,
     runs: Vec<CompletedRun>,
     title: String,
+    snoozes: Vec<SnoozeEntry>,
+    /// The clock the whole poll read at, so the snooze state is judged at the same instant.
+    now: u64,
 }
 
 /// Polls T3 Code's state database read-only and emits [`StatusEvent`]s.
@@ -192,6 +214,7 @@ fn run(shared: Arc<Shared>, db_path: PathBuf, events: Sender<StatusEvent>) {
     let mut known: HashSet<String> = HashSet::new();
     let mut last_activity: Option<Option<ActivityStatus>> = None;
     let mut last_mode: Option<SourceMode> = None;
+    let mut snooze = SnoozeWatcher::new();
     loop {
         if lock(&shared).stopped {
             return;
@@ -213,10 +236,15 @@ fn run(shared: Arc<Shared>, db_path: PathBuf, events: Sender<StatusEvent>) {
                 status,
                 runs,
                 title,
+                snoozes,
+                now,
             }) => {
                 if !title.is_empty() {
                     lock(&shared).latest_title = title;
                 }
+                // Snooze before the runs and the activity (#111): a wake brings its card back, and
+                // an asleep thread is already filtered out of both.
+                publish_snooze(&events, &mut snooze, &snoozes, now);
                 publish_runs(&events, &mut known, &runs);
                 publish_activity(&events, &mut last_activity, Some(status));
             }
@@ -249,12 +277,7 @@ fn poll_once(reader: &mut Option<Reader>, db_path: &Path) -> (SourceMode, Option
     }
     let poll = reader
         .as_mut()
-        .and_then(|reader| reader.read(now_ms()).ok())
-        .map(|(status, runs, title)| Poll {
-            status,
-            runs,
-            title,
-        });
+        .and_then(|reader| reader.read(now_ms()).ok());
     match poll {
         Some(poll) => (SourceMode::Live, Some(poll)),
         // A bad read is not fatal: the database is reopened on the next poll.
@@ -262,6 +285,17 @@ fn poll_once(reader: &mut Option<Reader>, db_path: &Path) -> (SourceMode, Option
             *reader = None;
             (SourceMode::Error, None)
         }
+    }
+}
+
+fn publish_snooze(
+    events: &Sender<StatusEvent>,
+    watcher: &mut SnoozeWatcher,
+    entries: &[SnoozeEntry],
+    now: u64,
+) {
+    for change in watcher.observe(entries, now) {
+        let _ = events.send(StatusEvent::Snooze(change));
     }
 }
 
@@ -404,6 +438,84 @@ mod tests {
                 .any(|e| matches!(e, StatusEvent::RunCompleted(_))),
             "the same run must not be reported twice"
         );
+        poller.stop();
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A database with a `payload_json` column and one asleep thread beside one live thread.
+    fn write_snooze_db(path: &Path) {
+        let db = Connection::open(path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE orchestration_v2_projection_threads
+               (thread_id TEXT, title TEXT, archived_at TEXT, deleted_at TEXT, payload_json TEXT);
+             CREATE TABLE orchestration_v2_projection_runs
+               (run_id TEXT, thread_id TEXT, status TEXT, requested_at TEXT, completed_at TEXT);
+             CREATE TABLE orchestration_v2_projection_runtime_requests
+               (thread_id TEXT, created_at TEXT, status TEXT, kind TEXT);
+             CREATE TABLE orchestration_v2_projection_messages
+               (run_id TEXT, role TEXT, streaming INTEGER, created_at TEXT, payload_json TEXT);",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO orchestration_v2_projection_threads VALUES ('th-sleep', 'Asleep', NULL, NULL, ?1)",
+            params![
+                serde_json::json!({
+                    "snoozedUntil": crate::queries::format_iso(now_ms() + 3_600_000),
+                    "snoozedAt": iso_ago(60_000),
+                })
+                .to_string()
+            ],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO orchestration_v2_projection_threads VALUES ('th-live', 'Live', NULL, NULL, '{}')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO orchestration_v2_projection_runs VALUES ('r-live', 'th-live', 'completed', ?1, ?2)",
+            params![iso_ago(60_000), iso_ago(1000)],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO orchestration_v2_projection_runs VALUES ('r-sleep', 'th-sleep', 'completed', ?1, ?2)",
+            params![iso_ago(60_000), iso_ago(2000)],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn the_poller_reports_a_sleep_and_filters_the_asleep_thread_from_the_cards() {
+        let path = temp_db("snooze");
+        write_snooze_db(&path);
+        let mut poller = SqliteStatusPoller::start(&path, 20);
+        // One pass, so no event is consumed by a partial wait.
+        let events = collect_until(&poller, |events| {
+            events.iter().any(|e| matches!(e, StatusEvent::Snooze(_)))
+                && events
+                    .iter()
+                    .any(|e| matches!(e, StatusEvent::RunCompleted(_)))
+        });
+        let changes: Vec<t3pet_core::snooze::SnoozeChange> = events
+            .iter()
+            .filter_map(|e| match e {
+                StatusEvent::Snooze(change) => Some(change.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(changes.len(), 1, "the sleep is reported once");
+        assert!(changes[0].asleep);
+        assert_eq!(changes[0].thread_id, "th-sleep");
+
+        // The asleep thread's run never became a card; the live one did.
+        let runs: Vec<String> = events
+            .into_iter()
+            .filter_map(|e| match e {
+                StatusEvent::RunCompleted(run) => Some(run.run_id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(runs, ["r-live"], "the asleep thread's card is left out");
         poller.stop();
         let _ = std::fs::remove_file(path);
     }

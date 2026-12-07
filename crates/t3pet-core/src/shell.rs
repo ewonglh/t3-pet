@@ -143,7 +143,9 @@ pub fn holds_pet(
     state != ShellState::Idle && (over_pet || over_shell)
 }
 
-/// Which new card opens the stack: one that was not there before and finished after `since`.
+/// Which new card opens the stack: one that was not there before and finished after `since`. A
+/// woken card is dated by its wake (#111), so a wake that happens while the pet runs opens the
+/// stack like a finished run, and one restored at start-up does not.
 pub fn new_card_id(prev_ids: &BTreeSet<String>, list: &[DeckCard], since: u64) -> Option<String> {
     for card in list {
         let DeckCard::Completed(completed) = card else {
@@ -152,7 +154,7 @@ pub fn new_card_id(prev_ids: &BTreeSet<String>, list: &[DeckCard], since: u64) -
         if prev_ids.contains(&completed.id) {
             continue;
         }
-        if completed.completed_at > since {
+        if completed.effective_at() > since {
             return Some(completed.id.clone());
         }
     }
@@ -1526,6 +1528,14 @@ mod tests {
         ];
         assert_eq!(new_card_id(&seen, &list, since).as_deref(), Some("new1"));
         assert_eq!(new_card_id(&BTreeSet::new(), &[], since), None);
+        // A woken card is dated by its wake (#111), so a wake while the pet runs is news even
+        // though its turn finished before the stack started watching.
+        let woken = vec![DeckCard::Completed(
+            CompletedCardRef::new("woke1", Some("t".into()))
+                .finished_at(since - 60_000)
+                .woke_at(Some(since + 5000)),
+        )];
+        assert_eq!(new_card_id(&BTreeSet::new(), &woken, since).as_deref(), Some("woke1"));
     }
 
     #[test]

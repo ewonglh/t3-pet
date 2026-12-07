@@ -36,7 +36,7 @@ pub use pairing::{
     Pairing, PairingError, PairingStore, pair_error, pair_with, server_from_input, token_from_input,
 };
 pub use poller::{CommandKind, CommandOutcome, SourceMode, SqliteStatusPoller, StatusEvent};
-pub use queries::{ActivityStatus, LOOKBACK_MS, Queries, RECENT_MS};
+pub use queries::{ActivityStatus, LOOKBACK_MS, Queries, RECENT_MS, asleep_set};
 pub use token::{Cipher, TOKEN_FILE, TokenStore};
 
 /// `~/.t3/userdata`, the only folder this crate reads from.

@@ -8,8 +8,11 @@
 //! running one).
 //!
 //! The model holds no clock: [`ShellModel::activity`] takes the current time, because "done" and
-//! "error" only show for a few seconds. Snoozed threads (T3's #111 rules) are not modelled yet, so
-//! their fields are ignored; the rest of the mapping is the Electron model's.
+//! "error" only show for a few seconds. Snoozed threads follow T3's #111 rules through
+//! [`t3pet_core::snooze`]: an asleep thread is hidden like a settled one (no card, not unread, not
+//! the live card), and its wake is reported through [`ShellModel::snoozed_threads`] and the
+//! [`SnoozeWatcher`](t3pet_core::snooze::SnoozeWatcher). The rest of the mapping is the Electron
+//! model's.
 //!
 //! Anything missing from a shell is treated as absent, so a shell from a newer or older T3 build
 //! degrades to "no data" rather than failing.
@@ -21,6 +24,7 @@ use serde_json::Value;
 
 use t3pet_core::PetState;
 use t3pet_core::cards::{CompletedRun, LiveCard, LiveState, RunOutcome};
+use t3pet_core::snooze::{SnoozeEntry, SnoozeFacts, state_of};
 
 use crate::queries::{ActivityStatus, RECENT_MS, parse_time};
 
@@ -110,6 +114,13 @@ pub struct ThreadShell {
     pub deleted_at: Option<Value>,
     pub settled_at: Option<String>,
     pub unsettled_at: Option<String>,
+    /// Snooze (#111): the timer, when it was set, the last visit, the last activity, and the last
+    /// run's completion, as the shell sends them. Missing keys read as no data.
+    pub snoozed_until: Option<String>,
+    pub snoozed_at: Option<String>,
+    pub last_visited_at: Option<String>,
+    pub updated_at: Option<String>,
+    pub pending_guest_message_count: Option<u32>,
 }
 
 impl ThreadShell {
@@ -157,6 +168,8 @@ pub struct LiveThread {
     pub archived: bool,
     pub deleted: bool,
     pub settled: bool,
+    /// The snooze facts as the shell sent them, read again at each `now` (#111).
+    pub snooze: SnoozeFacts,
 }
 
 impl LiveThread {
@@ -170,6 +183,24 @@ impl LiveThread {
             .latest_run_id
             .clone()
             .or_else(|| shell.active_run_id.clone());
+        let request = shell.pending_runtime_request.as_ref();
+        let request_kind = request
+            .and_then(|request| request.get("kind"))
+            .and_then(Value::as_str);
+        let request_created_at = request
+            .and_then(|request| request.get("createdAt"))
+            .and_then(Value::as_str);
+        let snooze = SnoozeFacts::from_shell_fields(
+            shell.status.as_deref(),
+            shell.snoozed_until.as_deref(),
+            shell.snoozed_at.as_deref(),
+            shell.last_visited_at.as_deref(),
+            shell.updated_at.as_deref(),
+            shell.latest_run_completed_at.as_deref(),
+            request_kind,
+            request_created_at,
+            shell.pending_guest_message_count.unwrap_or(0),
+        );
         Self {
             title: shell.title.clone().unwrap_or_default(),
             status: ThreadStatus::parse(shell.status.as_deref().unwrap_or("idle")),
@@ -185,6 +216,7 @@ impl LiveThread {
             deleted: is_present(&shell.deleted_at),
             settled: is_settled(shell.settled_at.as_deref(), shell.unsettled_at.as_deref()),
             thread_id,
+            snooze,
         }
     }
 
@@ -196,6 +228,13 @@ impl LiveThread {
             && !self.deleted
             && !self.settled
             && self.parent.is_none()
+    }
+
+    /// A thread that can show on the pet or the live card right now: [`Self::is_live`] and not
+    /// asleep at `now` (#111). An asleep thread is hidden like a settled one; a woken one (a
+    /// hand-raise) shows as usual.
+    pub fn is_live_at(&self, now: u64) -> bool {
+        self.is_live() && !state_of(&self.snooze, now).asleep
     }
 }
 
@@ -439,7 +478,7 @@ impl ShellModel {
         })
     }
 
-    /// Live threads in recency order.
+    /// Live threads in recency order (asleep threads left out: #111).
     pub fn live_threads(&self) -> Vec<&LiveThread> {
         self.order
             .iter()
@@ -448,10 +487,52 @@ impl ShellModel {
             .collect()
     }
 
+    /// Live threads that are not asleep at `now`, in recency order (#111).
+    pub fn live_threads_at(&self, now: u64) -> Vec<&LiveThread> {
+        self.order
+            .iter()
+            .filter_map(|id| self.threads.get(id))
+            .filter(|thread| thread.is_live_at(now))
+            .collect()
+    }
+
+    /// Every thread that has ever been snoozed, with its facts, its state right now, and the
+    /// thread as a card when its latest run can supply one (for a wake to bring the card back).
+    /// This is what a [`SnoozeWatcher`](t3pet_core::snooze::SnoozeWatcher) observes.
+    pub fn snoozed_threads(&self, now: u64) -> Vec<SnoozeEntry> {
+        self.order
+            .iter()
+            .filter_map(|id| self.threads.get(id))
+            .filter(|thread| thread.snooze.snoozed_until.is_some())
+            .map(|thread| SnoozeEntry {
+                thread_id: thread.thread_id.clone(),
+                title: thread.title.clone(),
+                facts: thread.snooze.clone(),
+                // The thread as a card, as the Electron model's `cardOf`: any thread with a
+                // completion time, whatever its status (a wait still carries the last turn).
+                run: (thread.completed_at_ms > 0).then(|| CompletedRun {
+                    run_id: thread
+                        .run_id
+                        .clone()
+                        .unwrap_or_else(|| format!("{}:{}", thread.thread_id, thread.completed_at_ms)),
+                    thread_id: thread.thread_id.clone(),
+                    title: thread.title.clone(),
+                    status: if thread.status == ThreadStatus::Failed {
+                        RunOutcome::Failed
+                    } else {
+                        RunOutcome::Completed
+                    },
+                    completed_at_ms: thread.completed_at_ms,
+                    snippet: String::new(),
+                }),
+            })
+            .collect()
+    }
+
     /// The current activity, deduplicated by the caller. `now` decides whether a finished run is
-    /// recent enough to flash "done" or "error".
+    /// recent enough to flash "done" or "error", and whether a snoozed thread is asleep (#111).
     pub fn activity(&self, now: u64) -> ActivityStatus {
-        let threads = self.live_threads();
+        let threads = self.live_threads_at(now);
         let waiting: Vec<&LiveThread> = threads
             .iter()
             .copied()
@@ -574,6 +655,11 @@ mod tests {
 
     fn iso(ms_ago: u64) -> String {
         crate::queries::format_iso(NOW - ms_ago)
+    }
+
+    /// A time `ms` in the future, for a snooze timer still running.
+    fn ahead(ms: u64) -> String {
+        crate::queries::format_iso(NOW + ms)
     }
 
     fn item(value: Value) -> ShellItem {
@@ -815,6 +901,7 @@ mod tests {
             archived: false,
             deleted: false,
             settled: false,
+            snooze: SnoozeFacts::default(),
         };
         assert!(base().is_live());
         assert!(
@@ -944,5 +1031,60 @@ mod tests {
             Some(ThreadStatus::Other("teleporting".to_owned()))
         );
         assert_eq!(model.activity(NOW).state, PetState::Idle);
+    }
+
+    #[test]
+    fn an_asleep_thread_is_hidden_from_the_live_card_and_the_status() {
+        let mut model = ShellModel::new();
+        model.apply(&item(json!({
+            "kind": "snapshot",
+            "snapshot": {
+                "schemaVersion": 2,
+                "snapshotSequence": 100,
+                "threads": [
+                    {
+                        "threadId": "sleep", "title": "Asleep", "status": "idle",
+                        "snoozedUntil": ahead(3_600_000), "snoozedAt": iso(60_000),
+                    },
+                ],
+                "archivedThreads": [],
+            },
+        })));
+        // Asleep: nothing on the pet or the live card.
+        assert_eq!(model.activity(NOW).state, PetState::Idle);
+        assert!(model.live_threads_at(NOW).is_empty());
+        let entries = model.snoozed_threads(NOW);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].thread_id, "sleep");
+
+        // Past the timer it wakes, and the same thread shows as idle (no card, no live card).
+        let later = NOW + 3_700_000;
+        assert_eq!(model.live_threads_at(later).len(), 1);
+    }
+
+    #[test]
+    fn a_new_question_after_the_snooze_wakes_a_thread_and_carries_a_card() {
+        let mut model = ShellModel::new();
+        model.apply(&item(json!({
+            "kind": "snapshot",
+            "snapshot": {
+                "schemaVersion": 2,
+                "snapshotSequence": 100,
+                "threads": [
+                    {
+                        "threadId": "q", "title": "Answered", "status": "waiting",
+                        "snoozedUntil": ahead(3_600_000), "snoozedAt": iso(60_000),
+                        "latestRunId": "rq", "latestRunCompletedAt": iso(120_000),
+                        "pendingRuntimeRequest": { "kind": "user_input", "createdAt": iso(30_000) },
+                    },
+                ],
+                "archivedThreads": [],
+            },
+        })));
+        let entry = &model.snoozed_threads(NOW)[0];
+        let state = state_of(&entry.facts, NOW);
+        assert!(!state.asleep, "a newer question wakes the thread");
+        assert_eq!(state.woke_at.as_deref(), Some(iso(30_000).as_str()));
+        assert!(entry.run.is_some(), "the wake has a card to bring back");
     }
 }

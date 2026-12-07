@@ -1,16 +1,26 @@
 //! Completed-thread cards: one per thread (its latest finished turn), newest first, and which are
 //! read or dismissed. Marks are saved in `cards.json`, so a restart does not bring dismissed cards
 //! back; marks older than 25 hours are dropped when the file is written.
+//!
+//! Snoozed threads (#111). A thread that is asleep has its card taken out of the list (`hide`); a
+//! wake brings its latest card back, unread and at the front, with a "Woke" chip (`wake`). Opening
+//! or dismissing the card clears the chip, and so does a visit to the thread in T3 Code
+//! (`mark_visited`). Opening or dismissing a woken card is saved too (`wokeSeen`, `wokeGone`: run
+//! id -> wake time), so the start-up replay of that same wake does not bring the chip or a
+//! dismissed card back. Those two kinds are kept for 30 days; the turn marks for 25 hours.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 /// Cards held; the oldest drop off when a new one arrives.
 pub const CAP: usize = 20;
 /// A little over the 24 hours the status source replays.
 pub const KEEP_MS: u64 = 25 * 60 * 60 * 1000;
+/// A wake is replayed at every start-up until the thread is visited in T3 Code, however old it is,
+/// so its marks are kept for longer than the turn marks.
+pub const WOKE_KEEP_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 pub const MAX_MARKS: usize = 1000;
 pub const MAX_BYTES: u64 = 256 * 1024;
 
@@ -62,7 +72,8 @@ impl CompletedRun {
     }
 }
 
-/// A card held by the store.
+/// A card held by the store. `woke_at_ms` is set while a wake is still waiting to be acknowledged
+/// (opened, dismissed or seen in T3 Code); the "Woke" chip is drawn from it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Card {
     pub run_id: String,
@@ -71,6 +82,7 @@ pub struct Card {
     pub status: RunOutcome,
     pub completed_at_ms: u64,
     pub snippet: String,
+    pub woke_at_ms: Option<u64>,
 }
 
 /// What the renderer gets: no thread ids (opening goes back through the main process).
@@ -82,6 +94,8 @@ pub struct CardView {
     pub completed_at: u64,
     pub snippet: String,
     pub read: bool,
+    /// When the card woke, or `None`: the renderer draws its "Woke" chip from it.
+    pub woke_at: Option<u64>,
 }
 
 /// An id the file may hold: letters, digits, underscore, dot, colon, dash, up to 200 characters.
@@ -104,54 +118,97 @@ fn is_time(value: &Value) -> Option<u64> {
 
 type Marks = BTreeMap<String, u64>;
 
-fn read_marks_from(file: &Path) -> (Marks, Marks) {
-    let mut read = Marks::new();
-    let mut dismissed = Marks::new();
-    let Ok(metadata) = std::fs::metadata(file) else {
-        return (read, dismissed);
-    };
-    if metadata.len() > MAX_BYTES {
-        return (read, dismissed);
-    }
-    let Ok(text) = std::fs::read_to_string(file) else {
-        return (read, dismissed);
-    };
-    let Ok(Value::Object(raw)) = serde_json::from_str::<Value>(&text) else {
-        return (read, dismissed);
-    };
-    for (kind, target) in [("read", &mut read), ("dismissed", &mut dismissed)] {
-        let Some(Value::Object(map)) = raw.get(kind) else {
-            continue;
-        };
-        for (id, at) in map {
-            if is_valid_id(id)
-                && let Some(at) = is_time(at)
-            {
-                target.insert(id.clone(), at);
-            }
-        }
-    }
-    (read, dismissed)
+/// The four mark kinds: the turn marks and the two wake marks, with how long each is kept.
+const KINDS: [(&str, u64); 4] = [
+    ("read", KEEP_MS),
+    ("dismissed", KEEP_MS),
+    ("wokeSeen", WOKE_KEEP_MS),
+    ("wokeGone", WOKE_KEEP_MS),
+];
+
+/// Every mark kind, read from the file. `None` for a kind the file does not hold.
+#[derive(Default)]
+struct AllMarks {
+    read: Marks,
+    dismissed: Marks,
+    woke_seen: Marks,
+    woke_gone: Marks,
+    /// Keys under the four kinds' names that are not a valid id and time are dropped; anything
+    /// else in the file (a key a newer or older build wrote) is kept as it came.
+    unknown: Map<String, Value>,
 }
 
-fn write_marks(file: &Path, read: &mut Marks, dismissed: &mut Marks, now: u64) -> bool {
-    let prune = |marks: &mut Marks| {
-        let mut recent: Vec<(String, u64)> = marks
+fn read_marks_from(file: &Path) -> AllMarks {
+    let mut all = AllMarks::default();
+    let Ok(metadata) = std::fs::metadata(file) else {
+        return all;
+    };
+    if metadata.len() > MAX_BYTES {
+        return all;
+    }
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return all;
+    };
+    let Ok(Value::Object(raw)) = serde_json::from_str::<Value>(&text) else {
+        return all;
+    };
+    for (kind, value) in raw {
+        let known = matches!(
+            kind.as_str(),
+            "read" | "dismissed" | "wokeSeen" | "wokeGone"
+        );
+        if known {
+            let Value::Object(map) = value else {
+                continue;
+            };
+            let target = match kind.as_str() {
+                "read" => &mut all.read,
+                "dismissed" => &mut all.dismissed,
+                "wokeSeen" => &mut all.woke_seen,
+                _ => &mut all.woke_gone,
+            };
+            for (id, at) in map {
+                if is_valid_id(&id)
+                    && let Some(at) = is_time(&at)
+                {
+                    target.insert(id, at);
+                }
+            }
+        } else {
+            all.unknown.insert(kind, value);
+        }
+    }
+    all
+}
+
+fn write_marks(file: &Path, marks: &mut AllMarks, now: u64) -> bool {
+    let prune = |kind_marks: &mut Marks, keep: u64| {
+        let mut recent: Vec<(String, u64)> = kind_marks
             .iter()
-            .filter(|(_, at)| now.saturating_sub(**at) <= KEEP_MS)
+            .filter(|(_, at)| now.saturating_sub(**at) <= keep)
             .map(|(id, at)| (id.clone(), *at))
             .collect();
         recent.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
         recent.truncate(MAX_MARKS);
-        marks.clear();
-        marks.extend(recent.iter().cloned());
+        kind_marks.clear();
+        kind_marks.extend(recent.iter().cloned());
         let mut map = Map::new();
         for (id, at) in recent {
             map.insert(id, Value::from(at));
         }
         Value::Object(map)
     };
-    let out = json!({ "read": prune(read), "dismissed": prune(dismissed) });
+    let mut out = marks.unknown.clone();
+    for (kind, keep) in KINDS {
+        let target = match kind {
+            "read" => &mut marks.read,
+            "dismissed" => &mut marks.dismissed,
+            "wokeSeen" => &mut marks.woke_seen,
+            _ => &mut marks.woke_gone,
+        };
+        out.insert(kind.to_owned(), prune(target, keep));
+    }
+    let out = Value::Object(out);
     let mut tmp = file.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
@@ -165,9 +222,16 @@ pub struct CardStore {
     now: Box<dyn FnMut() -> u64 + Send>,
     read: Marks,
     dismissed: Marks,
+    /// Run id -> wake time, for a wake already acknowledged by opening or dismissing its card.
+    woke_seen: Marks,
+    /// Run id -> wake time, for a wake whose card was dismissed.
+    woke_gone: Marks,
+    unknown: Map<String, Value>,
     cards: Vec<Card>,
     /// Newest turn seen per thread key, dismissed ones included.
     latest: BTreeMap<String, u64>,
+    /// Thread keys that woke while snoozed, so a later run there is not news.
+    awake: BTreeSet<String>,
 }
 
 impl CardStore {
@@ -187,18 +251,22 @@ impl CardStore {
         cap: usize,
         now: impl FnMut() -> u64 + Send + 'static,
     ) -> Self {
-        let (read, dismissed) = match &file {
+        let marks = match &file {
             Some(path) => read_marks_from(path),
-            None => (Marks::new(), Marks::new()),
+            None => AllMarks::default(),
         };
         Self {
             file,
             cap,
             now: Box::new(now),
-            read,
-            dismissed,
+            read: marks.read,
+            dismissed: marks.dismissed,
+            woke_seen: marks.woke_seen,
+            woke_gone: marks.woke_gone,
+            unknown: marks.unknown,
             cards: Vec::new(),
             latest: BTreeMap::new(),
+            awake: BTreeSet::new(),
         }
     }
 
@@ -207,7 +275,20 @@ impl CardStore {
             return true;
         };
         let now = (self.now)();
-        write_marks(&file, &mut self.read, &mut self.dismissed, now)
+        let mut marks = AllMarks {
+            read: std::mem::take(&mut self.read),
+            dismissed: std::mem::take(&mut self.dismissed),
+            woke_seen: std::mem::take(&mut self.woke_seen),
+            woke_gone: std::mem::take(&mut self.woke_gone),
+            unknown: std::mem::take(&mut self.unknown),
+        };
+        let saved = write_marks(&file, &mut marks, now);
+        self.read = marks.read;
+        self.dismissed = marks.dismissed;
+        self.woke_seen = marks.woke_seen;
+        self.woke_gone = marks.woke_gone;
+        self.unknown = marks.unknown;
+        saved
     }
 
     fn key_of(card: &CompletedRun) -> String {
@@ -218,36 +299,17 @@ impl CardStore {
         }
     }
 
-    /// A finished run. A newer turn on a thread replaces that thread's card (and is unread again).
-    /// Returns true if the list changed.
-    pub fn add(&mut self, run: &CompletedRun) -> bool {
-        if !is_valid_id(&run.run_id) || run.completed_at_ms == 0 {
-            return false;
+    fn key_of_card(card: &Card) -> String {
+        if card.thread_id.is_empty() {
+            format!("run:{}", card.run_id)
+        } else {
+            card.thread_id.clone()
         }
-        if self.cards.iter().any(|card| card.run_id == run.run_id) {
-            return false;
-        }
-        let key = Self::key_of(run);
-        if let Some(seen) = self.latest.get(&key)
-            && run.completed_at_ms <= *seen
-        {
-            return false; // an older turn
-        }
-        self.latest.insert(key.clone(), run.completed_at_ms);
-        let before = self.cards.len();
-        self.cards.retain(|card| {
-            let card_key = if card.thread_id.is_empty() {
-                format!("run:{}", card.run_id)
-            } else {
-                card.thread_id.clone()
-            };
-            card_key != key
-        });
-        let replaced = self.cards.len() != before;
-        if self.dismissed.contains_key(&run.run_id) {
-            return replaced;
-        }
-        self.cards.push(Card {
+    }
+
+    /// The finished run as the store keeps it, with its title filled in.
+    fn card_of(run: &CompletedRun) -> Card {
+        Card {
             run_id: run.run_id.clone(),
             thread_id: run.thread_id.clone(),
             title: if run.title.is_empty() {
@@ -255,14 +317,171 @@ impl CardStore {
             } else {
                 run.title.clone()
             },
-            status: run.status,
+            status: if run.status == RunOutcome::Failed {
+                RunOutcome::Failed
+            } else {
+                RunOutcome::Completed
+            },
             completed_at_ms: run.completed_at_ms,
             snippet: run.snippet.clone(),
-        });
-        self.cards
-            .sort_by_key(|card| std::cmp::Reverse(card.completed_at_ms));
+            woke_at_ms: None,
+        }
+    }
+
+    /// A woken card is news: it sorts by its wake too, so it comes to the front even though its
+    /// turn finished earlier.
+    fn sort_at(card: &Card) -> u64 {
+        match card.woke_at_ms {
+            Some(woke_at) if woke_at > card.completed_at_ms => woke_at,
+            _ => card.completed_at_ms,
+        }
+    }
+
+    /// A woken card's read and dismissed marks are dated by its wake, so a turn older than the
+    /// replay window does not lose them at the next write.
+    fn mark_at(card: &Card) -> u64 {
+        Self::sort_at(card)
+    }
+
+    /// Opening or dismissing a woken card answers that wake for good: saved, so its replay at the
+    /// next start-up stays quiet.
+    fn ack_wake(&mut self, card: &Card, gone: bool) {
+        let Some(at) = card.woke_at_ms else {
+            return;
+        };
+        self.woke_seen.insert(card.run_id.clone(), at);
+        if gone {
+            self.woke_gone.insert(card.run_id.clone(), at);
+        }
+    }
+
+    fn clear_chip(&mut self, run_id: &str) {
+        if let Some(card) = self.cards.iter_mut().find(|card| card.run_id == run_id) {
+            card.woke_at_ms = None;
+        }
+    }
+
+    /// A finished run. A newer turn on a thread replaces that thread's card (and is unread again).
+    /// Returns true if the list changed.
+    pub fn add(&mut self, run: &CompletedRun) -> bool {
+        if !is_valid_id(&run.run_id) || run.completed_at_ms == 0 {
+            return false;
+        }
+        let key = Self::key_of(run);
+        // A new turn on a thread that woke earlier ends that wake: its old card (with the chip) is
+        // replaced by the fresh one below.
+        if self.awake.remove(&key) {
+            let stale: Vec<String> = self
+                .cards
+                .iter()
+                .filter(|card| Self::key_of_card(card) == key)
+                .map(|card| card.run_id.clone())
+                .collect();
+            for run_id in stale {
+                self.clear_chip(&run_id);
+            }
+        }
+        if self.cards.iter().any(|card| card.run_id == run.run_id) {
+            return false;
+        }
+        if let Some(seen) = self.latest.get(&key)
+            && run.completed_at_ms <= *seen
+        {
+            return false; // an older turn
+        }
+        self.latest.insert(key.clone(), run.completed_at_ms);
+        let before = self.cards.len();
+        self.cards.retain(|card| Self::key_of_card(card) != key);
+        let replaced = self.cards.len() != before;
+        if self.dismissed.contains_key(&run.run_id) {
+            return replaced;
+        }
+        self.cards.push(Self::card_of(run));
+        self.cards.sort_by_key(|card| std::cmp::Reverse(Self::sort_at(card)));
         self.cards.truncate(self.cap);
         self.cards.iter().any(|card| card.run_id == run.run_id) || replaced
+    }
+
+    /// A thread went to sleep (#111): its card comes out of the list. Returns true if it changed.
+    pub fn hide(&mut self, thread_id: &str) -> bool {
+        if thread_id.is_empty() {
+            return false;
+        }
+        let before = self.cards.len();
+        self.cards.retain(|card| Self::key_of_card(card) != thread_id);
+        self.cards.len() != before
+    }
+
+    /// A thread woke (#111). Its latest card comes back at the front and unread, with its chip,
+    /// even if it was dismissed before; `seen` (T3 Code was visited after the wake) brings it back
+    /// with no chip and its marks intact, or leaves it dismissed. `run` is the wake's thread as a
+    /// card; without one there is no card to bring back (the wake shows as the live card instead).
+    /// Returns true if the list changed.
+    pub fn wake(&mut self, thread_id: &str, run: &CompletedRun, woke_at_ms: u64, seen: bool) -> bool {
+        if thread_id.is_empty()
+            || !is_valid_id(&run.run_id)
+            || run.completed_at_ms == 0
+            || woke_at_ms == 0
+        {
+            return false;
+        }
+        // This wake was already opened or dismissed in the pet (maybe before a restart).
+        if self.woke_gone.get(&run.run_id).is_some_and(|at| *at >= woke_at_ms) {
+            return false;
+        }
+        let mut seen = seen;
+        if self.woke_seen.get(&run.run_id).is_some_and(|at| *at >= woke_at_ms) {
+            seen = true;
+            self.read.entry(run.run_id.clone()).or_insert(woke_at_ms);
+        }
+        if seen && self.dismissed.contains_key(&run.run_id) {
+            return false;
+        }
+        let key = thread_id.to_owned();
+        self.awake.insert(key.clone());
+        let known = self.latest.get(&key).copied();
+        if known.is_none_or(|known| run.completed_at_ms >= known) {
+            self.latest.insert(key.clone(), run.completed_at_ms);
+        }
+        let rest: Vec<Card> = self
+            .cards
+            .iter()
+            .filter(|card| Self::key_of_card(card) != key)
+            .cloned()
+            .collect();
+        if !seen {
+            self.read.remove(&run.run_id);
+            self.dismissed.remove(&run.run_id);
+        }
+        let mut base = Self::card_of(run);
+        base.thread_id = key;
+        base.woke_at_ms = (!seen).then_some(woke_at_ms);
+        let mut cards = rest;
+        cards.push(base);
+        cards.sort_by_key(|card| std::cmp::Reverse(Self::sort_at(card)));
+        cards.truncate(self.cap);
+        self.cards = cards;
+        true
+    }
+
+    /// The thread was visited in T3 Code at `at` (#111): its card, if woken at or before that
+    /// visit, is no longer news, so its chip goes. Other threads' chips are untouched. Returns true
+    /// if a chip was cleared.
+    pub fn mark_visited(&mut self, thread_id: &str, at: u64) -> bool {
+        if thread_id.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        for card in &mut self.cards {
+            if Self::key_of_card(card) != thread_id {
+                continue;
+            }
+            if card.woke_at_ms.is_some_and(|woke_at| woke_at <= at) {
+                card.woke_at_ms = None;
+                changed = true;
+            }
+        }
+        changed
     }
 
     pub fn get(&self, run_id: &str) -> Option<&Card> {
@@ -273,24 +492,34 @@ impl CardStore {
         &self.cards
     }
 
+    /// Opening a card marks it read, which clears its Woke chip too (#111).
     pub fn mark_read(&mut self, run_id: &str) -> bool {
-        let Some(card) = self.get(run_id) else {
+        let Some(card) = self.get(run_id).cloned() else {
             return false;
         };
         if self.read.contains_key(run_id) {
             return false;
         }
-        let at = card.completed_at_ms;
+        let at = Self::mark_at(&card);
         self.read.insert(run_id.to_owned(), at);
+        self.ack_wake(&card, false);
+        self.clear_chip(run_id);
         self.save();
         true
     }
 
     pub fn mark_all_read(&mut self) -> bool {
         let mut changed = false;
-        for card in &self.cards {
+        let cards = self.cards.clone();
+        for card in &cards {
             if !self.read.contains_key(&card.run_id) {
-                self.read.insert(card.run_id.clone(), card.completed_at_ms);
+                self.read
+                    .insert(card.run_id.clone(), Self::mark_at(card));
+                changed = true;
+            }
+            if card.woke_at_ms.is_some() {
+                self.ack_wake(card, false);
+                self.clear_chip(&card.run_id);
                 changed = true;
             }
         }
@@ -306,7 +535,8 @@ impl CardStore {
         };
         self.cards.retain(|c| c.run_id != card.run_id);
         self.dismissed
-            .insert(run_id.to_owned(), card.completed_at_ms);
+            .insert(run_id.to_owned(), Self::mark_at(&card));
+        self.ack_wake(&card, true);
         self.save();
         true
     }
@@ -328,6 +558,7 @@ impl CardStore {
                 completed_at: card.completed_at_ms,
                 snippet: card.snippet.clone(),
                 read: self.read.contains_key(&card.run_id),
+                woke_at: card.woke_at_ms,
             })
             .collect()
     }
@@ -428,12 +659,15 @@ pub enum KeyEffect {
     Settle,
 }
 
-/// A completed card as the deck sees it: its id, its opaque thread token and when it finished.
+/// A completed card as the deck sees it: its id, its opaque thread token, when it finished and,
+/// for a woken card, when it woke (#111). A wake that happened while the pet runs is dated by its
+/// wake, so it opens the stack like a finished run (`crate::shell::new_card_id`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompletedCardRef {
     pub id: String,
     pub thread: Option<String>,
     pub completed_at: u64,
+    pub woke_at: Option<u64>,
 }
 
 impl CompletedCardRef {
@@ -442,12 +676,26 @@ impl CompletedCardRef {
             id: id.into(),
             thread: thread.into(),
             completed_at: 0,
+            woke_at: None,
         }
     }
 
     pub fn finished_at(mut self, completed_at: u64) -> Self {
         self.completed_at = completed_at;
         self
+    }
+
+    pub fn woke_at(mut self, woke_at: Option<u64>) -> Self {
+        self.woke_at = woke_at;
+        self
+    }
+
+    /// When the card should sort and be judged by: its wake when that is later than its turn.
+    pub fn effective_at(&self) -> u64 {
+        match self.woke_at {
+            Some(woke_at) if woke_at > self.completed_at => woke_at,
+            _ => self.completed_at,
+        }
     }
 }
 
@@ -1356,5 +1604,211 @@ mod tests {
         for empty in ["", "   ", "\n\n", "```\nabc\n```"] {
             assert_eq!(thought_line(empty), "");
         }
+    }
+
+    fn wake_run(id: &str, thread: &str, at: u64) -> CompletedRun {
+        CompletedRun::new(id, thread, "Fix it", RunOutcome::Completed, at, "")
+    }
+
+    #[test]
+    fn a_sleep_hides_the_card_and_a_wake_brings_it_back_dated_by_its_wake() {
+        let mut store = fixed_store(CAP);
+        store.add(&run_with(1, NOW - 60_000, RunOutcome::Completed, "th-1"));
+        assert_eq!(store.view().len(), 1);
+        assert!(store.hide("th-1"), "a sleep takes the card off the stack");
+        assert!(!store.hide("th-1"));
+        assert!(store.view().is_empty());
+        let woke_at = NOW - 30_000;
+        assert!(store.wake(
+            "th-1",
+            &wake_run("run-1", "th-1", NOW - 60_000),
+            woke_at,
+            false
+        ));
+        let view = store.view();
+        assert_eq!(view.len(), 1);
+        assert_eq!(view[0].id, "run-1");
+        assert!(!view[0].read);
+        assert_eq!(view[0].woke_at, Some(woke_at), "the chip shows");
+        // The woken card sorts by its wake, so it comes to the front.
+        assert!(store.wake(
+            "th-2",
+            &wake_run("run-2", "th-2", NOW - 90_000),
+            NOW - 40_000,
+            false
+        ));
+        assert_eq!(store.view()[0].id, "run-2");
+    }
+
+    #[test]
+    fn opening_or_dismissing_a_wake_acknowledges_that_wake_across_a_restart() {
+        let dir = temp_dir("woke-ack");
+        let file = dir.join("cards.json");
+        let woke_at = NOW - 30_000;
+        let mut store = CardStore::with_clock(Some(file.clone()), CAP, || NOW);
+        store.add(&run_with(1, NOW - 60_000, RunOutcome::Completed, "th-1"));
+        store.hide("th-1");
+        assert!(store.wake(
+            "th-1",
+            &wake_run("run-1", "th-1", NOW - 60_000),
+            woke_at,
+            false
+        ));
+        assert!(store.mark_read("run-1"));
+        assert_eq!(store.view()[0].woke_at, None, "opening clears the chip");
+
+        // The same wake replayed at start-up stays quiet, and its read mark survives.
+        let mut store = CardStore::with_clock(Some(file.clone()), CAP, || NOW);
+        store.add(&run_with(1, NOW - 60_000, RunOutcome::Completed, "th-1"));
+        assert!(store.wake(
+            "th-1",
+            &wake_run("run-1", "th-1", NOW - 60_000),
+            woke_at,
+            false
+        ));
+        assert_eq!(store.view()[0].woke_at, None, "a replayed wake keeps its chip off");
+        assert_eq!(store.unread_count(), 0);
+
+        // A dismissed wake stays dismissed across a restart.
+        assert!(store.dismiss("run-1"));
+        let mut store = CardStore::with_clock(Some(file), CAP, || NOW);
+        store.add(&run_with(1, NOW - 60_000, RunOutcome::Completed, "th-1"));
+        assert!(!store.wake(
+            "th-1",
+            &wake_run("run-1", "th-1", NOW - 60_000),
+            woke_at,
+            false
+        ));
+        assert!(store.view().is_empty(), "a dismissed wake does not come back");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_visit_at_or_after_the_wake_clears_the_chip_and_the_rest_is_untouched() {
+        let mut store = fixed_store(CAP);
+        let woke_at = NOW - 30_000;
+        assert!(store.wake(
+            "th-1",
+            &wake_run("run-1", "th-1", NOW - 60_000),
+            woke_at,
+            false
+        ));
+        assert!(store.wake(
+            "th-2",
+            &wake_run("run-2", "th-2", NOW - 90_000),
+            woke_at,
+            false
+        ));
+        assert!(
+            !store.mark_visited("th-1", woke_at - 1),
+            "an earlier visit is not news"
+        );
+        assert!(store.mark_visited("th-1", woke_at));
+        let view = store.view();
+        assert!(
+            view.iter()
+                .find(|c| c.id == "run-1")
+                .unwrap()
+                .woke_at
+                .is_none()
+        );
+        assert_eq!(
+            view.iter().find(|c| c.id == "run-2").unwrap().woke_at,
+            Some(woke_at),
+            "another thread's chip stays"
+        );
+    }
+
+    #[test]
+    fn a_wake_already_seen_in_t3_returns_quietly_or_stays_dismissed() {
+        let mut store = fixed_store(CAP);
+        let woke_at = NOW - 30_000;
+        // The card was read, then its thread slept; a wake T3 Code already saw keeps that mark.
+        store.add(&run_with(1, NOW - 60_000, RunOutcome::Completed, "th-1"));
+        store.mark_read("run-1");
+        store.hide("th-1");
+        assert!(store.wake(
+            "th-1",
+            &wake_run("run-1", "th-1", NOW - 60_000),
+            woke_at,
+            true
+        ));
+        let view = store.view();
+        assert_eq!(view[0].woke_at, None, "seen: no chip");
+        assert!(view[0].read, "seen: the read mark is kept");
+
+        store.add(&run_with(2, NOW - 60_000, RunOutcome::Completed, "th-2"));
+        store.dismiss("run-2");
+        assert!(!store.wake(
+            "th-2",
+            &wake_run("run-2", "th-2", NOW - 60_000),
+            woke_at,
+            true
+        ));
+        assert!(store.get("run-2").is_none());
+    }
+
+    #[test]
+    fn a_new_turn_after_a_wake_ends_the_wake_and_is_unread() {
+        let mut store = fixed_store(CAP);
+        let woke_at = NOW - 30_000;
+        assert!(store.wake(
+            "th-1",
+            &wake_run("run-1", "th-1", NOW - 60_000),
+            woke_at,
+            false
+        ));
+        assert!(store.add(&run_with(2, NOW - 10_000, RunOutcome::Completed, "th-1")));
+        let view = store.view();
+        assert_eq!(view.len(), 1);
+        assert_eq!(view[0].id, "run-2");
+        assert_eq!(view[0].woke_at, None, "the new turn ends the wake");
+        assert!(!view[0].read);
+    }
+
+    #[test]
+    fn wake_marks_are_pruned_at_thirty_days_and_unknown_keys_are_kept() {
+        let dir = temp_dir("woke-marks");
+        let file = dir.join("cards.json");
+        std::fs::write(
+            &file,
+            "{\"read\": {}, \"dismissed\": {}, \"wokeSeen\": {}, \"wokeGone\": {}, \"futureKey\": [1, 2]}",
+        )
+        .unwrap();
+        let mut store = CardStore::with_clock(Some(file.clone()), CAP, || NOW);
+        store.add(&run(1));
+        store.mark_read("run-1");
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(saved["futureKey"], serde_json::json!([1, 2]));
+
+        // A woke mark older than 30 days is dropped at the next write, and a read mark older than
+        // 25 hours too.
+        let mark = |file: &std::path::Path, at: u64| {
+            std::fs::write(
+                file,
+                format!(
+                    "{{\"read\": {{\"old\": {at}}}, \"dismissed\": {{}}, \"wokeSeen\": {{\"old\": {at}}}, \"wokeGone\": {{}}, \"futureKey\": 1}}"
+                ),
+            )
+            .unwrap();
+        };
+        mark(&file, NOW - WOKE_KEEP_MS - 1);
+        let mut store = CardStore::with_clock(Some(file.clone()), CAP, || NOW);
+        store.add(&run(2));
+        store.mark_read("run-2");
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert!(saved["read"].as_object().unwrap().get("old").is_none());
+        assert!(saved["wokeSeen"].as_object().unwrap().get("old").is_none());
+        assert_eq!(saved["futureKey"], serde_json::json!(1));
+
+        // Inside the window both survive.
+        mark(&file, NOW - 60_000);
+        let mut store = CardStore::with_clock(Some(file.clone()), CAP, || NOW);
+        store.add(&run(3));
+        store.mark_read("run-3");
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert!(saved["read"].as_object().unwrap().get("old").is_some());
+        assert!(saved["wokeSeen"].as_object().unwrap().get("old").is_some());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
