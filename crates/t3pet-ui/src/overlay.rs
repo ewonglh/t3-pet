@@ -1866,18 +1866,26 @@ mod tests {
     }
 
     #[test]
-    fn a_woken_card_shows_its_label_until_the_wake_is_acknowledged() {
+    fn a_woken_card_shows_its_text_until_the_wake_is_acknowledged() {
         let mut state = demo_state("expanded-stack");
         state.live = None;
         state.front = 0;
         state.cards[0].woke_at = Some(state.cards[0].completed_at + 1);
         let mut rt = demo_runtime(state);
+        let shows_woke = |rt: &Runtime<Demo>| {
+            rt.elements().into_iter().any(|element| {
+                !element.exiting
+                    && element.text.as_deref() == Some("Woke")
+                    && element.rect[2] > 0.0
+                    && element.rect[3] > 0.0
+            })
+        };
         rt.frame(0.0);
-        assert!(labels(&rt).iter().any(|label| label == "Woke"));
+        assert!(shows_woke(&rt));
 
         rt.state.state.cards[0].woke_at = None;
         rt.frame(1.0 / 60.0);
-        assert!(labels(&rt).iter().all(|label| label != "Woke"));
+        assert!(!shows_woke(&rt));
     }
 
     #[test]
