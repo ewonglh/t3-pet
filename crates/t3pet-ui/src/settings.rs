@@ -4009,7 +4009,11 @@ mod tests {
         ui.apply(&SettingsEvent::RequestRemove("kumo".to_owned()));
         let asked = ui.confirm_remove.as_ref().expect("dialog opens");
         assert_eq!(asked.name, "Kumo");
-        assert_eq!(asked.source, PetSource::Codex, "the dialog names Codex's folder");
+        assert_eq!(
+            asked.source,
+            PetSource::Codex,
+            "the dialog names Codex's folder"
+        );
 
         ui.apply(&SettingsEvent::RequestRemove("gone".to_owned()));
         assert!(ui.confirm_remove.is_none(), "an unlisted key opens nothing");

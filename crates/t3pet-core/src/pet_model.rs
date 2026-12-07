@@ -1659,10 +1659,7 @@ mod tests {
         assert!(!codex.join("keqing").exists());
         assert!(root.join("amy").exists(), "the Petdex folder is untouched");
         for bad in ["", ".", "..", "a/b", "..\\boba"] {
-            assert!(
-                remove_pet(bad, &roots, PetSource::Petdex).is_err(),
-                "{bad}"
-            );
+            assert!(remove_pet(bad, &roots, PetSource::Petdex).is_err(), "{bad}");
         }
         assert!(remove_pet("missing", &roots, PetSource::Petdex).is_err());
         // Codex's root, not Petdex's, is where a Codex pet is looked for.
@@ -1727,8 +1724,8 @@ mod tests {
             Some(&fake_png(1536, 1872)),
             "s.png",
         );
-        let removed = remove_pet("keqing", &[petdex.clone(), codex.clone()], PetSource::Codex)
-            .unwrap();
+        let removed =
+            remove_pet("keqing", &[petdex.clone(), codex.clone()], PetSource::Codex).unwrap();
         assert_eq!(removed.name, "Keqing");
         assert!(!codex.join("keqing").exists());
         remove(petdex);
