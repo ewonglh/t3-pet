@@ -55,7 +55,7 @@ use t3pet_ui::settings::{SETTINGS_SIZE, SettingsEvent, SettingsUi};
 
 use backend::{BackendIn, KeyMsg};
 use live_service::LiveService;
-use pet::{Pet, apply_fps, load_chosen, work_area_placement};
+use pet::{Pet, apply_fps, load_chosen};
 use settings_window::{PIP_SHEET, SettingsWindow};
 
 /// The windowless app's state: only what the global-key handlers need.
@@ -255,9 +255,10 @@ fn windowed() {
             })
         })
         .unwrap_or(0);
-    // The window is the work area from the first frame and stays that size, so no card toggle,
-    // drag or fall ever resizes it and tears down the swapchain mid-interaction.
-    let (work_x, work_y, work_width, work_height) = work_area_placement(&displays[display]);
+    // The window is the box around what the pet draws, not the work area (#189): it is created at
+    // that box and then moves with the pet, so start-up never shows a full-screen flash and a
+    // walking pet is a small window that moves. The rect itself is read from the pet's own first
+    // frame, `pet.initial_placement`.
 
     let env_pet = std::env::var("T3PET_PET")
         .ok()
@@ -330,7 +331,7 @@ fn windowed() {
     let wake_at = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let menu_open = Arc::new(AtomicBool::new(false));
     let stop = Arc::new(AtomicBool::new(false));
-    let pet = Pet::new(
+    let mut pet = Pet::new(
         sprite,
         settings.clone(),
         chosen_key,
@@ -351,6 +352,8 @@ fn windowed() {
         menu_open.clone(),
     );
     let initial_tray = pet.tray_state();
+    // The first rect, from the pet's own first frame: a pet-sized window, not the work area.
+    let (first_x, first_y, first_width, first_height) = pet.initial_placement(&displays[display]);
 
     let mut app = App::new(AppSpec::<Host>::new(
         "t3-pet",
@@ -360,12 +363,12 @@ fn windowed() {
     ));
     let monitor_id = displays[display].id;
     let overlay = app.overlay(
-        OverlaySpec::new("t3-pet", (work_width, work_height), pet_view).options(OverlayOptions {
+        OverlaySpec::new("t3-pet", (first_width, first_height), pet_view).options(OverlayOptions {
             placement: Some(OverlayPlacement::Rect {
-                x: work_x,
-                y: work_y,
-                width: work_width,
-                height: work_height,
+                x: first_x,
+                y: first_y,
+                width: first_width,
+                height: first_height,
             }),
             display: DisplayTarget::Native(NativeDisplayId::Windows(monitor_id)),
             level: OverlayLevel::AboveOverlays,

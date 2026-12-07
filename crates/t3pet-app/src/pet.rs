@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rune::{AppHandle, DisplayTarget, NativeDisplayId, OverlayHandle, OverlayPlacement};
 use t3pet_core::cards::{self, CardStore, DeckCard, LiveCard, LiveState};
 use t3pet_core::pet_model::{self, ListedPet};
-use t3pet_core::physics::{self, ChangeReason, DisplayRect};
+use t3pet_core::physics::{self, ChangeReason, DisplayRect, RectF, ViewportSizer};
 use t3pet_core::settings::{self, DisplayMode, Settings};
 use t3pet_core::shell::{
     self, MenuAction, PetChoice, ShellEvent, ShellState, ShellView, TrayAction, UpdateState,
@@ -80,6 +80,19 @@ pub(crate) fn work_area_placement(m: &MonitorInfo) -> (f32, f32, f32, f32) {
     )
 }
 
+/// The `Rect` placement for a viewport `box` in work-area DIP on `m` (#189). The work area's own
+/// offset from the monitor's full bounds is added, because that is what Rune measures a `Rect`
+/// from; the box's own position is then within the work area, as the renderer lays it out.
+pub(crate) fn viewport_placement(m: &MonitorInfo, viewport: RectF) -> (f32, f32, f32, f32) {
+    let (area_x, area_y, _, _) = work_area_placement(m);
+    (
+        area_x + viewport.x,
+        area_y + viewport.y,
+        viewport.width.max(1.0),
+        viewport.height.max(1.0),
+    )
+}
+
 pub struct Pet {
     pub vs: OverlayViewState,
     pub settings: Settings,
@@ -127,10 +140,17 @@ pub struct Pet {
     wake_at: Arc<std::sync::atomic::AtomicU64>,
     /// The menu's open state, which the cursor thread checks for outside clicks.
     menu_open: Arc<AtomicBool>,
-    /// The monitor and work area the overlay window is already sized and placed for. `main`
-    /// places it there at start-up, so only a real display or taskbar change moves it.
+    /// The monitor, work area and scale the overlay window was placed for last frame. A real
+    /// display, taskbar or DPI change is what moves the window to another display; the pet-sized
+    /// box itself moves it every frame.
     last_display: Option<usize>,
     last_work: Option<DisplayRect>,
+    last_scale: Option<f64>,
+    /// The pet-sized window's size while it follows what the pet draws (#189). Its position is
+    /// not smoothed: it moves with the content each frame, so only the size remembers anything.
+    sizer: ViewportSizer,
+    /// The last `Rect` asked of the overlay, so an unchanged one is not sent again.
+    last_placement: Option<(f32, f32, f32, f32)>,
     announced_test: bool,
     quit: bool,
 }
@@ -173,6 +193,7 @@ impl Pet {
             .get(display)
             .map_or(DisplayRect::new(0, 0.0, 0.0, 1.0, 1.0), |m| m.work_area);
         let scale = monitors.get(display).map_or(1.0, |m| m.scale) as f32;
+        let last_scale = monitors.get(display).map(|m| m.scale);
         let (w, h) = (work.width / scale, work.height / scale);
         vs.work = (w, h);
         vs.sim.set_bounds(w, h, ChangeReason::Switch, now as f64);
@@ -221,6 +242,9 @@ impl Pet {
             menu_open,
             last_display: Some(display),
             last_work: Some(work),
+            last_scale,
+            sizer: ViewportSizer::default(),
+            last_placement: None,
             announced_test: false,
             quit: false,
         };
@@ -235,6 +259,21 @@ impl Pet {
         self.app = Some(app);
     }
 
+    /// The window's first `Rect`, for the overlay to be created at before the first tick: the box
+    /// around what the pet already draws, never the whole work area, so start-up shows a pet-sized
+    /// window rather than flashing a full-screen one. Seeds the sizer with that size so the first
+    /// frame agrees with the window the renderer is already drawing into.
+    pub fn initial_placement(&mut self, m: &MonitorInfo) -> (f32, f32, f32, f32) {
+        let area = RectF::new(0.0, 0.0, self.vs.work.0, self.vs.work.1);
+        let content = overlay::compute_overlay_box(&self.vs, self.vs.work.0, self.vs.work.1);
+        let size = (content.width, content.height);
+        self.sizer = ViewportSizer::start_at(size);
+        let win = physics::viewport_window(content, size, area);
+        self.vs.viewport_origin = (win.x, win.y);
+        let rect = viewport_placement(m, win);
+        self.last_placement = Some(rect);
+        rect
+    }
     /// Set once the settings window exists, so the gear, the menu and the tray can open it. The
     /// first push also starts loading the pet previews, before anyone opens the window.
     pub fn attach_settings(&mut self, window: AppHandle<SettingsWindow>) {
@@ -291,15 +330,28 @@ impl Pet {
         self.refresh_cards();
         self.apply_status(now);
         self.prepare();
-        self.sync_window_area();
+        self.sync_window_area(now);
         self.update_phase();
+        let next = self.next_wake_ms(now);
+        self.wake_at.store(now + next, Ordering::Relaxed);
+    }
+
+    /// When this frame's next one is due, from the pet's own pause, a reduced-motion spinner, and a
+    /// viewport shrink waiting out its delay. Pulled out so the shrink's idle wake can be tested
+    /// without a live overlay.
+    fn next_wake_ms(&self, now: u64) -> u64 {
         // When the pet's next frame is due: a long pause while resting, a frame interval while
         // animating. The cursor thread waits for it instead of drawing at 30 Hz all the time.
         let mut next = self.vs.sim.next_wake_ms().ceil().max(1.0) as u64;
         if spinner_needs_frames(&self.vs) {
             next = next.min(SPIN_FRAME_MS);
         }
-        self.wake_at.store(now + next, Ordering::Relaxed);
+        // A shrink waiting out its delay must be woken for, or a deck that closes while the pet
+        // sits still would leave the window oversized until the mouse moved.
+        if let Some(due) = self.sizer.pending_shrink_at() {
+            next = next.min(due.saturating_sub(now).max(1));
+        }
+        next
     }
 
     /// Whether the pet moves at a rate that needs the 60 Hz tick: gravity, a chase, a drag, a
@@ -384,24 +436,53 @@ impl Pet {
         self.vs.front = self.front;
     }
 
-    /// Keeps the window covering the whole work area, so its size never changes while the pet,
-    /// the cards or the menu move inside it. A resize would tear down and remake the swapchain
-    /// between two separate window positions and flicker; this only moves when the pet crosses to
-    /// another monitor or the taskbar changes the work area.
-    fn sync_window_area(&mut self) {
+    /// Keeps the window on the box around what the pet draws this frame (#189), and moves it every
+    /// frame so a walking pet is a small window that walks rather than one that grows. The renderer
+    /// lays everything out in work-area coordinates and subtracts `viewport_origin`, so that origin
+    /// is set here, in the same turn, before the placement is queued: the frame Rune draws next and
+    /// the hit regions it registers both read it.
+    ///
+    /// Only the size is smoothed ([`ViewportSizer`]): a grow is immediate, a shrink waits for the
+    /// smaller size to hold, and a drag, an open menu or a swipe keeps the current size.
+    fn sync_window_area(&mut self, now: u64) {
         let Some(overlay) = &self.overlay else {
             return;
         };
         let Some(m) = self.monitors.get(self.display) else {
             return;
         };
-        if self.last_display == Some(self.display) && self.last_work == Some(m.work_area) {
+        let display_changed = self.last_display != Some(self.display)
+            || self.last_work != Some(m.work_area)
+            || self.last_scale != Some(m.scale);
+        if display_changed {
+            // A new display, taskbar or DPI is a new frame of reference: the held size and any
+            // pending shrink belong to the old work area, so the box arriving here is taken as it
+            // is. A DPI change alone keeps the same physical work area but alters what a DIP is.
+            self.last_display = Some(self.display);
+            self.last_work = Some(m.work_area);
+            self.last_scale = Some(m.scale);
+            self.sizer.reset();
+        }
+
+        let area = RectF::new(0.0, 0.0, self.vs.work.0, self.vs.work.1);
+        let content = overlay::compute_overlay_box(&self.vs, self.vs.work.0, self.vs.work.1);
+        let want = (content.width, content.height);
+        let hold = self.vs.sim.held || self.vs.menu.open || self.swiping;
+        let size = self.sizer.step(want, now, hold);
+        let win = physics::viewport_window(content, size, area);
+        self.vs.viewport_origin = (win.x, win.y);
+        let rect = viewport_placement(m, win);
+        if !display_changed && self.last_placement == Some(rect) {
             return;
         }
-        self.last_display = Some(self.display);
-        self.last_work = Some(m.work_area);
-        let (x, y, width, height) = work_area_placement(m);
-        overlay.set_display(DisplayTarget::Native(NativeDisplayId::Windows(m.id)));
+        self.last_placement = Some(rect);
+        let (x, y, width, height) = rect;
+        if display_changed {
+            overlay.set_display(DisplayTarget::Native(NativeDisplayId::Windows(m.id)));
+        }
+        // A fixed-size overlay takes the `Rect`'s width and height as its content size on every
+        // placement, so one request moves and resizes together. Rune applies both in the same
+        // event-loop turn, so the window never draws a frame at the old size in the new place.
         overlay.set_placement(Some(OverlayPlacement::Rect {
             x,
             y,
@@ -483,13 +564,15 @@ impl Pet {
         let Some(m) = self.monitors.get(target) else {
             return;
         };
-        if target == self.display && m.work_area == self.work {
+        let scale = if m.scale > 0.0 { m.scale as f32 } else { 1.0 };
+        let (w, h) = (m.work_area.width / scale, m.work_area.height / scale);
+        // A DPI change keeps the same display and physical work area, but alters what a DIP is, so
+        // the logical size is part of the "already there" test.
+        if target == self.display && m.work_area == self.work && (w, h) == self.vs.work {
             return;
         }
         self.display = target;
         self.work = m.work_area;
-        let scale = m.scale as f32;
-        let (w, h) = (m.work_area.width / scale, m.work_area.height / scale);
         self.vs.work = (w, h);
         let reason = if held {
             ChangeReason::Carry
@@ -506,7 +589,7 @@ impl Pet {
                 self.vs.sim.place_cursor(lx, ly);
             }
         }
-        self.send_tick();
+        self.send_tick_at(now);
     }
 
     // ---- the shell -------------------------------------------------------------------------
@@ -515,8 +598,14 @@ impl Pet {
     /// with what the handlers changed, so the box must be queued before that draw, not a tick
     /// later.
     fn send_tick(&mut self) {
+        self.send_tick_at(now_ms());
+    }
+
+    /// [`Self::send_tick`] at a caller-supplied time, for a frame that also needs the same clock
+    /// the viewport box and its shrink delay use.
+    fn send_tick_at(&mut self, now: u64) {
         self.prepare();
-        self.sync_window_area();
+        self.sync_window_area(now);
         self.update_phase();
         let _ = self.tick.try_send(());
     }
@@ -1656,6 +1745,112 @@ mod tests {
             work_area,
             scale,
         }
+    }
+
+    #[test]
+    fn a_viewport_box_is_placed_off_the_work_area_at_every_scale() {
+        // Rune measures a `Rect` from the full display, so the work area's own logical offset is
+        // added to the box's position within it. No scale is applied to the box: it is DIP.
+        let viewport = RectF::new(40.0, 300.0, 260.0, 400.0);
+        let at_100 = monitor(
+            DisplayRect::new(0, 0.0, 0.0, 1920.0, 1080.0),
+            DisplayRect::new(0, 0.0, 0.0, 1920.0, 1040.0),
+            1.0,
+        );
+        assert_eq!(viewport_placement(&at_100, viewport), (40.0, 300.0, 260.0, 400.0));
+        // 150% with a top taskbar 40 physical px high: the work area starts 26.67 logical points
+        // down the display, and the box is added to that.
+        let at_150 = monitor(
+            DisplayRect::new(0, 0.0, 0.0, 3840.0, 2160.0),
+            DisplayRect::new(0, 0.0, 40.0, 3840.0, 2120.0),
+            1.5,
+        );
+        let (x, y, w, h) = viewport_placement(&at_150, viewport);
+        assert!((x - 40.0).abs() < 0.01, "{x}");
+        assert!((y - (40.0 / 1.5 + 300.0)).abs() < 0.01, "{y}");
+        assert_eq!((w, h), (260.0, 400.0));
+        // A monitor left of the primary with a left taskbar: its own origin's offset, not the
+        // desktop's.
+        let offset = monitor(
+            DisplayRect::new(1, -1920.0, 0.0, 1920.0, 1080.0),
+            DisplayRect::new(1, -1872.0, 0.0, 1872.0, 1040.0),
+            1.0,
+        );
+        assert_eq!(viewport_placement(&offset, viewport), (88.0, 300.0, 260.0, 400.0));
+    }
+
+    #[test]
+    fn the_first_window_is_the_pet_not_the_work_area() {
+        let displays = vec![monitor(
+            DisplayRect::new(0, 0.0, 0.0, 1920.0, 1080.0),
+            DisplayRect::new(0, 0.0, 0.0, 1920.0, 1040.0),
+            1.0,
+        )];
+        let mut pet = test_pet(displays, 0);
+        let (_, _, w, h) = pet.initial_placement(&monitor(
+            DisplayRect::new(0, 0.0, 0.0, 1920.0, 1080.0),
+            DisplayRect::new(0, 0.0, 0.0, 1920.0, 1040.0),
+            1.0,
+        ));
+        // The pet at the default scale draws in a box well inside the 1920 by 1040 work area, so
+        // the window starts there rather than covering it, and the first frame agrees.
+        let (work_w, work_h) = pet.vs.work;
+        assert!(w < work_w && h < work_h, "a pet-sized window, not {w} by {h}");
+        assert_eq!(pet.sizer.size(), Some((w, h)), "the first frame agrees");
+    }
+
+    #[test]
+    fn a_pending_shrink_wakes_an_idle_pet_for_its_deadline() {
+        let displays = vec![monitor(
+            DisplayRect::new(0, 0.0, 0.0, 1920.0, 1080.0),
+            DisplayRect::new(0, 0.0, 0.0, 1920.0, 1040.0),
+            1.0,
+        )];
+        let mut pet = test_pet(displays, 0);
+        // Make the pet rest on the ground with a long pause, so the shrink's deadline, not the
+        // pet's next animation frame, decides when the idle pet wakes.
+        pet.vs.sim.mode = Mode::Ground;
+        pet.vs.sim.frame.resting = true;
+        pet.vs.sim.frame.wait_ms = 5_000.0;
+        pet.sizer = ViewportSizer::start_at((300.0, 600.0));
+        // A smaller size queues a shrink; with no other motion, the next frame is its deadline.
+        let now = 1_000;
+        assert_eq!(pet.sizer.step((120.0, 200.0), now, false), (300.0, 600.0));
+        let next = pet.next_wake_ms(now);
+        assert_eq!(next, physics::VIEWPORT_SHRINK_MS, "woken at the deadline");
+        // With no pending shrink the pet's own pause decides the frame.
+        pet.sizer = ViewportSizer::start_at((120.0, 200.0));
+        assert_eq!(
+            pet.next_wake_ms(now),
+            pet.vs.sim.next_wake_ms().ceil().max(1.0) as u64
+        );
+    }
+
+    /// A pet with no overlay, enough for the box and wake maths.
+    fn test_pet(displays: Vec<MonitorInfo>, display: usize) -> Pet {
+        let (backend, _rx) = std::sync::mpsc::channel();
+        let (keys, _krx) = std::sync::mpsc::channel();
+        let (tick, _trx) = std::sync::mpsc::sync_channel(1);
+        Pet::new(
+            LoadedSprite::pip(),
+            Settings::default(),
+            None,
+            "Pip".to_owned(),
+            true,
+            Vec::new(),
+            CardStore::with_clock(None, cards::CAP, || 0),
+            PathBuf::from("settings.json"),
+            Vec::new(),
+            None,
+            displays,
+            display,
+            backend,
+            keys,
+            tick,
+            Arc::new(std::sync::atomic::AtomicU8::new(1)),
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            Arc::new(AtomicBool::new(false)),
+        )
     }
 
     #[test]
