@@ -1,0 +1,5 @@
+[toolchain]
+# Windows 11 only, MSVC target: wgpu's DX12 backend and the bundled SQLite in `rusqlite` both
+# build through the Visual Studio C++ tools, which rustup's `gnullvm` host toolchain has no
+# compiler for. Rune's own README installs the MSVC toolchain for the same reason.
+channel = "stable-x86_64-pc-windows-msvc"

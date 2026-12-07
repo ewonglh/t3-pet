@@ -30,3 +30,6 @@ assets/pets/*
 assets/*.png
 !assets/animations.png
 !assets/overlay.png
+
+# Rust build output
+/target/
