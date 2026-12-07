@@ -205,10 +205,11 @@ impl OverlayViewState {
         deck.extend(self.cards.iter().map(|card| {
             // The view has no thread ids; its own card id is an opaque token good enough for the
             // bar's "can this card take a reply" rule, which is all the deck reads it for.
-            DeckCard::Completed(CompletedCardRef::new(
-                card.id.clone(),
-                Some(card.id.clone()),
-            ))
+            DeckCard::Completed(
+                CompletedCardRef::new(card.id.clone(), Some(card.id.clone()))
+                    .finished_at(card.completed_at)
+                    .woke_at(card.woke_at),
+            )
         }));
         deck
     }
@@ -1071,6 +1072,25 @@ fn card_body<S: 'static>(
         DeckCard::Completed(_) => {}
     }
 
+    // A woken card (#111): a small alarm clock and "Woke" say the thread came back from a snooze,
+    // not a new turn. The clock is decorative; the word is read with the card's text. Like the
+    // Electron card, it shows beside the status word, so a woken failure keeps both.
+    if let DeckCard::Completed(reference) = card
+        && v.card_view(&reference.id)
+            .is_some_and(|c| c.woke_at.is_some())
+    {
+        let chip = row()
+            .gap(4.0)
+            .center_y()
+            .child(icon(&icons::ALARM_CLOCK, 12.0).color(t.waiting_foreground))
+            .child(
+                text("Woke")
+                    .font(TextStyle::new(12.5, 600.0))
+                    .color(t.waiting_foreground),
+            );
+        line1 = line1.child(chip);
+    }
+
     let mut column = col().grow(1.0).gap(3.0).max_w(284.0).min_w(0.0);
     column = column.child(line1);
     if matches!(card, DeckCard::Completed(_)) && !detail_text.is_empty() {
@@ -1647,6 +1667,7 @@ fn demo_cards(now: u64) -> Vec<CardView> {
             completed_at: now.saturating_sub(minutes * 60_000),
             snippet: (*snippet).to_owned(),
             read: *read,
+            woke_at: None,
         })
         .collect()
 }

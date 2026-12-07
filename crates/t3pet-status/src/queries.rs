@@ -3,12 +3,13 @@
 //! Every table and column name T3 owns lives here. The caller opens the database read-only (see
 //! [`crate::open_read_only`]); this module only runs SELECTs.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
 use t3pet_core::PetState;
 use t3pet_core::cards::{CompletedRun, LiveCard, LiveState, RunOutcome};
+use t3pet_core::snooze::{SnoozeEntry, SnoozeFacts, state_of};
 
 /// How long "done" or "error" stays up after a run finishes.
 pub const RECENT_MS: u64 = 6_000;
@@ -68,10 +69,46 @@ struct Sql {
     answer: String,
     thought: String,
     latest_title: String,
+    /// The snoozed threads and their facts (#111). `None` when the build has no `payload_json`.
+    snoozes: Option<String>,
+}
+
+/// Snoozed ("asleep") threads (#111): T3 Code hides a thread until a timer (or a hand-raise) wakes
+/// it. The pet treats one like a settled thread. SQL cannot express the rules (they compare
+/// several timestamps and a request kind), so the few threads that have a snooze are read as facts
+/// and filtered in Rust with [`t3pet_core::snooze`]. One query over the snoozed threads only, so a
+/// database with no snoozes costs nothing extra. A build without the runtime-request kind column
+/// reads a NULL there, which counts as no request, so older schemas keep working.
+fn snooze_sql(has_kind: bool) -> String {
+    let kind = if has_kind { "q.kind" } else { "NULL" };
+    let live_request = "q.thread_id = t.thread_id AND q.status = 'pending'
+        AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs rr
+          WHERE rr.thread_id = q.thread_id AND rr.status = 'running')";
+    format!(
+        "SELECT t.thread_id, t.title,
+           json_extract(t.payload_json, '$.snoozedUntil') AS snoozed_until,
+           json_extract(t.payload_json, '$.snoozedAt') AS snoozed_at,
+           json_extract(t.payload_json, '$.lastVisitedAt') AS last_visited_at,
+           json_extract(t.payload_json, '$.updatedAt') AS updated_at,
+           json_extract(t.payload_json, '$.latestRunCompletedAt') AS latest_run_completed_at,
+           json_extract(t.payload_json, '$.pendingGuestMessageCount') AS guest_count,
+           (SELECT {kind} FROM orchestration_v2_projection_runtime_requests q
+             WHERE {live_request} ORDER BY q.created_at DESC LIMIT 1) AS request_kind,
+           (SELECT q.created_at FROM orchestration_v2_projection_runtime_requests q
+             WHERE {live_request} ORDER BY q.created_at DESC LIMIT 1) AS request_created_at,
+           (SELECT r.run_id FROM orchestration_v2_projection_runs r
+             WHERE r.thread_id = t.thread_id ORDER BY r.requested_at DESC LIMIT 1) AS run_id,
+           (SELECT r.status FROM orchestration_v2_projection_runs r
+             WHERE r.thread_id = t.thread_id ORDER BY r.requested_at DESC LIMIT 1) AS run_status,
+           (SELECT r.completed_at FROM orchestration_v2_projection_runs r
+             WHERE r.thread_id = t.thread_id ORDER BY r.requested_at DESC LIMIT 1) AS run_completed_at
+         FROM orchestration_v2_projection_threads t
+         WHERE json_extract(t.payload_json, '$.snoozedUntil') IS NOT NULL"
+    )
 }
 
 impl Sql {
-    fn new(has_subagents: bool, has_payload: bool) -> Self {
+    fn new(has_subagents: bool, has_payload: bool, has_kind: bool) -> Self {
         let settled = not_settled(has_payload);
         let no_subagent = not_subagent(has_subagents, "r.thread_id");
         Self {
@@ -139,6 +176,7 @@ impl Sql {
                    AND t.title IS NOT NULL AND t.title != '' {settled}
                  ORDER BY t.rowid DESC LIMIT 1"
             ),
+            snoozes: has_payload.then(|| snooze_sql(has_kind)),
         }
     }
 }
@@ -180,6 +218,34 @@ struct FinishedRow {
     status: String,
     completed_at: Option<String>,
     title: Option<String>,
+}
+
+/// One row of the snooze projection, before it becomes [`SnoozeFacts`].
+struct SnoozeRow {
+    thread_id: Option<String>,
+    title: Option<String>,
+    snoozed_until: Option<String>,
+    snoozed_at: Option<String>,
+    last_visited_at: Option<String>,
+    updated_at: Option<String>,
+    latest_run_completed_at: Option<String>,
+    guest_count: i64,
+    request_kind: Option<String>,
+    request_created_at: Option<String>,
+    run_id: Option<String>,
+    run_status: Option<String>,
+    run_completed_at: Option<String>,
+}
+
+/// The threads asleep right now, by the same rule the live path uses (#111): their ids. Made from
+/// entries [`Queries::snooze_state`] already read at the same `now`, so one poll reads the snoozed
+/// list once (#210).
+pub fn asleep_set(entries: &[SnoozeEntry], now: u64) -> HashSet<String> {
+    entries
+        .iter()
+        .filter(|entry| state_of(&entry.facts, now).asleep)
+        .map(|entry| entry.thread_id.clone())
+        .collect()
 }
 
 /// A finished run's answer, looked up once because it never changes.
@@ -237,27 +303,159 @@ impl Queries {
             }
             found
         };
+        // A build without the runtime-requests table, or without its `kind` column, reads no
+        // request kind, which counts as no request (older schemas keep working).
+        let has_requests = conn
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                ["orchestration_v2_projection_runtime_requests"],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        let has_kind = has_requests && {
+            let mut found = false;
+            if let Ok(mut stmt) =
+                conn.prepare("PRAGMA table_info(orchestration_v2_projection_runtime_requests)")
+                && let Ok(mut rows) = stmt.query([])
+            {
+                while let Ok(Some(row)) = rows.next() {
+                    if row.get::<_, String>(1).is_ok_and(|name| name == "kind") {
+                        found = true;
+                        break;
+                    }
+                }
+            }
+            found
+        };
         Ok(Self {
-            sql: Sql::new(has_subagents, has_payload),
+            sql: Sql::new(has_subagents, has_payload, has_kind),
             snippets: SnippetCache::default(),
         })
     }
 
-    /// Priority: waiting on you > error > done > working > idle.
+    /// The snoozed threads and their facts, with the state right now and the thread as a card
+    /// when its latest run can supply one (for a wake to bring the card back). One query, over the
+    /// snoozed threads only, so a database with no snoozes costs nothing extra. The caller makes
+    /// the asleep set from these entries and passes it to [`Self::compute_status`] and
+    /// [`Self::finished_runs`], so one poll scans the snoozed list once (#210).
+    pub fn snooze_state(
+        &mut self,
+        conn: &Connection,
+        now: u64,
+    ) -> rusqlite::Result<Vec<SnoozeEntry>> {
+        let Some(sql) = self.sql.snoozes.clone() else {
+            return Ok(Vec::new());
+        };
+        let rows: Vec<SnoozeRow> = {
+            let mut stmt = conn.prepare_cached(&sql)?;
+            let rows = stmt.query_map([], |row| {
+                Ok(SnoozeRow {
+                    thread_id: row.get(0)?,
+                    title: row.get(1)?,
+                    snoozed_until: row.get(2)?,
+                    snoozed_at: row.get(3)?,
+                    last_visited_at: row.get(4)?,
+                    updated_at: row.get(5)?,
+                    latest_run_completed_at: row.get(6)?,
+                    guest_count: row.get::<_, Option<i64>>(7)?.unwrap_or(0),
+                    request_kind: row.get(8)?,
+                    request_created_at: row.get(9)?,
+                    run_id: row.get(10)?,
+                    run_status: row.get(11)?,
+                    run_completed_at: row.get(12)?,
+                })
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| {
+                let thread_id = row.thread_id.clone()?;
+                let facts = SnoozeFacts::from_row(
+                    row.snoozed_until.as_deref(),
+                    row.snoozed_at.as_deref(),
+                    row.last_visited_at.as_deref(),
+                    row.updated_at.as_deref(),
+                    row.latest_run_completed_at.as_deref(),
+                    row.request_kind.as_deref(),
+                    row.request_created_at.as_deref(),
+                    row.run_status.as_deref(),
+                    row.run_completed_at.as_deref(),
+                    row.guest_count.clamp(0, u32::MAX as i64) as u32,
+                );
+                let run = match (&row.run_id, parse_time(row.run_completed_at.as_deref())) {
+                    (Some(run_id), Some(completed_at_ms)) => Some(CompletedRun {
+                        run_id: run_id.clone(),
+                        thread_id: thread_id.clone(),
+                        title: row.title.clone().unwrap_or_default(),
+                        status: if row.run_status.as_deref() == Some("failed") {
+                            RunOutcome::Failed
+                        } else {
+                            RunOutcome::Completed
+                        },
+                        completed_at_ms,
+                        snippet: String::new(),
+                    }),
+                    _ => None,
+                };
+                Some(SnoozeEntry {
+                    thread_id,
+                    title: row.title.unwrap_or_default(),
+                    facts,
+                    run,
+                })
+            })
+            .collect())
+    }
+
+    /// The threads that are asleep right now, by the same rule the live path uses (#111).
+    pub fn asleep_threads(
+        &mut self,
+        conn: &Connection,
+        now: u64,
+    ) -> rusqlite::Result<HashSet<String>> {
+        Ok(asleep_set(&self.snooze_state(conn, now)?, now))
+    }
+
+    /// Priority: waiting on you > error > done > working > idle. `asleep` is the set from
+    /// [`asleep_set`]; a caller that has already read the snoozed list passes it so the list is not
+    /// scanned again (#210). Without one the list is read here.
     pub fn compute_status(
         &mut self,
         conn: &Connection,
         now: u64,
+        asleep: Option<&HashSet<String>>,
     ) -> rusqlite::Result<ActivityStatus> {
-        let pending = self.pending(conn)?;
+        let owned;
+        let asleep = match asleep {
+            Some(set) => set,
+            None => {
+                owned = self.asleep_threads(conn, now)?;
+                &owned
+            }
+        };
+        let keep = |thread: &Option<String>| {
+            asleep.is_empty()
+                || !thread
+                    .as_deref()
+                    .is_some_and(|id| asleep.contains(id))
+        };
+        let pending: Vec<PendingRow> = self
+            .pending(conn)?
+            .into_iter()
+            .filter(|r| keep(&r.thread_id))
+            .collect();
         let own: Vec<LiveRow> = self
             .running(conn)?
             .into_iter()
+            .filter(|r| keep(&r.thread_id))
             .filter(|r| is_fresh(now, r.at.as_deref()))
             .collect();
         let busy: Vec<LiveRow> = self
             .busy(conn)?
             .into_iter()
+            .filter(|r| keep(&r.thread_id))
             .filter(|r| is_fresh(now, r.at.as_deref()))
             .collect();
         let subagents: HashMap<String, u32> = busy
@@ -276,6 +474,7 @@ impl Queries {
         let recent: Vec<FinishedRow> = self
             .finished(conn)?
             .into_iter()
+            .filter(|r| keep(&r.thread_id))
             .filter(|r| is_recent(now, r.completed_at.as_deref()))
             .collect();
         let failed = recent.iter().find(|r| r.status == "failed");
@@ -349,12 +548,23 @@ impl Queries {
     }
 
     /// Finished runs for cards, newest first. Only runs on live threads, finished within the
-    /// look-back window.
+    /// look-back window. An asleep thread is left out, as a settled one is (#111); a woken thread's
+    /// card shows as usual. `asleep` is the same optional set [`Self::compute_status`] takes, so one
+    /// poll reads the snoozed list once.
     pub fn finished_runs(
         &mut self,
         conn: &Connection,
         now: u64,
+        asleep: Option<&HashSet<String>>,
     ) -> rusqlite::Result<Vec<CompletedRun>> {
+        let owned;
+        let asleep = match asleep {
+            Some(set) => set,
+            None => {
+                owned = self.asleep_threads(conn, now)?;
+                &owned
+            }
+        };
         let since = format_iso(now.saturating_sub(LOOKBACK_MS));
         let rows: Vec<FinishedRow> = {
             let mut stmt = conn.prepare_cached(&self.sql.cards)?;
@@ -371,6 +581,11 @@ impl Queries {
         };
         let mut runs = Vec::with_capacity(rows.len());
         for row in rows {
+            if asleep
+                .contains(row.thread_id.as_deref().unwrap_or_default())
+            {
+                continue;
+            }
             let Some(completed_at_ms) = parse_time(row.completed_at.as_deref()) else {
                 continue;
             };
@@ -819,6 +1034,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 mod tests {
     use super::*;
     use rusqlite::Connection;
+    use serde_json::Value;
 
     const NOW: u64 = 1_795_600_800_000; // 2026-11-25T10:00:00Z
 
@@ -888,12 +1104,12 @@ mod tests {
 
     fn status(db: &Connection) -> ActivityStatus {
         let mut queries = Queries::for_connection(db).unwrap();
-        queries.compute_status(db, NOW).unwrap()
+        queries.compute_status(db, NOW, None).unwrap()
     }
 
     fn runs(db: &Connection) -> Vec<CompletedRun> {
         let mut queries = Queries::for_connection(db).unwrap();
-        queries.finished_runs(db, NOW).unwrap()
+        queries.finished_runs(db, NOW, None).unwrap()
     }
 
     fn run_ids(db: &Connection) -> Vec<String> {
@@ -1345,6 +1561,105 @@ mod tests {
         let long = make_snippet(&"word ".repeat(100), 40);
         assert_eq!(long.chars().count(), 40);
         assert!(long.ends_with('…'));
+    }
+
+    /// A database with a `payload_json` column and a snoozed (asleep) thread beside a live one.
+    const SNOOZE_SCHEMA: &str = "
+        CREATE TABLE orchestration_v2_projection_threads
+          (thread_id TEXT, title TEXT, archived_at TEXT, deleted_at TEXT, payload_json TEXT);
+        CREATE TABLE orchestration_v2_projection_runs
+          (run_id TEXT, thread_id TEXT, status TEXT, requested_at TEXT, completed_at TEXT);
+        CREATE TABLE orchestration_v2_projection_runtime_requests
+          (thread_id TEXT, created_at TEXT, status TEXT, kind TEXT);
+    ";
+
+    fn snooze_db() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(SNOOZE_SCHEMA).unwrap();
+        let insert = |id: &str, title: &str, payload: Value| {
+            db.execute(
+                "INSERT INTO orchestration_v2_projection_threads VALUES (?1, ?2, NULL, NULL, ?3)",
+                params![id, title, payload.to_string()],
+            )
+            .unwrap();
+        };
+        insert(
+            "th-sleep",
+            "Asleep",
+            serde_json::json!({ "snoozedUntil": iso(0), "snoozedAt": iso(60_000) }),
+        );
+        insert("th-live", "Live work", serde_json::json!({}));
+        db.execute(
+            "INSERT INTO orchestration_v2_projection_runs VALUES ('r-live', 'th-live', 'completed', ?1, ?2)",
+            params![iso(60_000), iso(2_000)],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO orchestration_v2_projection_runs VALUES ('r-sleep', 'th-sleep', 'completed', ?1, ?2)",
+            params![iso(60_000), iso(2_000)],
+        )
+        .unwrap();
+        db
+    }
+
+    #[test]
+    fn a_poll_reads_the_snoozed_list_once_and_filters_asleep_threads_from_status_and_cards() {
+        let db = snooze_db();
+        let mut queries = Queries::for_connection(&db).unwrap();
+        let snoozes = queries.snooze_state(&db, NOW).unwrap();
+        assert_eq!(snoozes.len(), 1, "only the snoozed thread is read");
+        assert_eq!(snoozes[0].thread_id, "th-sleep");
+        assert!(snoozes[0].run.is_some(), "a wake has a card to bring back");
+        let asleep = asleep_set(&snoozes, NOW);
+        assert!(asleep.contains("th-sleep"));
+
+        // A past timer is awake, so nothing is filtered.
+        let mut db = snooze_db();
+        db.execute(
+            "UPDATE orchestration_v2_projection_threads SET payload_json = ?1 WHERE thread_id = 'th-sleep'",
+            params![serde_json::json!({ "snoozedUntil": format_iso(NOW - 3_600_000), "snoozedAt": iso(60_000) }).to_string()],
+        )
+        .unwrap();
+        let mut queries = Queries::for_connection(&db).unwrap();
+        let snoozes = queries.snooze_state(&db, NOW).unwrap();
+        assert!(!asleep_set(&snoozes, NOW).contains("th-sleep"), "a past timer is awake");
+
+        // With the future timer, the asleep thread is out of the status and the cards.
+        let db = snooze_db();
+        let mut queries = Queries::for_connection(&db).unwrap();
+        let snoozes = queries.snooze_state(&db, NOW).unwrap();
+        let asleep = asleep_set(&snoozes, NOW);
+        let status = queries.compute_status(&db, NOW, Some(&asleep)).unwrap();
+        assert_eq!(status.thread_id.as_deref(), Some("th-live"));
+        let runs = queries.finished_runs(&db, NOW, Some(&asleep)).unwrap();
+        assert_eq!(
+            runs.iter().map(|r| r.run_id.as_str()).collect::<Vec<_>>(),
+            ["r-live"]
+        );
+    }
+
+    #[test]
+    fn a_build_without_the_request_kind_column_still_reads_snoozes() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE orchestration_v2_projection_threads
+               (thread_id TEXT, title TEXT, archived_at TEXT, deleted_at TEXT, payload_json TEXT);
+             CREATE TABLE orchestration_v2_projection_runs
+               (run_id TEXT, thread_id TEXT, status TEXT, requested_at TEXT, completed_at TEXT);
+             CREATE TABLE orchestration_v2_projection_runtime_requests
+               (thread_id TEXT, created_at TEXT, status TEXT);",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO orchestration_v2_projection_threads VALUES ('th-1', 'Old build', NULL, NULL, ?1)",
+            params![serde_json::json!({ "snoozedUntil": iso(0) }).to_string()],
+        )
+        .unwrap();
+        let mut queries = Queries::for_connection(&db).unwrap();
+        let snoozes = queries.snooze_state(&db, NOW).unwrap();
+        assert_eq!(snoozes.len(), 1);
+        assert_eq!(snoozes[0].facts.request_kind, None);
+        assert!(asleep_set(&snoozes, NOW).contains("th-1"));
     }
 
     #[test]

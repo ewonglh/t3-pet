@@ -20,6 +20,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use t3pet_core::snooze::{SnoozeWatcher, state_of};
+
 use crate::poller::{CommandKind, CommandOutcome, SourceMode, StatusEvent};
 use crate::queries::ActivityStatus;
 
@@ -592,6 +594,14 @@ struct Worker {
     jitter: Jitter,
     /// Requests sent and waiting for their `Exit`, by request id.
     pending: HashMap<String, Pending>,
+    /// Snooze (#111): the last state seen per thread, so a wake is reported once, and when the
+    /// next snooze timer passes. The shell sends nothing when a timer passes, so a short poll tick
+    /// re-checks; only the earliest future timer is worth a closer look (`SnoozeWatcher`).
+    snooze: SnoozeWatcher,
+    /// When the next snooze timer passes (epoch ms), or `None` when nothing is waiting. Checked on
+    /// every idle read, so a timed wake happens without waiting for another live frame; an
+    /// indefinite snooze never sets it.
+    next_wake_at: Option<u64>,
 }
 
 impl Worker {
@@ -618,6 +628,8 @@ impl Worker {
             attempts: 0,
             jitter: Jitter::new(),
             pending: HashMap::new(),
+            snooze: SnoozeWatcher::new(),
+            next_wake_at: None,
         }
     }
 
@@ -691,7 +703,7 @@ impl Worker {
             }
             self.expire_commands();
             match connection.recv() {
-                Incoming::Idle => {}
+                Incoming::Idle => self.due_wake(),
                 Incoming::Closed(reason) => {
                     self.fail_pending("the connection dropped");
                     return LiveError::new(ErrorKind::Network, reason);
@@ -847,7 +859,16 @@ impl Worker {
                 for value in values {
                     let item = ShellItem::parse(&value);
                     if let Some(run) = self.model.apply(&item) {
-                        let _ = self.events.send(StatusEvent::RunCompleted(run));
+                        // A run that finished while its thread was asleep is background work: a
+                        // completed run never wakes a snoozed thread (#111), so its card stays
+                        // hidden. The thread is not reported as a card until it wakes.
+                        if !self
+                            .model
+                            .get(&run.thread_id)
+                            .is_some_and(|thread| state_of(&thread.snooze, now_ms()).asleep)
+                        {
+                            let _ = self.events.send(StatusEvent::RunCompleted(run));
+                        }
                     }
                 }
                 let _ = connection.send(&ack_frame(subscribe_id).encode());
@@ -856,6 +877,9 @@ impl Worker {
                     self.set_mode(SourceMode::Live);
                     (self.log)("[t3-live] shell synchronised; status is live");
                 }
+                // Snooze before the activity (#111): an asleep thread is filtered out of it, and a
+                // wake puts its card back, so the pet must see the snooze change first.
+                self.publish_snooze();
                 self.publish_activity();
                 None
             }
@@ -937,18 +961,48 @@ impl Worker {
     }
 
     fn publish_activity(&mut self) {
-        if let Some(latest) = self.model.live_threads().first()
+        let now = now_ms();
+        if let Some(latest) = self.model.live_threads_at(now).first()
             && !latest.title.is_empty()
             && let Ok(mut title) = self.shared.latest_title.lock()
         {
             *title = latest.title.clone();
         }
-        let activity = self.model.activity(now_ms());
+        let activity = self.model.activity(now);
         if self.last_activity.as_ref() == Some(&activity) {
             return;
         }
         self.last_activity = Some(activity.clone());
         let _ = self.events.send(StatusEvent::Activity(Some(activity)));
+    }
+
+    /// Snooze (#111): report each thread that went to sleep or woke, and note when the earliest
+    /// future timer passes, because the shell sends nothing when one does. A wake seen here is
+    /// news (the card stack may open for it); the ones the watcher reports on its first
+    /// observation carry their own age, so the stack can tell a start-up replay from a live wake.
+    fn publish_snooze(&mut self) {
+        let now = now_ms();
+        let entries = self.model.snoozed_threads(now);
+        let mut next_wake: Option<u64> = None;
+        for entry in &entries {
+            if let Some(at) = entry.facts.future_wake_at(now) {
+                next_wake = Some(next_wake.map_or(at, |soonest| soonest.min(at)));
+            }
+        }
+        for change in self.snooze.observe(&entries, now) {
+            let _ = self.events.send(StatusEvent::Snooze(change));
+        }
+        self.next_wake_at = next_wake;
+    }
+
+    /// A snooze timer passed while the socket was quiet: re-check now, so a timed wake happens
+    /// without waiting for another frame. An indefinite snooze never sets `next_wake_at`, so the
+    /// check is skipped and no timer overflows.
+    fn due_wake(&mut self) {
+        if self.next_wake_at.is_some_and(|at| at <= now_ms()) {
+            self.publish_snooze();
+            self.publish_activity();
+        }
     }
 }
 

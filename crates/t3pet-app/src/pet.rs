@@ -613,6 +613,62 @@ impl Pet {
                 }
             }
             StatusEvent::Command(outcome) => self.on_command(outcome),
+            StatusEvent::Snooze(change) => self.on_snooze(change),
+        }
+    }
+
+    /// Snooze (#111), from the status source: a thread went to sleep, woke, or stopped being
+    /// snoozed. Asleep: its card comes off the stack. A wake: its latest card returns to the front,
+    /// unread, with a "Woke" chip, unless T3 Code was already visited at or after the wake (then it
+    /// returns quietly or stays dismissed). A visit in T3 Code clears the chip of any card woken at
+    /// or before it. A wake that happened while the pet runs opens the stack (its time is after
+    /// `cards_since`), and one restored at start-up does not.
+    fn on_snooze(&mut self, change: t3pet_core::snooze::SnoozeChange) {
+        if change.thread_id.is_empty() {
+            return;
+        }
+        if change.asleep {
+            if self.cards.hide(&change.thread_id) {
+                self.refresh_cards();
+                self.send_tray();
+                self.send_tick();
+            }
+            return;
+        }
+        let visited = change
+            .last_visited_at
+            .as_deref()
+            .and_then(t3pet_core::snooze::parse_iso_ms);
+        if let Some(visited) = visited
+            && self.cards.mark_visited(&change.thread_id, visited)
+        {
+            self.refresh_cards();
+            self.send_tick();
+        }
+        let Some(woke_at) = change.woke_at_ms() else {
+            return; // no longer snoozed: nothing to add or clear
+        };
+        let Some(run) = change.run.as_ref() else {
+            return;
+        };
+        if self
+            .cards
+            .wake(&change.thread_id, run, woke_at, change.seen)
+        {
+            let fresh = woke_at > self.cards_since;
+            self.refresh_cards();
+            self.send_tray();
+            if fresh {
+                let id = run.run_id.clone();
+                self.front = self
+                    .vs
+                    .deck()
+                    .iter()
+                    .position(|card| card.id() == id)
+                    .unwrap_or(0);
+                self.wake();
+            }
+            self.send_tick();
         }
     }
 

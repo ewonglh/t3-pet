@@ -221,6 +221,17 @@ lucide!(
     r#"<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>"#,
     r#"<path d="M3 3v5h5"/>"#,
 );
+// A woken card's chip (#111): the same alarm-clock shape `src/renderer/index.html` draws.
+lucide!(
+    ALARM_CLOCK,
+    "alarm-clock",
+    r#"<circle cx="12" cy="13" r="8"/>"#,
+    r#"<path d="M12 9v4l2 2"/>"#,
+    r#"<path d="M5 3 2 6"/>"#,
+    r#"<path d="m22 6-3-3"/>"#,
+    r#"<path d="M6.38 18.7 4 21"/>"#,
+    r#"<path d="M17.64 18.67 20 21"/>"#,
+);
 
 /// The icon named by a menu row's `icon` field (`t3pet_core::shell::menu_items`).
 pub fn for_menu(name: &str) -> Option<&'static Icon> {
@@ -260,6 +271,13 @@ mod tests {
             assert!(for_menu(name).is_some(), "missing menu icon {name}");
         }
         assert!(for_menu("not-an-icon").is_none());
+    }
+
+    #[test]
+    fn the_woke_chip_icon_is_the_alarm_clock() {
+        assert_eq!(ALARM_CLOCK.name, "alarm-clock");
+        assert!(ALARM_CLOCK.body.contains("<circle"));
+        assert!(ALARM_CLOCK.body.contains("stroke=\"currentColor\""));
     }
 
     #[test]

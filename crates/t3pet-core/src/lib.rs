@@ -14,6 +14,7 @@ pub mod physics;
 pub mod secret;
 pub mod settings;
 pub mod shell;
+pub mod snooze;
 pub mod thread_link;
 
 pub use cards::{
@@ -31,6 +32,10 @@ pub use settings::{
 };
 pub use shell::{
     ChipSide, MenuRow, NoteBlock, RestDot, ShellEvent, ShellState, ShellView, Side, UpdateState,
+};
+pub use snooze::{
+    INDEFINITE_SNOOZE_UNTIL, MAX_WAKE_WAIT_MS, SnoozeChange, SnoozeEntry, SnoozeFacts, SnoozeState,
+    SnoozeWatcher, next_wake_in, state_of, thread_woke_at, woke_card, woke_unseen,
 };
 
 /// The crate version, so the app can say what it was built from.
