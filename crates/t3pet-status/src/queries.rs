@@ -108,7 +108,7 @@ fn snooze_sql(has_kind: bool) -> String {
 }
 
 impl Sql {
-    fn new(has_subagents: bool, has_payload: bool, has_kind: bool) -> Self {
+    fn new(has_subagents: bool, has_payload: bool, has_requests: bool, has_kind: bool) -> Self {
         let settled = not_settled(has_payload);
         let no_subagent = not_subagent(has_subagents, "r.thread_id");
         Self {
@@ -131,7 +131,7 @@ impl Sql {
                      GROUP BY s.thread_id ORDER BY MAX(s.started_at) DESC"
                 )
             }),
-            pending: format!(
+            pending: if has_requests { format!(
                 "SELECT q.thread_id, q.created_at, t.title
                  FROM orchestration_v2_projection_runtime_requests q
                  LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = q.thread_id
@@ -139,7 +139,7 @@ impl Sql {
                    AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r
                      WHERE r.thread_id = q.thread_id AND r.status = 'running')
                  ORDER BY q.created_at DESC"
-            ),
+            ) } else { "SELECT NULL, NULL, NULL WHERE 0".to_owned() },
             finished: format!(
                 "SELECT r.run_id, r.thread_id, r.status, r.completed_at, t.title
                  FROM orchestration_v2_projection_runs r
@@ -176,7 +176,7 @@ impl Sql {
                    AND t.title IS NOT NULL AND t.title != '' {settled}
                  ORDER BY t.rowid DESC LIMIT 1"
             ),
-            snoozes: has_payload.then(|| snooze_sql(has_kind)),
+            snoozes: (has_payload && has_requests).then(|| snooze_sql(has_kind)),
         }
     }
 }
@@ -329,7 +329,7 @@ impl Queries {
             found
         };
         Ok(Self {
-            sql: Sql::new(has_subagents, has_payload, has_kind),
+            sql: Sql::new(has_subagents, has_payload, has_requests, has_kind),
             snippets: SnippetCache::default(),
         })
     }
@@ -342,7 +342,7 @@ impl Queries {
     pub fn snooze_state(
         &mut self,
         conn: &Connection,
-        now: u64,
+        _now: u64,
     ) -> rusqlite::Result<Vec<SnoozeEntry>> {
         let Some(sql) = self.sql.snoozes.clone() else {
             return Ok(Vec::new());
@@ -1586,7 +1586,7 @@ mod tests {
         insert(
             "th-sleep",
             "Asleep",
-            serde_json::json!({ "snoozedUntil": iso(0), "snoozedAt": iso(60_000) }),
+            serde_json::json!({ "snoozedUntil": format_iso(NOW + 3_600_000), "snoozedAt": iso(60_000) }),
         );
         insert("th-live", "Live work", serde_json::json!({}));
         db.execute(
@@ -1614,7 +1614,7 @@ mod tests {
         assert!(asleep.contains("th-sleep"));
 
         // A past timer is awake, so nothing is filtered.
-        let mut db = snooze_db();
+        let db = snooze_db();
         db.execute(
             "UPDATE orchestration_v2_projection_threads SET payload_json = ?1 WHERE thread_id = 'th-sleep'",
             params![serde_json::json!({ "snoozedUntil": format_iso(NOW - 3_600_000), "snoozedAt": iso(60_000) }).to_string()],
@@ -1652,7 +1652,7 @@ mod tests {
         .unwrap();
         db.execute(
             "INSERT INTO orchestration_v2_projection_threads VALUES ('th-1', 'Old build', NULL, NULL, ?1)",
-            params![serde_json::json!({ "snoozedUntil": iso(0) }).to_string()],
+            params![serde_json::json!({ "snoozedUntil": format_iso(NOW + 3_600_000) }).to_string()],
         )
         .unwrap();
         let mut queries = Queries::for_connection(&db).unwrap();
@@ -1660,6 +1660,17 @@ mod tests {
         assert_eq!(snoozes.len(), 1);
         assert_eq!(snoozes[0].facts.request_kind, None);
         assert!(asleep_set(&snoozes, NOW).contains("th-1"));
+    }
+
+    #[test]
+    fn a_missing_requests_table_disables_snoozes_without_breaking_status() {
+        let db = snooze_db();
+        db.execute_batch("DROP TABLE orchestration_v2_projection_runtime_requests;")
+            .unwrap();
+        let mut queries = Queries::for_connection(&db).unwrap();
+        assert!(queries.snooze_state(&db, NOW).unwrap().is_empty());
+        assert!(queries.compute_status(&db, NOW, None).is_ok());
+        assert_eq!(queries.finished_runs(&db, NOW, None).unwrap().len(), 2);
     }
 
     #[test]

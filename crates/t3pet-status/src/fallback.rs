@@ -11,7 +11,7 @@
 //! A live connection failure never reaches the pet as an error: [`SourceMode`] is the poller's
 //! while the socket is not connected. `LivePhase` and [`LiveInfo`] are for the settings pane.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use t3pet_core::cards::{CompletedRun, LiveState};
 use t3pet_core::snooze::SnoozeChange;
@@ -101,18 +101,6 @@ impl RunDeduper {
     }
 }
 
-/// The signature of a snooze change, so a state both sources report (or the same source twice) is
-/// reported once. Matches the watcher's own signature (`asleep`, `awake`, or `wake:<at>:chip|seen`).
-fn snooze_signature(change: &SnoozeChange) -> String {
-    if change.asleep {
-        "asleep".to_owned()
-    } else if let Some(woke_at) = &change.woke_at {
-        format!("wake:{}:{}", woke_at, if change.seen { "seen" } else { "chip" })
-    } else {
-        "awake".to_owned()
-    }
-}
-
 /// One status stream over the poller and an optional live source, owned beside it.
 pub struct FallbackStatusSource {
     poller: SqliteStatusPoller,
@@ -124,8 +112,6 @@ pub struct FallbackStatusSource {
     emitted_activity: Option<Option<ActivityStatus>>,
     emitted_mode: Option<SourceMode>,
     runs: RunDeduper,
-    /// Last snooze state reported per thread, so the poller and the socket report one change (#111).
-    snooze_seen: HashMap<String, String>,
 }
 
 impl FallbackStatusSource {
@@ -142,7 +128,6 @@ impl FallbackStatusSource {
             emitted_activity: None,
             emitted_mode: None,
             runs: RunDeduper::default(),
-            snooze_seen: HashMap::new(),
         }
     }
 
@@ -285,14 +270,9 @@ impl FallbackStatusSource {
             events.push(StatusEvent::Mode(mode));
         }
 
-        // Snooze before the runs and the activity (#111): a wake brings its card back, and an
-        // asleep thread is already filtered out of both. A state both sources saw is reported once.
+        // Each source watches its own snooze changes. Keep both: the live event may supply a
+        // completed card that was missing from the poller's earlier wake event.
         for change in snoozes {
-            let signature = snooze_signature(&change);
-            if self.snooze_seen.get(&change.thread_id) == Some(&signature) {
-                continue;
-            }
-            self.snooze_seen.insert(change.thread_id.clone(), signature);
             events.push(StatusEvent::Snooze(change));
         }
 

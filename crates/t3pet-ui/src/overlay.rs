@@ -1866,6 +1866,21 @@ mod tests {
     }
 
     #[test]
+    fn a_woken_card_shows_its_label_until_the_wake_is_acknowledged() {
+        let mut state = demo_state("expanded-stack");
+        state.live = None;
+        state.front = 0;
+        state.cards[0].woke_at = Some(state.cards[0].completed_at + 1);
+        let mut rt = demo_runtime(state);
+        rt.frame(0.0);
+        assert!(labels(&rt).iter().any(|label| label == "Woke"));
+
+        rt.state.state.cards[0].woke_at = None;
+        rt.frame(1.0 / 60.0);
+        assert!(labels(&rt).iter().all(|label| label != "Woke"));
+    }
+
+    #[test]
     fn the_stack_scene_shows_four_cards_and_the_menu_opens() {
         let stack = demo_state("expanded-stack");
         assert_eq!(stack.view, ShellView::Deck);
