@@ -230,7 +230,7 @@ alike and deletes only that pet's folder. Pip is built in, so it cannot be remov
 lives in `~/.codex/pets`, which Codex uses too, so removing one also removes it from Codex; the
 dialog says so before anything is deleted.
 
-![The remove dialog for a Codex pet: "Remove Pip?", saying it deletes the folder from Codex's pets folder, with the warning that Codex uses this folder too so the pet is removed from Codex as well, above Cancel and Remove](docs/images/remove-codex-pet.png)
+![The remove dialog for a Codex pet, over Settings → Pet → Installed in dark theme: "Remove Pip?" above one sentence saying it deletes the folder from Codex's pets folder (~/.codex/pets), with Cancel and Remove underneath](docs/images/remove-codex-pet.png)
 
 ### Gaze frames
 
