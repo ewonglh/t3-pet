@@ -58,6 +58,10 @@ pub struct ThemeTokens {
     pub success_foreground: Color,
     pub error: Color,
     pub error_foreground: Color,
+    /// A filled red button's background (`--error-fill`, #209/#211): the bare `--error` with white
+    /// text is 3.81:1 in light and 3.53:1 in dark, under 4.5:1. Mixed 80% with black it is 5.59:1
+    /// and 5.21:1, and still plainly the danger red. The icon and text keep `--error-foreground`.
+    pub error_fill: Color,
     pub waiting_foreground: Color,
     pub card_surface: Color,
     pub card_border: Color,
@@ -120,6 +124,8 @@ impl ThemeTokens {
             success_foreground: hex("#047857"),
             error: hex("#fb2c36"),
             error_foreground: hex("#c10007"),
+            // color-mix(in srgb, var(--error) 80%, black)
+            error_fill: hex("#c9232b"),
             waiting_foreground: hex("#b45309"),
             // color-mix(popover 88%, transparent)
             card_surface: hex("#ffffff").alpha(0.88),
@@ -168,6 +174,8 @@ impl ThemeTokens {
             success_foreground: hex("#34d399"),
             error: hex("#fb414a"),
             error_foreground: hex("#ff6467"),
+            // color-mix(in srgb, var(--error) 80%, black)
+            error_fill: hex("#c9343b"),
             waiting_foreground: hex("#fbbf24"),
             card_surface: hex("#111111").alpha(0.88),
             card_border: hex("#ffffff").alpha(0.10),

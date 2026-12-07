@@ -54,6 +54,23 @@ Pip's animations without the overlay, serve the folder over http (for example `n
 and open `preview.html`, the playground that made `assets/demo.gif`. To build the installer yourself,
 see `docs/release.md`.
 
+### The Rust rewrite (in development)
+
+A native rewrite in Rust with the [Rune](https://github.com/anomalyco/rune) UI toolkit lives beside
+the Electron app under `crates/` (`Cargo.toml` pins the toolchain in `rust-toolchain.toml`). It is
+**not shipped yet**: the Electron app is still the product, and the two trees stay together until
+the owner has accepted the native build on Windows. When the rewrite lands, it will be the same pet,
+card stack and settings window as one native Windows binary.
+
+- The crates are split by job: `t3pet-core` (pure logic), `t3pet-status` (reads T3 state),
+  `t3pet-platform` (Win32 glue), `t3pet-ui` (the Rune views) and `t3pet-app` (the wiring).
+- Build it with `cargo run -p t3pet-app`; check it with `cargo test --workspace`,
+  `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings`.
+- Do not add features to the Electron tree for the rewrite and do not add features to the rewrite
+  for the Electron release; see `AGENTS.md`.
+- The proposed native CI workflow is documented in `docs/native-ci.md` and is not enabled. The
+  active release path is still the Electron installer.
+
 ## What the pet does
 
 ### The status dot and the pill
@@ -258,6 +275,7 @@ if both are present. See `docs/pets.md`.
 - The Petdex mark (`public/brand/petdex-mark.svg`), from [crafter-station/petdex](https://github.com/crafter-station/petdex), MIT, © 2026 Crafter Station, unaltered. It marks pets that come from Petdex.
 - The OpenAI logo, from [OpenAI's brand page](https://openai.com/brand/), unaltered, in black or white. It marks pets from Codex's folder. OpenAI, Codex and the OpenAI logo are OpenAI's; this project is not affiliated with OpenAI or Petdex.
 - Pip, the built-in pet, original work for this repository, MIT.
+- Thanks to [@hazye06](https://github.com/hazye06) for contributing the native Rust + Rune migration in [#207](https://github.com/ewonglh/t3-pet/pull/207).
 
 ## License
 

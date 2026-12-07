@@ -123,7 +123,8 @@ impl Pane {
     }
 }
 
-/// Where a pet tile came from. Only Petdex folders get a Remove.
+/// Where a pet tile came from. Both Petdex and Codex folders get a Remove (#164, #165); the source
+/// is what tells the main process which folder to delete.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PetSource {
     BuiltIn,
@@ -141,7 +142,7 @@ impl PetSource {
     }
 
     fn removable(self) -> bool {
-        self == PetSource::Petdex
+        matches!(self, PetSource::Petdex | PetSource::Codex)
     }
 }
 
@@ -764,6 +765,9 @@ impl SettingsUi {
                 }
             }
             SettingsEvent::RequestRemove(key) => {
+                // Key alone is enough: `list_pets` lists one pet per folder name, so a Petdex pet
+                // hides a Codex one with the same name. The tile keeps its source, which is what
+                // the delete uses to pick the folder (#164, #165).
                 self.confirm_remove = self
                     .pets
                     .iter()
@@ -3121,10 +3125,17 @@ fn remove_dialog<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
     };
     let name = pet.name.clone();
     let key = pet.key.clone().unwrap_or_default();
-    let body = format!(
-        "This deletes {} from ~/.petdex/pets/{key}. It cannot be undone.",
-        name
-    );
+    // Say which folder goes (#164, #165). A Codex pet lives in ~/.codex/pets, which Codex itself
+    // reads, so removing it takes it out of Codex too; the sentence is enough, with no second
+    // warning box (#214).
+    let body = match pet.source {
+        PetSource::Codex => format!(
+            "This deletes {name} from Codex's pets folder (~/.codex/pets/{key}). It cannot be undone."
+        ),
+        _ => format!(
+            "This deletes {name} from the Petdex pets folder (~/.petdex/pets/{key}). You can install it again from Browse."
+        ),
+    };
     let panel = col()
         .key("settings-remove-dialog")
         .w(400.0)
@@ -3167,7 +3178,10 @@ fn remove_dialog<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
                         .px(12.0)
                         .center()
                         .radius(6.0)
-                        .fill(t.error)
+                        // The destructive action (#209/#211): a filled red with white text, from
+                        // --error-fill, since the bare --error is 3.81:1 with white in light and
+                        // 3.53:1 in dark. Hover darkens the same fill.
+                        .fill(t.error_fill)
                         .role("button")
                         .label("Remove")
                         .on_press_tx::<S>(move |state, _| on(state, SettingsEvent::ConfirmRemove))
@@ -3972,5 +3986,39 @@ mod tests {
         let mut rt = Runtime::new(Demo { ui }, demo_view, SETTINGS_SIZE, Env::new(true, 1.0));
         rt.frame(0.0);
         assert!(rt.find("settings-connection-retry").is_some());
+    }
+
+    #[test]
+    fn a_remove_request_finds_the_listed_tile_by_key() {
+        // `list_pets` lists one pet per folder name, so the key finds the tile; the tile keeps its
+        // source, which the app turns into the folder the delete lands in (#164, #165). A key that
+        // is not listed opens no dialog.
+        let mut ui = demo_state("settings-pets", ResolvedTheme::Dark);
+        ui.pets = vec![
+            PetTile {
+                key: None,
+                name: "Pip".to_owned(),
+                source: PetSource::BuiltIn,
+            },
+            PetTile {
+                key: Some("kumo".to_owned()),
+                name: "Kumo".to_owned(),
+                source: PetSource::Codex,
+            },
+        ];
+        ui.apply(&SettingsEvent::RequestRemove("kumo".to_owned()));
+        let asked = ui.confirm_remove.as_ref().expect("dialog opens");
+        assert_eq!(asked.name, "Kumo");
+        assert_eq!(asked.source, PetSource::Codex, "the dialog names Codex's folder");
+
+        ui.apply(&SettingsEvent::RequestRemove("gone".to_owned()));
+        assert!(ui.confirm_remove.is_none(), "an unlisted key opens nothing");
+    }
+
+    #[test]
+    fn both_petdex_and_codex_tiles_offer_remove_but_pip_does_not() {
+        assert!(PetSource::Petdex.removable());
+        assert!(PetSource::Codex.removable());
+        assert!(!PetSource::BuiltIn.removable());
     }
 }

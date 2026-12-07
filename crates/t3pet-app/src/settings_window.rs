@@ -381,7 +381,20 @@ impl SettingsWindow {
     }
 
     fn remove(&mut self, key: &str, tile: PetTile) {
-        match pet_model::remove_pet(key, &pet_model::pet_roots()) {
+        // The tile's source is the folder the pet was listed from (#164, #165). The picker shows one
+        // pet per folder name (a Petdex pet hides a Codex one with the same name), so the source is
+        // what sends the delete to the right root: a Codex-only pet is not in Petdex's folder.
+        let source = match tile.source {
+            PetSource::Petdex => pet_model::PetSource::Petdex,
+            PetSource::Codex => pet_model::PetSource::Codex,
+            PetSource::BuiltIn => {
+                // Pip is compiled in and has no folder; the picker never offers Remove on it.
+                self.ui.remove_error = Some("Pip is built in and cannot be removed.".to_owned());
+                self.ui.confirm_remove = Some(tile);
+                return;
+            }
+        };
+        match pet_model::remove_pet(key, &pet_model::pet_roots(), source) {
             Ok(removed) => {
                 if self.ui.settings.pet.as_deref() == Some(key) {
                     self.ui.settings.pet = None;
@@ -390,7 +403,11 @@ impl SettingsWindow {
                     .settings
                     .pet_fps
                     .remove(&settings::fps_key_for(Some(&removed.name)));
-                self.ui.pets.retain(|pet| pet.key.as_deref() != Some(key));
+                // Drop the removed tile, matched by key and source, so exactly the pet whose folder
+                // went leaves the picker and nothing else is touched.
+                self.ui
+                    .pets
+                    .retain(|pet| !(pet.key.as_deref() == Some(key) && pet.source == tile.source));
                 if self.ui.chosen.as_deref() == Some(key) {
                     self.ui.chosen = None;
                 }

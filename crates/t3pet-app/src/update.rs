@@ -13,8 +13,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use t3pet_core::shell::{UpdateState, should_check};
 
-/// The GitHub repo releases are published to.
-const REPO_OWNER: &str = "hazye06";
+/// The GitHub repo releases are published to. This is this fork's owner, the only repo whose
+/// releases are built here; the contributor's fork (`hazye06/t3-pet`) is not a release source.
+const REPO_OWNER: &str = "ewonglh";
 const REPO_NAME: &str = "t3-pet";
 /// The binary inside the release zip, and the file self_update replaces.
 const BIN_NAME: &str = "t3pet-app";

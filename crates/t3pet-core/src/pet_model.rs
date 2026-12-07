@@ -770,7 +770,8 @@ pub fn load_pet_folder(dir: &Path, header_only: bool) -> Result<LoadedPet, PetEr
     })
 }
 
-/// Where a listed pet came from: only a Petdex pet may be removed.
+/// Where a listed pet came from, and so which root a removal takes it from: Petdex's folder or
+/// Codex's (#165). A pet is listed from one folder only, so it is removed from that one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PetSource {
     Petdex,
@@ -914,14 +915,31 @@ pub struct RemovedPet {
     pub name: String,
 }
 
-/// Removes one installed Petdex pet. The folder is only ever deleted when its real path sits
-/// directly inside the real pets root, so a symlink or junction is refused rather than followed.
-pub fn remove_pet(key: &str, roots: &[PathBuf]) -> Result<RemovedPet, PetError> {
+/// Which root a source means: `Petdex` is the first root, `Codex` the second. The second root
+/// carries Codex's own pets (#165), which Codex itself also reads.
+pub fn root_for_source(roots: &[PathBuf], source: PetSource) -> Option<&PathBuf> {
+    match source {
+        PetSource::Petdex => roots.first(),
+        PetSource::Codex => roots.get(1),
+    }
+}
+
+/// Removes one installed pet (#164, #165). The caller names the folder (the pet key) and where it
+/// was listed from (its source); the folder is found again in that source's root, and only ever
+/// deleted when its real path sits directly inside the real root, so a symlink or junction that
+/// points elsewhere is refused rather than followed. The root itself is never deleted.
+///
+/// The source is what sends the delete to the folder the pet was listed from, not to whichever
+/// root happens to be first. `list_pets` hides a later root's pet behind an earlier one with the
+/// same folder name, so the picker shows one pet per key; without the source, removing a Codex-only
+/// pet would look in Petdex's folder and fail. The source is an enum, so a caller cannot name a
+/// folder this app does not know.
+pub fn remove_pet(key: &str, roots: &[PathBuf], source: PetSource) -> Result<RemovedPet, PetError> {
     if !valid_pet_key(key) || key == "." || key == ".." {
         return Err(fail("that is not a pet folder name"));
     }
-    let Some(root) = roots.first() else {
-        return Err(fail("that is not a pet folder name"));
+    let Some(root) = root_for_source(roots, source) else {
+        return Err(fail(format!("there is no {} pets folder", source.as_str())));
     };
     let dir = root.join(key);
     let metadata = std::fs::symlink_metadata(&dir)
@@ -1628,21 +1646,113 @@ mod tests {
                 "s.png",
             );
         }
-        let removed = remove_pet("boba", &[root.clone(), codex.clone()]).unwrap();
+        let roots = [root.clone(), codex.clone()];
+        let removed = remove_pet("boba", &roots, PetSource::Petdex).unwrap();
         assert_eq!(removed.key, "boba");
         assert_eq!(removed.name, "Boba");
         assert!(!root.join("boba").exists());
         assert!(root.join("amy").exists());
         assert!(codex.join("keqing").exists());
+        // A Codex pet is removed from Codex's folder, not the Petdex one.
+        let removed = remove_pet("keqing", &roots, PetSource::Codex).unwrap();
+        assert_eq!(removed.name, "Keqing");
+        assert!(!codex.join("keqing").exists());
+        assert!(root.join("amy").exists(), "the Petdex folder is untouched");
         for bad in ["", ".", "..", "a/b", "..\\boba"] {
             assert!(
-                remove_pet(bad, &[root.clone(), codex.clone()]).is_err(),
+                remove_pet(bad, &roots, PetSource::Petdex).is_err(),
                 "{bad}"
             );
         }
-        assert!(remove_pet("missing", std::slice::from_ref(&root)).is_err());
+        assert!(remove_pet("missing", &roots, PetSource::Petdex).is_err());
+        // Codex's root, not Petdex's, is where a Codex pet is looked for.
         assert!(
-            remove_pet("keqing", std::slice::from_ref(&root))
+            remove_pet("amy", &roots, PetSource::Codex)
+                .unwrap_err()
+                .0
+                .contains("could not find")
+        );
+        assert!(
+            remove_pet("keqing", &roots, PetSource::Petdex)
+                .unwrap_err()
+                .0
+                .contains("could not find")
+        );
+        remove(root);
+        remove(codex);
+    }
+
+    #[test]
+    fn remove_pet_never_deletes_the_other_root_when_a_folder_name_is_shared() {
+        // `list_pets` hides a later root's pet behind an earlier one with the same folder name, so
+        // the picker shows one "pip". Removing it must take the folder it was listed from and leave
+        // the hidden copy standing, not delete from whichever root is first.
+        let petdex = temp_dir("collide-petdex");
+        let codex = temp_dir("collide-codex");
+        for (base, name) in [(&petdex, "Petdex Pip"), (&codex, "Codex Pip")] {
+            let dir = base.join("pip");
+            std::fs::create_dir_all(&dir).unwrap();
+            make_pet(
+                &dir,
+                &json!({ "displayName": name, "spritesheetPath": "s.png" }),
+                Some(&fake_png(1536, 1872)),
+                "s.png",
+            );
+        }
+        let roots = [petdex.clone(), codex.clone()];
+        // The Petdex copy hides the Codex one: one tile, sourced from Petdex.
+        let listed = list_pets(&roots);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].key, "pip");
+        assert_eq!(listed[0].source, PetSource::Petdex);
+        let removed = remove_pet("pip", &roots, PetSource::Petdex).unwrap();
+        assert_eq!(removed.name, "Petdex Pip");
+        assert!(!petdex.join("pip").exists(), "the listed copy goes");
+        assert!(codex.join("pip").exists(), "the hidden Codex copy stays");
+        remove(petdex);
+        remove(codex);
+    }
+
+    #[test]
+    fn remove_pet_takes_a_codex_only_pet_from_the_codex_folder() {
+        // A Codex pet with no Petdex twin: the source is what finds it, since Petdex's folder has
+        // no such pet.
+        let petdex = temp_dir("codex-only-petdex");
+        let codex = temp_dir("codex-only-codex");
+        let dir = codex.join("keqing");
+        std::fs::create_dir_all(&dir).unwrap();
+        make_pet(
+            &dir,
+            &json!({ "displayName": "Keqing", "spritesheetPath": "s.png" }),
+            Some(&fake_png(1536, 1872)),
+            "s.png",
+        );
+        let removed = remove_pet("keqing", &[petdex.clone(), codex.clone()], PetSource::Codex)
+            .unwrap();
+        assert_eq!(removed.name, "Keqing");
+        assert!(!codex.join("keqing").exists());
+        remove(petdex);
+        remove(codex);
+    }
+
+    #[test]
+    fn remove_pet_refuses_a_source_that_has_no_root() {
+        let only = temp_dir("single-root");
+        let dir = only.join("boba");
+        std::fs::create_dir_all(&dir).unwrap();
+        make_pet(
+            &dir,
+            &json!({ "displayName": "Boba", "spritesheetPath": "s.png" }),
+            Some(&fake_png(1536, 1872)),
+            "s.png",
+        );
+        // One root only: there is no Codex folder to delete from.
+        let roots = [only.clone()];
+        let error = remove_pet("boba", &roots, PetSource::Codex).unwrap_err();
+        assert!(error.0.contains("no codex pets folder"), "{}", error.0);
+        assert!(only.join("boba").exists());
+        remove(only);
+    }
                 .unwrap_err()
                 .0
                 .contains("could not find")
