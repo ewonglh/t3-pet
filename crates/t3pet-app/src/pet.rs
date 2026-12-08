@@ -1932,7 +1932,11 @@ mod tests {
         // use the origin the window has, or the pet would be drawn at its new place in the old
         // window and jump sideways before the window catches up (#219).
         pet.step_origin((380.0, 300.0));
-        assert_eq!(pet.vs.viewport_origin, (500.0, 300.0), "the window has not moved yet");
+        assert_eq!(
+            pet.vs.viewport_origin,
+            (500.0, 300.0),
+            "the window has not moved yet"
+        );
         assert!(pet.origin_settling(), "one more frame is due to catch up");
         // The next turn the window is where it was asked to be and the renderer follows.
         pet.step_origin((380.0, 300.0));
@@ -1955,7 +1959,11 @@ mod tests {
         pet.queued_origin = (500.0, 300.0);
         assert!(pet.next_wake_ms(1_000) > 1, "a settled pet sleeps");
         pet.step_origin((380.0, 300.0));
-        assert_eq!(pet.next_wake_ms(1_000), 1, "a moved window is caught up next turn");
+        assert_eq!(
+            pet.next_wake_ms(1_000),
+            1,
+            "a moved window is caught up next turn"
+        );
     }
 
     /// A pet with no overlay, enough for the box and wake maths.
