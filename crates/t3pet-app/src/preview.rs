@@ -62,8 +62,7 @@ pub const CONNECTION_SAMPLE: &str =
 pub const CATALOGUE_OFF: &str = "Preview mode: the Petdex catalogue and pet downloads are off.";
 pub const LOGIN_ITEM_OFF: &str = "Preview mode does not change startup apps.";
 pub const OPEN_OFF: &str = "Preview mode does not open links or T3 Code.";
-pub const REMOVE_OUTSIDE_OFF: &str =
-    "Preview mode only removes pets from its own fixture folder.";
+pub const REMOVE_OUTSIDE_OFF: &str = "Preview mode only removes pets from its own fixture folder.";
 
 /// A profile that failed validation. The text is for the console: it names the path that failed
 /// and never reads anything else.
@@ -304,7 +303,9 @@ pub fn detect(facts: &Facts, fs: &dyn Fs) -> Result<Detection, Refusal> {
     let root_parts = clean_parts(root)
         .ok_or_else(|| Refusal::new(format!("{ROOT_VAR} is not an absolute, plain path")))?;
     if !is_preview_leaf(root) {
-        return Err(Refusal::new(format!("{ROOT_VAR} must end in a {ROOT_PREFIX}… folder")));
+        return Err(Refusal::new(format!(
+            "{ROOT_VAR} must end in a {ROOT_PREFIX}… folder"
+        )));
     }
 
     // The marker first: a stray variable with no prepared profile is refused before any other
@@ -313,7 +314,9 @@ pub fn detect(facts: &Facts, fs: &dyn Fs) -> Result<Detection, Refusal> {
         .read_text(&root.join(MARKER_FILE))
         .ok_or_else(|| Refusal::new(format!("no readable {MARKER_FILE} in the preview root")))?;
     if !valid_marker(&marker) {
-        return Err(Refusal::new(format!("{MARKER_FILE} is not the marker this build expects")));
+        return Err(Refusal::new(format!(
+            "{MARKER_FILE} is not the marker this build expects"
+        )));
     }
 
     // Every path the app will use: present, absolute, plain and lexically inside the root.
@@ -409,8 +412,11 @@ fn valid_marker(text: &str) -> bool {
 }
 
 fn is_preview_leaf(root: &Path) -> bool {
-    root.file_name()
-        .is_some_and(|name| name.to_string_lossy().to_lowercase().starts_with(ROOT_PREFIX))
+    root.file_name().is_some_and(|name| {
+        name.to_string_lossy()
+            .to_lowercase()
+            .starts_with(ROOT_PREFIX)
+    })
 }
 
 /// One path the launcher must have set, checked lexically against the root before it is resolved.
@@ -603,7 +609,10 @@ mod tests {
     fn no_root_variable_is_the_production_app() {
         let mut facts = facts_at(ROOT);
         facts.vars.root = None;
-        assert!(matches!(detect(&facts, &MapFs::bare()), Ok(Detection::Production)));
+        assert!(matches!(
+            detect(&facts, &MapFs::bare()),
+            Ok(Detection::Production)
+        ));
     }
 
     #[test]
@@ -627,7 +636,10 @@ mod tests {
         assert!(expect_refusal(&facts_at(ROOT), &fs).contains("marker"));
 
         let mut fs = MapFs::prepared(ROOT);
-        fs.files = vec![(key(&Path::new(ROOT).join(MARKER_FILE)), "not json".to_owned())];
+        fs.files = vec![(
+            key(&Path::new(ROOT).join(MARKER_FILE)),
+            "not json".to_owned(),
+        )];
         assert!(expect_refusal(&facts_at(ROOT), &fs).contains("marker"));
     }
 
@@ -729,7 +741,9 @@ mod tests {
 
     #[test]
     fn preview_identity_and_instance_names_are_separate() {
-        let mode: Mode = detect(&facts_at(ROOT), &MapFs::prepared(ROOT)).unwrap().into();
+        let mode: Mode = detect(&facts_at(ROOT), &MapFs::prepared(ROOT))
+            .unwrap()
+            .into();
         assert!(mode.is_preview());
         assert_eq!(mode.app_id(), APP_ID);
         assert_ne!(mode.app_id(), "dev.t3.pet");
@@ -754,7 +768,10 @@ mod tests {
         let profile = expect_preview(&facts_at(ROOT), &MapFs::prepared(ROOT));
         assert!(profile.is_inside(Path::new(&format!(r"{ROOT}\pets"))));
         assert!(profile.is_inside(Path::new(&format!(r"{ROOT}\pets\pip"))));
-        assert!(!profile.is_inside(Path::new(ROOT)), "the root itself is not a pet");
+        assert!(
+            !profile.is_inside(Path::new(ROOT)),
+            "the root itself is not a pet"
+        );
         assert!(!profile.is_inside(Path::new(r"C:\Users\owner")));
         assert!(!profile.is_inside(Path::new(&format!(r"{ROOT}-sibling\pets"))));
         assert!(!profile.is_inside(Path::new(r"pets")));
@@ -770,10 +787,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let root = std::env::temp_dir().join(format!(
-            "{ROOT_PREFIX}test-{}-{nanos}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("{ROOT_PREFIX}test-{}-{nanos}", std::process::id()));
         let at = |leaf: &str| root.join(leaf);
         for dir in [
             at("home"),

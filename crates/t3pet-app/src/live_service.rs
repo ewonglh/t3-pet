@@ -245,7 +245,10 @@ mod tests {
     fn a_preview_answers_a_stop_and_a_send_without_a_transport() {
         let absent = std::env::temp_dir().join("t3pet-preview-absent.sqlite");
         let mut service = LiveService::preview(absent, 60);
-        assert!(service.can_command(), "the simulate path can always take one");
+        assert!(
+            service.can_command(),
+            "the simulate path can always take one"
+        );
 
         service.interrupt("thread-1", "run-1").unwrap();
         service
@@ -284,9 +287,15 @@ mod tests {
 
         // Applying or retrying a pairing explains the limit and opens nothing.
         service.apply_pairing(None, false);
-        assert_eq!(service.view().message.as_deref(), Some(preview::PAIRING_OFF));
+        assert_eq!(
+            service.view().message.as_deref(),
+            Some(preview::PAIRING_OFF)
+        );
         service.retry();
-        assert_eq!(service.view().message.as_deref(), Some(preview::PAIRING_OFF));
+        assert_eq!(
+            service.view().message.as_deref(),
+            Some(preview::PAIRING_OFF)
+        );
         assert!(!service.info().paired);
         assert!(!service.source.is_paired());
     }

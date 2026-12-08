@@ -273,10 +273,8 @@ mod tests {
 
     #[test]
     fn a_preview_lock_does_not_block_or_wake_the_production_one() {
-        let root = std::env::temp_dir().join(format!(
-            "t3pet-native-preview-test-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("t3pet-native-preview-test-{}", std::process::id()));
         let preview = InstanceNames::for_preview_root(&root);
         let (woken, heard) = mpsc::channel();
         let production_wake = unique("prod-wake");
