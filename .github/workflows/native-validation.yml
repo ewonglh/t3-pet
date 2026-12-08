@@ -8,6 +8,9 @@ on:
       - 'rust-toolchain.toml'
       - 'crates/**'
       - 'scripts/snap-scenes.ps1'
+      - 'scripts/native-preview/**'
+      - 'docs/native-preview.md'
+      - 'test/native-preview-*.test.js'
       - '.github/workflows/native-validation.yml'
   workflow_dispatch:
 
@@ -28,6 +31,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check the preview scripts and fixtures
+        shell: pwsh
+        run: |
+          node --test test/native-preview-profile.test.js test/native-preview-fixtures.test.js test/native-preview-package.test.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem scripts/native-preview/*.js | ForEach-Object { node --check $_.FullName }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -85,3 +98,39 @@ jobs:
           name: native-scenes
           path: target/snaps
           if-no-files-found: ignore
+
+  # Manual only (#217): builds the portable preview bundle on a disposable Windows runner. It
+  # needs the checks job to succeed first, so a dispatch from the branch runs the full suite before
+  # packing. Native code runs here and nowhere else until the owner approves a local bundle. No
+  # installer, tag or release is produced.
+  preview:
+    if: github.event_name == 'workflow_dispatch'
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      T3PET_NO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the release app
+        run: cargo build --locked --release -p t3pet-app
+      - name: Pack the preview bundle
+        shell: pwsh
+        run: |
+          $sha = (git rev-parse HEAD).Trim()
+          node scripts/native-preview/package-preview.js --out=target/native-preview/native-preview-windows-x64 --sha=$sha
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Keep the preview bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-preview-windows-x64
+          path: target/native-preview/native-preview-windows-x64
+          if-no-files-found: error
+          retention-days: 14
