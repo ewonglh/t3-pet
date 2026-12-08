@@ -130,11 +130,16 @@ impl LiveService {
     pub fn view(&self) -> ConnectionView {
         if self.simulation.is_some() {
             // A preview reads sample data. It is never paired, and says so rather than showing a
-            // connected chip that would imply a real T3 Code behind it.
+            // connected chip that would imply a real T3 Code behind it. A refusal from Apply or
+            // Retry replaces the standing sample note.
+            let message = self
+                .message
+                .clone()
+                .unwrap_or_else(|| preview::CONNECTION_SAMPLE.to_owned());
             return ConnectionView {
                 status: ConnectionStatus::NotPaired,
                 via_env: false,
-                message: Some(preview::CONNECTION_SAMPLE.to_owned()),
+                message: Some(message),
             };
         }
         let info = self.info();
