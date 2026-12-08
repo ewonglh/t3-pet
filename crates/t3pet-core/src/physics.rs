@@ -2155,7 +2155,10 @@ mod tests {
         // The deck hides, the content shrinks to the pet and its pill further right, and the size
         // is still held. The window stays where it is, because it still holds the content.
         let content = RectF::new(1600.0, 720.0, 133.0, 195.0);
-        assert_eq!(viewport_window_from(Some(held), content, (440.0, 280.0), area), held);
+        assert_eq!(
+            viewport_window_from(Some(held), content, (440.0, 280.0), area),
+            held
+        );
         // Without a previous window it is placed on the content, then clamped on screen: the slide.
         assert_eq!(
             viewport_window_from(None, content, (440.0, 280.0), area),
@@ -2164,7 +2167,10 @@ mod tests {
         // Once the content leaves the window, the window follows it, as little as it can.
         let walked = RectF::new(1700.0, 720.0, 200.0, 195.0);
         let win = viewport_window_from(Some(held), walked, (440.0, 280.0), area);
-        assert_eq!(win.x, 1460.0, "moved only as far as it must to hold the content");
+        assert_eq!(
+            win.x, 1460.0,
+            "moved only as far as it must to hold the content"
+        );
         let left = RectF::new(1300.0, 720.0, 133.0, 195.0);
         assert_eq!(
             viewport_window_from(Some(held), left, (440.0, 280.0), area).x,
@@ -2172,7 +2178,10 @@ mod tests {
             "content past the near edge pulls the window to it"
         );
         // A different size is placed afresh.
-        assert_eq!(viewport_window_from(Some(held), content, (133.0, 195.0), area).x, 1600.0);
+        assert_eq!(
+            viewport_window_from(Some(held), content, (133.0, 195.0), area).x,
+            1600.0
+        );
     }
 
     #[test]
