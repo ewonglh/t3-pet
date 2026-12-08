@@ -95,7 +95,8 @@ that escapes it through a symlink or junction, so this cannot be aimed at real d
 ## Windows checklist (about 10 minutes)
 
 Seeded states: `completed`, `working`, `waiting`, `sleeping`, `woken` and `seen`. See them with
-`-SetScenario` on the profile printed at prepare time.
+`-SetScenario` on the profile printed at prepare time. `completed` is the six-second "done" flash,
+as in the app, so set it last and watch straight away; the others stay put.
 
 1. **Window screenshot under the pet.** With the preview running and `working` set, capture only
    the pet's own window (not the whole desktop) and confirm the pet sits inside its window with no
