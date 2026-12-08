@@ -1,0 +1,53 @@
+[package]
+name = "t3pet-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The t3-pet desktop overlay."
+default-run = "t3pet-app"
+
+[[bin]]
+name = "t3pet-app"
+path = "src/main.rs"
+
+[dependencies]
+# Every crate is wired in here so the workspace builds as one binary crate graph. Later phases
+# put the status source, pet loader, Win32 glue and the card stack to work.
+t3pet-core = { workspace = true }
+t3pet-petdex = { workspace = true }
+t3pet-platform = { workspace = true }
+t3pet-status = { workspace = true }
+t3pet-ui = { workspace = true }
+rune = { workspace = true }
+serde_json = { workspace = true }
+# The self-updater. native-tls keeps the build on Windows' own TLS like the Petdex download;
+# no progress-bar feature: the About pane shows an indeterminate state rather than a fake
+# percentage (self_update exposes no byte progress).
+self_update = { version = "1.3", default-features = false, features = [
+    "github",
+    "reqwest",
+    "native-tls",
+    "archive-zip",
+    "compression-zip-deflate",
+] }
+
+[build-dependencies]
+# Windows only: build.rs writes build/icon.ico from Pip's spritesheet and embeds it in the exe.
+image = { version = "0.25", default-features = false, features = ["png"] }
+winres = "0.1"
+
+[lints]
+workspace = true
+
+# Per-user NSIS installer, built by `cargo packager -p t3pet-app --release` from the repo root.
+# Paths are relative to this crate: the packager changes into it before resolving them.
+[package.metadata.packager]
+product-name = "t3-pet"
+identifier = "dev.t3.pet"
+icons = ["../../build/icon.ico"]
+out-dir = "../../dist"
+formats = ["nsis"]
+
+[package.metadata.packager.nsis]
+installer-mode = "currentUser"
+installer-icon = "../../build/icon.ico"

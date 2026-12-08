@@ -1,0 +1,87 @@
+name: Native validation
+
+on:
+  pull_request:
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'crates/**'
+      - 'scripts/snap-scenes.ps1'
+      - '.github/workflows/native-validation.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      T3PET_NO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Check formatting
+        id: format
+        run: cargo fmt --all --check
+      - name: Prepare formatting patch
+        if: failure() && steps.format.outcome == 'failure'
+        shell: pwsh
+        run: |
+          cargo fmt --all
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $formatPatch = Join-Path $env:RUNNER_TEMP 'native-format.patch'
+          git diff --binary --no-ext-diff --no-textconv "--output=$formatPatch"
+      - name: Keep formatting patch
+        if: failure() && steps.format.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-format
+          path: ${{ runner.temp }}/native-format.patch
+          if-no-files-found: ignore
+      - name: Lint
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Prepare synthetic runtime paths
+        shell: pwsh
+        run: |
+          $testRoot = Join-Path $env:RUNNER_TEMP 't3pet-native-validation'
+          foreach ($folder in @('home', 'home/.t3/userdata', 'appdata', 'localappdata', 'pets')) {
+            New-Item -ItemType Directory -Force -Path (Join-Path $testRoot $folder) | Out-Null
+          }
+          $cargoRoot = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+          $rustupRoot = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE '.rustup' }
+          @{
+            CARGO_HOME = $cargoRoot
+            RUSTUP_HOME = $rustupRoot
+            HOME = (Join-Path $testRoot 'home')
+            USERPROFILE = (Join-Path $testRoot 'home')
+            APPDATA = (Join-Path $testRoot 'appdata')
+            LOCALAPPDATA = (Join-Path $testRoot 'localappdata')
+            T3_STATE_DB = (Join-Path $testRoot 'home/.t3/userdata/statev2.sqlite')
+            T3_ENVIRONMENT_ID_FILE = (Join-Path $testRoot 'home/.t3/userdata/environment-id')
+            T3PET_PETDEX_DIR = (Join-Path $testRoot 'pets')
+          }.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" >> $env:GITHUB_ENV }
+      - name: Run tests
+        run: cargo test --locked --workspace
+      - name: Render headless scenes
+        run: pwsh -File scripts/snap-scenes.ps1
+      - name: Keep scene images
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-scenes
+          path: target/snaps
+          if-no-files-found: ignore

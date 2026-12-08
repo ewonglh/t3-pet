@@ -1,0 +1,159 @@
+//! The self-updater. Only an installed copy checks: one that sits under the packager's per-user
+//! install folder, and not when `T3PET_NO_UPDATE=1`. A dev or portable copy shows the notice in
+//! About instead of reaching GitHub.
+//!
+//! The release the updater downloads is a zip named after the target triple, e.g.
+//! `t3pet-app-x86_64-pc-windows-msvc.zip`, holding `t3pet-app.exe` at its root. self_update's
+//! GitHub backend picks the asset whose name contains the full target (`Release::asset_for`,
+//! self_update 1.3). Publish it beside the NSIS installer; the installer is not used for updates.
+
+use std::path::Path;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use t3pet_core::shell::{UpdateState, should_check};
+
+/// The GitHub repo releases are published to. This is this fork's owner, the only repo whose
+/// releases are built here; the contributor's fork (`hazye06/t3-pet`) is not a release source.
+const REPO_OWNER: &str = "ewonglh";
+const REPO_NAME: &str = "t3-pet";
+/// The binary inside the release zip, and the file self_update replaces.
+const BIN_NAME: &str = "t3pet-app";
+
+pub const OFF_DEV: &str = "Updates only run in an installed copy.";
+pub const OFF_ENV: &str = "Updates are turned off by T3PET_NO_UPDATE.";
+
+/// A restart asked for from About, carried to `windowed` after the app has quit and released the
+/// single-instance lock. Starting the new copy any sooner makes it find the old one and exit.
+static RESTART: AtomicBool = AtomicBool::new(false);
+
+/// What About says when updates cannot run, or `None` when they can.
+pub fn off_message() -> Option<&'static str> {
+    if !should_check(installed(), no_update_env()) {
+        return Some(if no_update_env() { OFF_ENV } else { OFF_DEV });
+    }
+    None
+}
+
+fn no_update_env() -> bool {
+    std::env::var("T3PET_NO_UPDATE").is_ok_and(|value| value == "1")
+}
+
+/// Whether this exe is the installed one: `%LOCALAPPDATA%\t3-pet`, which is where
+/// cargo-packager's per-user NSIS install puts it (its `currentUser` mode sets
+/// `$INSTDIR = $LOCALAPPDATA\<product name>`). A `target\debug` or `target\release` build is not,
+/// so development never updates itself.
+fn installed() -> bool {
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    std::env::current_exe()
+        .ok()
+        .is_some_and(|exe| is_installed(&exe, local.as_deref()))
+}
+
+/// The path rule on its own, so it can be tested without an install. Windows paths are
+/// case-insensitive and accept either separator.
+pub fn is_installed(exe: &Path, local_app_data: Option<&Path>) -> bool {
+    let Some(local) = local_app_data else {
+        return false;
+    };
+    let root = local.join("t3-pet");
+    let normal = |path: &Path| path.to_string_lossy().replace('/', "\\").to_lowercase();
+    let exe = normal(exe);
+    let root = normal(&root);
+    let root = root.trim_end_matches('\\');
+    exe == root || exe.starts_with(&format!("{root}\\"))
+}
+
+/// Checks GitHub for a newer release.
+pub fn check() -> UpdateState {
+    let checking = UpdateState::checking();
+    let updater = match config() {
+        Ok(updater) => updater,
+        Err(error) => return UpdateState::failed(&checking, &error.to_string()),
+    };
+    match updater.is_update_available() {
+        Ok(Some(release)) => {
+            let notes = release.body().map_or(serde_json::Value::Null, |body| {
+                serde_json::Value::String(body.to_owned())
+            });
+            UpdateState::available(release.version(), &notes)
+        }
+        Ok(None) => UpdateState::none(),
+        Err(error) => UpdateState::failed(&checking, &error.to_string()),
+    }
+}
+
+/// Downloads the offered release and replaces this exe, off the UI thread. self_update exposes
+/// no byte progress, so the caller shows an indeterminate state rather than a percentage.
+pub fn download(previous: &UpdateState) -> UpdateState {
+    let updater = match config() {
+        Ok(updater) => updater,
+        Err(error) => return UpdateState::failed(previous, &error.to_string()),
+    };
+    match updater.update() {
+        Ok(status) if status.is_updated() => UpdateState::downloaded(previous, status.version()),
+        Ok(_) => UpdateState::none(),
+        Err(error) => UpdateState::failed(previous, &error.to_string()),
+    }
+}
+
+fn config() -> self_update::errors::Result<self_update::backends::github::Update> {
+    self_update::backends::github::Update::configure()
+        .repo_owner(REPO_OWNER)
+        .repo_name(REPO_NAME)
+        .bin_name(BIN_NAME)
+        .current_version(env!("CARGO_PKG_VERSION"))
+        .no_confirm(true)
+        .show_output(false)
+        .build()
+}
+
+/// Marks that the app should start itself again once it has quit. `settings_window` then asks
+/// the pet to quit; `windowed` spawns the new copy after the single-instance lock is released.
+pub fn request_restart() {
+    RESTART.store(true, Ordering::SeqCst);
+}
+
+pub fn restart_requested() -> bool {
+    RESTART.load(Ordering::SeqCst)
+}
+
+/// Starts this exe again, detached, with no console of ours and outliving this process.
+pub fn spawn_self() -> std::io::Result<()> {
+    let exe = std::env::current_exe()?;
+    let mut command = std::process::Command::new(exe);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        command.creation_flags(DETACHED_PROCESS);
+    }
+    command.spawn().map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_per_user_install_folder_counts_as_installed() {
+        let local = Path::new(r"C:\Users\User\AppData\Local");
+        let root = Path::new(r"C:\Users\User\AppData\Local\t3-pet\t3pet-app.exe");
+        assert!(is_installed(root, Some(local)));
+        // Case and separator do not matter on Windows.
+        assert!(is_installed(
+            Path::new(r"c:/users/user/appdata/local/T3-PET/t3pet-app.exe"),
+            Some(local)
+        ));
+        // A dev build, a portable copy and a sibling folder with a shared prefix are not.
+        assert!(!is_installed(
+            Path::new(r"C:\Users\User\Desktop\t3-pet-rs\target\release\t3pet-app.exe"),
+            Some(local)
+        ));
+        assert!(!is_installed(
+            Path::new(r"C:\Users\User\AppData\Local\t3-pet-portable\t3pet-app.exe"),
+            Some(local)
+        ));
+        assert!(!is_installed(root, None));
+    }
+}

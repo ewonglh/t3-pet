@@ -1,0 +1,21 @@
+[package]
+name = "t3pet-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Windows platform glue: cursor, tray and native windows."
+
+[dependencies]
+t3pet-core = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# HiDpi, Registry and KeyboardAndMouse are the Win32 namespaces this crate needs beyond the
+# workspace's set: per-monitor DPI scales, the two user registry reads (the theme and the
+# `t3code:` handler), and the desktop's mouse-button state.
+windows-sys = { workspace = true, features = ["Win32_UI_HiDpi", "Win32_System_Registry", "Win32_UI_Input_KeyboardAndMouse"] }
+tray-icon = { workspace = true }
+muda = { workspace = true }
+image = { workspace = true }
+
+[lints]
+workspace = true

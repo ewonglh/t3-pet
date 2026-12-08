@@ -5,6 +5,14 @@ it (#189). The window is a viewport onto one display's work area: the renderer l
 and the cards out in work-area coordinates, and only the box around what is visible is shown. Issue
 #62: which display it follows.
 
+## Always on top
+
+The overlay is a topmost, layered, non-activating tool window (`OverlayLevel::AboveOverlays`). Another
+topmost window, such as Task Manager or another overlay, can still appear above it, so the cursor
+thread re-asserts the pet's topmost position about every two seconds. That keeps the pet above normal
+and maximised windows and other topmost windows. An exclusive-fullscreen game cannot be overridden:
+Windows draws it above every topmost window, so the pet stays behind it.
+
 ## The choice
 
 Settings > Pet > **Display**, and the tray's **Display** submenu. Saved as `display` in

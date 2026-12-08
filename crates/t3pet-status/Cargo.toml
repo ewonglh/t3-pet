@@ -1,0 +1,22 @@
+[package]
+name = "t3pet-status"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Reads T3's state, read-only, behind one interface."
+
+[dependencies]
+t3pet-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+rusqlite = { workspace = true }
+# The optional live source: a ticket over HTTP, then T3 Code's own WebSocket on a plain thread.
+reqwest = { workspace = true }
+tungstenite = { workspace = true }
+uuid = { workspace = true }
+# Kept (unused) so Cargo.lock stays put while sibling crates change in parallel: the status poll
+# loop and the live source are plain std threads. Drop this if tokio never earns its place.
+tokio = { workspace = true }
+
+[lints]
+workspace = true
