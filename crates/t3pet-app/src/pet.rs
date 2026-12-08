@@ -491,7 +491,11 @@ impl Pet {
         let hold = self.vs.sim.held || self.vs.menu.open || self.swiping;
         let size = self.sizer.step(want, now, hold);
         let win = physics::viewport_window(content, size, area);
-        self.step_origin((win.x, win.y));
+        Self::step_origin(
+            &mut self.vs.viewport_origin,
+            &mut self.queued_origin,
+            (win.x, win.y),
+        );
         let rect = viewport_placement(m, win);
         if !display_changed && self.last_placement == Some(rect) {
             return;
@@ -517,9 +521,9 @@ impl Pet {
     /// state, so drawing with the new origin straight away shows the content at its new place in a
     /// window still at its old one: a card opening shifted the pet once (#219). Trailing by one turn
     /// keeps the window and what it shows moving on the same frame.
-    fn step_origin(&mut self, next: (f32, f32)) {
-        self.vs.viewport_origin = self.queued_origin;
-        self.queued_origin = next;
+    fn step_origin(render: &mut (f32, f32), queued: &mut (f32, f32), next: (f32, f32)) {
+        *render = *queued;
+        *queued = next;
     }
 
     /// Whether the renderer still draws with an older origin than the window's latest placement, so
@@ -1931,7 +1935,11 @@ mod tests {
         // A card opens: the window's near edge moves left. The frame drawn this turn must still
         // use the origin the window has, or the pet would be drawn at its new place in the old
         // window and jump sideways before the window catches up (#219).
-        pet.step_origin((380.0, 300.0));
+        Pet::step_origin(
+            &mut pet.vs.viewport_origin,
+            &mut pet.queued_origin,
+            (380.0, 300.0),
+        );
         assert_eq!(
             pet.vs.viewport_origin,
             (500.0, 300.0),
@@ -1939,7 +1947,11 @@ mod tests {
         );
         assert!(pet.origin_settling(), "one more frame is due to catch up");
         // The next turn the window is where it was asked to be and the renderer follows.
-        pet.step_origin((380.0, 300.0));
+        Pet::step_origin(
+            &mut pet.vs.viewport_origin,
+            &mut pet.queued_origin,
+            (380.0, 300.0),
+        );
         assert_eq!(pet.vs.viewport_origin, (380.0, 300.0));
         assert!(!pet.origin_settling());
     }
@@ -1958,7 +1970,11 @@ mod tests {
         pet.vs.viewport_origin = (500.0, 300.0);
         pet.queued_origin = (500.0, 300.0);
         assert!(pet.next_wake_ms(1_000) > 1, "a settled pet sleeps");
-        pet.step_origin((380.0, 300.0));
+        Pet::step_origin(
+            &mut pet.vs.viewport_origin,
+            &mut pet.queued_origin,
+            (380.0, 300.0),
+        );
         assert_eq!(
             pet.next_wake_ms(1_000),
             1,
