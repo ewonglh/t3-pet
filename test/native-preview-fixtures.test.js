@@ -51,12 +51,9 @@ test('prepareProfile builds a marked profile with Pip-only pets and a synthetic 
     const envId = fs.readFileSync(paths.environmentId, 'utf8').trim();
     assert.match(envId, /^[0-9a-f]{32}$/);
 
-    // Pip is present in both roots, and nothing else was written into the pet folders.
-    for (const dir of [path.join(paths.pets, 'pip'), path.join(paths.codexPets, 'pip')]) {
-      assert.deepEqual(fs.readdirSync(dir).sort(), ['gaze.png', 'pet.json', 'spritesheet.png']);
-    }
-    assert.deepEqual(fs.readdirSync(paths.pets), ['pip']);
-    assert.deepEqual(fs.readdirSync(paths.codexPets), ['pip']);
+    // The pet folders exist and are empty: Pip is built in, and an installed pip would be a second tile.
+    assert.deepEqual(fs.readdirSync(paths.pets), []);
+    assert.deepEqual(fs.readdirSync(paths.codexPets), []);
 
     // The settings and cards files are fakes, parsed by the real readers without complaint.
     assert.deepEqual(JSON.parse(fs.readFileSync(paths.settings, 'utf8')).theme, 'dark');
@@ -215,40 +212,6 @@ test('sleep, wake and visit transitions are visible to a reader polling the same
     } finally {
       reader.close();
     }
-  } finally {
-    cleanup(root);
-  }
-});
-
-test('without a checkout, Pip comes from the bundle folder beside the generator', () => {
-  const root = makeRoot();
-  try {
-    // A stand-in bundle: the generator module run with only a bundleRoot that has pets/pip.
-    const bundle = fs.mkdtempSync(path.join(os.tmpdir(), 't3pet-bundle-'));
-    try {
-      const pets = path.join(bundle, 'pets', 'pip');
-      fs.mkdirSync(pets, { recursive: true });
-      for (const name of ['pet.json', 'spritesheet.png', 'gaze.png']) {
-        fs.copyFileSync(path.join(REPO, 'assets', 'pets', 'pip', name), path.join(pets, name));
-      }
-      const { paths } = F.prepareProfile({ root, bundleRoot: bundle, scenario: 'idle' });
-      assert.deepEqual(fs.readdirSync(path.join(paths.pets, 'pip')).sort(), ['gaze.png', 'pet.json', 'spritesheet.png']);
-      assert.deepEqual(fs.readdirSync(paths.codexPets), ['pip']);
-    } finally {
-      fs.rmSync(bundle, { recursive: true, force: true });
-    }
-  } finally {
-    cleanup(root);
-  }
-});
-
-test('with neither a checkout nor a bundle Pip folder, the generator fails clearly', () => {
-  const root = makeRoot();
-  try {
-    assert.throws(
-      () => F.prepareProfile({ root, bundleRoot: path.join(os.tmpdir(), 't3pet-no-such-bundle') }),
-      /no Pip art found/,
-    );
   } finally {
     cleanup(root);
   }

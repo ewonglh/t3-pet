@@ -230,46 +230,20 @@ function writeScenarioTo(dbPath, name, now = Date.now()) {
   return data;
 }
 
-// Pip's three files: from a checkout's assets/pets/pip when there is one (so the repository runs
-// the same code), otherwise from the bundle's own pets/pip, which sits beside this script.
-const PIP_FILES = ['pet.json', 'spritesheet.png', 'gaze.png'];
-
-function pipSourceDir({ repoRoot, bundleRoot }) {
-  if (repoRoot) {
-    const checkout = path.join(repoRoot, 'assets', 'pets', 'pip');
-    if (PIP_FILES.every((name) => fs.existsSync(path.join(checkout, name)))) return checkout;
-  }
-  const bundled = path.join(bundleRoot, 'pets', 'pip');
-  if (PIP_FILES.every((name) => fs.existsSync(path.join(bundled, name)))) return bundled;
-  throw new Error(
-    `no Pip art found at ${repoRoot ? path.join(repoRoot, 'assets', 'pets', 'pip') : '(no checkout)'} or ${bundled}`,
-  );
-}
-
-function copyPip(sourceDir, destDir) {
-  fs.mkdirSync(destDir, { recursive: true });
-  for (const name of PIP_FILES) {
-    fs.copyFileSync(path.join(sourceDir, name), path.join(destDir, name));
-  }
-}
-
 /**
  * Creates the whole profile under a fresh, marked root: directories, marker, database, environment
- * id, the Pip-only pet folders, and a fake settings and cards file. Pip's art comes from
- * `repoRoot` when given (a checkout), else from `bundleRoot` (the unpacked preview bundle).
+ * id, empty pet folders, and a fake settings and cards file. The folders stay empty on purpose: Pip
+ * is built into the app, and an installed folder also called pip would list a second Pip tile.
  * Nothing outside `root` is read or written.
  */
-function prepareProfile({ root, repoRoot, bundleRoot, scenario = 'working', now = Date.now(), tempDir }) {
+function prepareProfile({ root, scenario = 'working', now = Date.now(), tempDir }) {
   const checked = validatePreviewRoot(root, { tempDir, mustExist: false });
   if (!checked.ok) throw new Error(checked.reason);
-  const pip = pipSourceDir({ repoRoot, bundleRoot });
   const paths = previewPaths(checked.root);
   for (const dir of [paths.home, paths.userdata, paths.appdata, paths.appDir, paths.localAppData, paths.pets, paths.codexPets, paths.temp, paths.app]) {
     fs.mkdirSync(assertInsideRoot(checked.root, dir), { recursive: true });
   }
   fs.writeFileSync(assertInsideRoot(checked.root, paths.marker), markerText());
-  copyPip(pip, assertInsideRoot(checked.root, path.join(paths.pets, 'pip')));
-  copyPip(pip, assertInsideRoot(checked.root, path.join(paths.codexPets, 'pip')));
   fs.writeFileSync(assertInsideRoot(checked.root, paths.environmentId), `${newEnvironmentId()}\n`);
   // Settings shaped like the real file, so the settings window opens with its usual defaults.
   fs.writeFileSync(assertInsideRoot(checked.root, paths.settings), JSON.stringify({
@@ -305,8 +279,7 @@ function updateProfile({ root, scenario, now = Date.now(), tempDir }) {
 }
 
 // Command line: `--root=<path> [--repo=<checkout>] --scenario=<name> (--create|--update)`. The
-// launcher calls this; `--repo` wins for Pip's art when it is a checkout, and the bundle's own
-// pets/pip is the fallback.
+// launcher calls this. `--repo` is accepted and ignored, so an older launcher still works.
 function parseArgs(argv) {
   const out = { scenario: 'working', mode: null, repo: null };
   for (const arg of argv) {
@@ -339,7 +312,7 @@ function main(argv) {
   try {
     const common = { root: args.root, scenario: args.scenario, tempDir: args.temp };
     const result = args.mode === 'create'
-      ? prepareProfile({ ...common, repoRoot: args.repo || undefined, bundleRoot: __dirname })
+      ? prepareProfile(common)
       : updateProfile(common);
     console.log(`${args.mode}d preview profile ${result.paths.root} with scenario '${args.scenario}'`);
     return 0;

@@ -5,7 +5,7 @@
 .DESCRIPTION
   The native Rust build can be shown against synthetic data, without touching the running Electron
   pet or any of the owner's T3 data. This launcher builds a throwaway profile under the temporary
-  folder: a marker file, a synthetic T3 database and environment id, Pip-only pet folders, and a
+  folder: a marker file, a synthetic T3 database and environment id, empty pet folders, and a
   fake settings and cards file. Every path the child sees points inside that profile.
 
   -PrepareOnly creates and checks the profile and prints the exact launch instruction, but never
@@ -137,8 +137,7 @@ function Assert-PreviewRoot([string]$candidate, [switch]$MustExist) {
 
 function Invoke-Seed([string]$nodePath, [string]$profileRoot, [string]$mode) {
   $arguments = @($seedScript, "--root=$profileRoot", "--scenario=$Scenario", "--$mode")
-  # A checkout gives the newest Pip art; the bundle's own pets/pip is the fallback when there
-  # is no checkout (the usual case inside an unpacked preview bundle).
+  # The generator no longer reads a checkout (the pet folders stay empty); the flag is kept.
   if ($RepoRoot) { $arguments += "--repo=$RepoRoot" }
   & $nodePath @arguments
   if ($LASTEXITCODE -ne 0) { Fail "The fixture generator exited $LASTEXITCODE for $profileRoot." }
@@ -233,7 +232,7 @@ Write-Host "Preview profile: $profileRoot"
 if ($ScenarioWasGiven -or -not $Root) { Write-Host "  scenario     $Scenario" }
 Write-Host "  database     $($paths.Database)"
 Write-Host "  environment  $($paths.EnvironmentId)"
-Write-Host "  pets         $($paths.Pets) (Pip only)"
+Write-Host "  pets         $($paths.Pets) (empty; Pip is built in)"
 Write-Host "  appdata      $($paths.AppData)"
 Write-Host "  exe          $(if ($copied) { $paths.Exe } else { 'not copied (no executable yet)' })"
 Write-Host ''

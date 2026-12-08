@@ -13,7 +13,7 @@ is not an installer and does not switch what you run. `.github/workflows/release
 | `t3pet-app.exe` | The release-profile native build (`cargo build --locked --release -p t3pet-app`). |
 | `Start-NativePreview.ps1` | Prepares an isolated profile, and starts the app only when asked to. |
 | `seed-preview-fixtures.js`, `preview-profile.js` | Build the synthetic database and the profile's files. |
-| `pets/pip/` | Pip, the built-in pet, and only Pip. |
+| `pets/pip/` | Pip's art. The preview profile's pet folders are empty; Pip is built into the app. |
 | `LICENSE` | The MIT licence. |
 | `manifest.json` | The source commit (`sourceSha`), build time, and a SHA-256 for every file. |
 | `README.md` | This checklist. |
