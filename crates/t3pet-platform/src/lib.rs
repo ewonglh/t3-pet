@@ -11,7 +11,7 @@ pub mod single_instance;
 pub mod tray;
 pub mod win32;
 
-pub use single_instance::SingleInstance;
+pub use single_instance::{InstanceNames, SingleInstance};
 pub use tray::{TrayCommand, TrayHandle, TrayState, tray_icon_from_sheet};
 pub use win32::{
     DpapiCipher, MonitorInfo, cursor_pos, foreground_rect, lend_foreground, monitors,
