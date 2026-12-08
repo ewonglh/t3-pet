@@ -133,6 +133,8 @@ jobs:
       - name: Pack the preview bundle
         shell: pwsh
         run: |
+          # A restored build cache can hold an earlier bundle; the packer refuses a non-empty folder.
+          Remove-Item -Recurse -Force target/native-preview/native-preview-windows-x64 -ErrorAction SilentlyContinue
           $sha = (git rev-parse HEAD).Trim()
           node scripts/native-preview/package-preview.js --out=target/native-preview/native-preview-windows-x64 --sha=$sha
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
