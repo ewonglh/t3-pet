@@ -42,10 +42,10 @@ only to the child process it starts; your open shell is not changed. It also dro
 real token or a forced scene in your environment cannot steer it. A preview profile is left in
 place after the app quits, so it can be inspected or reused.
 
-The Rust side of this contract (validating the marker and refusing an invalid profile before it
-reads app data; a separate instance lock and window title; no updates, autostart, external links,
-pairing, live network or catalogue installs; simulated local reply commands) is a separate change
-and must land before the bundle is trusted for those checks.
+The Rust side of this contract lives in crates/t3pet-app/src/preview.rs. It validates the marker and
+refuses an invalid profile before it reads app data, uses a separate instance lock and window title,
+and turns off updates, autostart, external links, pairing, live network and catalogue installs.
+Reply commands are simulated locally. These are application guards, not an OS sandbox.
 
 ## Prepare the profile (no native app started)
 
