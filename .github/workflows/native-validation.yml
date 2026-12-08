@@ -41,6 +41,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem scripts/native-preview/*.js | ForEach-Object { node --check $_.FullName }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Parse the launcher without running it: a syntax break must fail here, not on the owner's PC.
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path scripts/native-preview/Start-NativePreview.ps1).Path, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Host "Start-NativePreview.ps1:$($_.Extent.StartLineNumber): $($_.Message)" }
+            exit 1
+          }
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
