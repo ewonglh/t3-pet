@@ -158,6 +158,9 @@ pub struct Pet {
     /// after the frame drawn from the same state, so the renderer subtracts this, the origin the
     /// window really has, rather than the one just queued (#219).
     queued_origin: (f32, f32),
+    /// The window rectangle last chosen, in work-area DIP. While the size holds, a window that still
+    /// holds the content stays put (see [`physics::viewport_window_from`]).
+    last_window: Option<RectF>,
     announced_test: bool,
     quit: bool,
     /// A preview's last simulated command, for the tray's source line. Always `None` in
@@ -258,6 +261,7 @@ impl Pet {
             sizer: ViewportSizer::default(),
             last_placement: None,
             queued_origin: (0.0, 0.0),
+            last_window: None,
             announced_test: false,
             quit: false,
             preview_note: None,
@@ -285,6 +289,7 @@ impl Pet {
         let win = physics::viewport_window(content, size, area);
         self.vs.viewport_origin = (win.x, win.y);
         self.queued_origin = (win.x, win.y);
+        self.last_window = Some(win);
         let rect = viewport_placement(m, win);
         self.last_placement = Some(rect);
         rect
@@ -483,6 +488,7 @@ impl Pet {
             self.last_work = Some(m.work_area);
             self.last_scale = Some(m.scale);
             self.sizer.reset();
+            self.last_window = None;
         }
 
         let area = RectF::new(0.0, 0.0, self.vs.work.0, self.vs.work.1);
@@ -490,7 +496,8 @@ impl Pet {
         let want = (content.width, content.height);
         let hold = self.vs.sim.held || self.vs.menu.open || self.swiping;
         let size = self.sizer.step(want, now, hold);
-        let win = physics::viewport_window(content, size, area);
+        let win = physics::viewport_window_from(self.last_window, content, size, area);
+        self.last_window = Some(win);
         Self::step_origin(
             &mut self.vs.viewport_origin,
             &mut self.queued_origin,
