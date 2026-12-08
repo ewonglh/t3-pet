@@ -55,6 +55,9 @@ pub struct TrayState {
     /// The updater's row at the top of the menu, from `UpdateState::tray`; absent when there is
     /// nothing to offer.
     pub update: Option<TrayItem>,
+    /// A preview's own label, shown in the tooltip and the menu's first rows. `None` is the
+    /// production pet, whose rows have always named it exactly as before.
+    pub preview: Option<String>,
 }
 
 /// What the menu asks the app to do.
@@ -156,7 +159,7 @@ fn run(
     })));
     let tray = match TrayIconBuilder::new()
         .with_icon(icon)
-        .with_tooltip(tooltip(&state.head))
+        .with_tooltip(tooltip_for(&state))
         .with_menu(Box::new(build_menu(&state)))
         .build()
     {
@@ -193,7 +196,7 @@ fn run(
             refreshed = true;
         }
         if refreshed {
-            let _ = tray.set_tooltip(Some(tooltip(&state.head)));
+            let _ = tray.set_tooltip(Some(tooltip_for(&state)));
             tray.set_menu(Some(Box::new(build_menu(&state))));
         }
         // A thread message has no window to dispatch to.
@@ -259,6 +262,11 @@ fn command_for(id: &str, state: &TrayState) -> Option<TrayCommand> {
 
 fn build_menu(state: &TrayState) -> Menu {
     let menu = Menu::new();
+    // A preview says so in its own row before anything else, so the owner can tell the two
+    // icons apart and knows which one they are quitting.
+    if let Some(preview) = &state.preview {
+        let _ = menu.append(&MenuItem::new(preview.as_str(), false, None));
+    }
     let _ = menu.append(&MenuItem::new(header(&state.head), false, None));
     let _ = menu.append(&MenuItem::new(&state.source, false, None));
     let _ = menu.append(&PredefinedMenuItem::separator());
@@ -403,6 +411,14 @@ fn tooltip(head: &str) -> String {
     clip(head, TOOLTIP_CHARS)
 }
 
+/// The tooltip's line. A preview names itself first, so the two tray icons are never confused.
+fn tooltip_for(state: &TrayState) -> String {
+    match &state.preview {
+        Some(preview) => clip(&format!("{preview}: {}", state.head), TOOLTIP_CHARS),
+        None => tooltip(&state.head),
+    }
+}
+
 fn header(head: &str) -> String {
     clip(head, HEADER_CHARS)
 }
@@ -517,6 +533,25 @@ mod tests {
             HEADER_CHARS
         );
         assert!(header(&head_of(500)).ends_with('…'));
+    }
+
+    #[test]
+    fn a_preview_names_itself_in_the_tooltip_and_production_does_not() {
+        let plain = TrayState {
+            head: "T3: Idle".to_owned(),
+            ..TrayState::default()
+        };
+        assert_eq!(tooltip_for(&plain), "T3: Idle");
+
+        let preview = TrayState {
+            head: "T3: Working".to_owned(),
+            preview: Some("t3-pet-preview (preview, sample data)".to_owned()),
+            ..TrayState::default()
+        };
+        let line = tooltip_for(&preview);
+        assert!(line.starts_with("t3-pet-preview"));
+        assert!(line.contains("sample data"));
+        assert!(line.chars().count() <= TOOLTIP_CHARS);
     }
 
     #[test]

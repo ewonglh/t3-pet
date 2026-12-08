@@ -14,6 +14,10 @@
 //! `settings-about`. `scripts/snap-scenes.ps1` renders every scene in both themes.
 //!
 //! `T3PET_OPEN_SETTINGS=1` opens the settings window at start-up, for checking it without the tray.
+//!
+//! `T3PET_PREVIEW_ROOT` runs the guarded preview (`preview`): its own profile, identity and
+//! instance names, sample status and no production side effects. Set only by the preview
+//! launcher; an invalid profile exits before any app data is read.
 
 #![forbid(unsafe_code)]
 // A debug build keeps its console for the log lines; a release build is a desktop pet with no
@@ -23,6 +27,7 @@
 mod backend;
 mod live_service;
 mod pet;
+mod preview;
 mod settings_window;
 mod update;
 
@@ -41,15 +46,13 @@ use rune::{
 };
 use t3pet_core::Keymap;
 use t3pet_core::cards::{CAP, CardStore};
-use t3pet_core::pet_model::{list_pets, pet_roots};
+use t3pet_core::pet_model::list_pets;
 use t3pet_core::settings::{self, ResolvedTheme};
 use t3pet_platform::{
     DpapiCipher, SingleInstance, TrayHandle, cursor_pos, monitors, set_app_user_model_id,
     system_uses_dark_theme, tray_icon_from_sheet,
 };
-use t3pet_status::{
-    HttpExchanger, LiveConfig, PairingStore, default_state_db, pair_with, read_environment_id,
-};
+use t3pet_status::{HttpExchanger, LiveConfig, PairingStore, default_state_db, pair_with};
 use t3pet_ui::overlay::{self, OverlayEvent, OverlayViewState, compute_overlay_box};
 use t3pet_ui::settings::{SETTINGS_SIZE, SettingsEvent, SettingsUi};
 
@@ -229,11 +232,31 @@ fn headless() {
     App::new(spec).init(move || Snap { kind }).run();
 }
 
+/// Production, or one validated preview profile. The validation runs before this function
+/// does anything else: no app data is read or created and no platform call is made for a profile
+/// that is refused.
 fn windowed() {
-    set_app_user_model_id("dev.t3.pet");
-    rune::set_app_id("dev.t3.pet");
+    let facts = preview::Facts::from_process();
+    let mode: preview::Mode = match preview::detect(&facts, &preview::RealFs) {
+        Ok(detection) => detection.into(),
+        Err(refusal) => {
+            eprintln!("t3-pet: preview profile refused: {}", refusal.reason);
+            std::process::exit(preview::EXIT_INVALID_PROFILE);
+        }
+    };
+    run_windowed(mode);
+}
 
-    let data_dir = data_dir();
+fn run_windowed(mode: preview::Mode) {
+    if let Some(profile) = mode.profile() {
+        // One line naming the accepted profile, so a failed Windows check can be read off the
+        // console without guessing which fixture set was live.
+        eprintln!("t3-pet: preview profile accepted: {}", profile.describe());
+    }
+    set_app_user_model_id(mode.app_id());
+    rune::set_app_id(mode.app_id());
+
+    let data_dir = mode.data_dir();
     let _ = std::fs::create_dir_all(&data_dir);
     let settings_path = data_dir.join("settings.json");
     let cards_path = data_dir.join("cards.json");
@@ -260,10 +283,19 @@ fn windowed() {
     // walking pet is a small window that moves. The rect itself is read from the pet's own first
     // frame, `pet.initial_placement`.
 
-    let env_pet = std::env::var("T3PET_PET")
-        .ok()
-        .filter(|spec| !spec.is_empty());
-    let mut chosen = load_chosen(env_pet.as_deref().or(settings.pet.as_deref()));
+    // The folders the picker, the menu and every load read: pinned for a preview, the
+    // environment's own for production, exactly as before.
+    let roots = mode.pet_roots();
+    // A preview takes its pet from its own saved settings only: the launcher clears this
+    // override, so a stray one must not reach into the fixture set or a real folder.
+    let env_pet = if mode.is_preview() {
+        None
+    } else {
+        std::env::var("T3PET_PET")
+            .ok()
+            .filter(|spec| !spec.is_empty())
+    };
+    let mut chosen = load_chosen(env_pet.as_deref().or(settings.pet.as_deref()), &roots);
     let fps_defaults = chosen.sprite.metrics.fps.clone();
     apply_fps(&mut chosen.sprite, &chosen.name, chosen.builtin, &settings);
     let chosen_key = chosen.key.take();
@@ -277,28 +309,47 @@ fn windowed() {
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0)
     });
-    let installed = list_pets(&pet_roots());
-    let env_id = read_environment_id();
+    let installed = list_pets(&roots);
+    // A preview reads only the id path validation accepted; production reads the one file the
+    // status crate names. Either way the rule for what the line means stays in that crate.
+    let env_id = mode.environment_id();
 
     let (backend_tx, backend_rx) = mpsc::channel::<BackendIn>();
-    let base_url = LiveConfig::from_env().base_url;
-    let env_raw = std::env::var("T3PET_T3_TOKEN")
-        .ok()
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty());
-    let saved = if env_raw.is_some() {
-        // A test run's token wins and is never saved; do not read a stored pairing either.
+    // A preview has no server to talk to: no base URL, no stored pairing, no token exchange, and
+    // a simulated command path instead of a socket. Any real token in the environment is
+    // ignored outright, whatever the launcher did or did not clear.
+    let is_preview = mode.is_preview();
+    let base_url = if is_preview {
+        String::new()
+    } else {
+        LiveConfig::from_env().base_url
+    };
+    let env_raw = if is_preview {
         None
     } else {
-        PairingStore::in_dir(&data_dir, DpapiCipher, &base_url).load()
+        std::env::var("T3PET_T3_TOKEN")
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
     };
-    let mut live_service = LiveService::new(
-        default_state_db(),
-        settings.poll_ms as u64,
-        base_url.clone(),
-        saved,
-        env_raw.is_some(),
-    );
+    let poll_ms = settings.poll_ms as u64;
+    let mut live_service = if let Some(profile) = mode.profile() {
+        LiveService::preview(profile.state_db.clone(), poll_ms)
+    } else {
+        let saved = if env_raw.is_some() {
+            // A test run's token wins and is never saved; do not read a stored pairing either.
+            None
+        } else {
+            PairingStore::in_dir(&data_dir, DpapiCipher, &base_url).load()
+        };
+        LiveService::new(
+            default_state_db(),
+            poll_ms,
+            base_url.clone(),
+            saved,
+            env_raw.is_some(),
+        )
+    };
     let initial_connection = live_service.view();
     if let Some(raw) = env_raw {
         // Exchanging a test run's token can take seconds: do it off the backend and UI threads,
@@ -334,6 +385,7 @@ fn windowed() {
     let mut pet = Pet::new(
         sprite,
         settings.clone(),
+        mode.clone(),
         chosen_key,
         pet_name,
         pet_builtin,
@@ -355,15 +407,16 @@ fn windowed() {
     // The first rect, from the pet's own first frame: a pet-sized window, not the work area.
     let (first_x, first_y, first_width, first_height) = pet.initial_placement(&displays[display]);
 
+    let app_name = mode.app_name();
     let mut app = App::new(AppSpec::<Host>::new(
-        "t3-pet",
+        app_name,
         (1.0, 1.0),
         empty_host,
         host_view,
     ));
     let monitor_id = displays[display].id;
     let overlay = app.overlay(
-        OverlaySpec::new("t3-pet", (first_width, first_height), pet_view).options(OverlayOptions {
+        OverlaySpec::new(app_name, (first_width, first_height), pet_view).options(OverlayOptions {
             placement: Some(OverlayPlacement::Rect {
                 x: first_x,
                 y: first_y,
@@ -385,7 +438,7 @@ fn windowed() {
     let mut settings_app = App::new(AppSpec {
         on_key: Some(settings_window::on_key),
         ..AppSpec::new(
-            "T3 Pet settings",
+            mode.settings_name(),
             SETTINGS_SIZE,
             || unreachable!("the settings state is built by App::init"),
             settings_window::view,
@@ -399,8 +452,16 @@ fn windowed() {
     let init_connection = initial_connection.clone();
     let init_backend = backend_tx.clone();
     let init_base_url = base_url.clone();
+    let init_mode = mode.clone();
     let system_dark = system_uses_dark_theme();
-    let update_off = update::off_message();
+    // A preview never checks, downloads or installs, whatever the installed-path rule says: the
+    // launcher copies the exe inside its own profile, and a path check alone would decide that
+    // differently one day.
+    let update_off = if is_preview {
+        Some(preview::UPDATES_OFF)
+    } else {
+        update::off_message()
+    };
     let update_enabled = update_off.is_none();
     let update_off = update_off.unwrap_or_default().to_owned();
     settings_app = settings_app.init(move || {
@@ -413,6 +474,7 @@ fn windowed() {
             init_connection.clone(),
             init_backend.clone(),
             init_base_url.clone(),
+            init_mode.clone(),
         );
         window.set_update(update_enabled, update_off.clone());
         window
@@ -438,9 +500,11 @@ fn windowed() {
     let pet_handle = overlay.clone();
     overlay.update(move |pet, _| pet.attach(pet_handle.clone(), app_for_pet.clone()));
 
-    // A later launch pets the pet rather than starting a second copy.
+    // A later launch pets the pet rather than starting a second copy, under this mode's own
+    // names: a preview can neither block nor wake the owner's real pet, and the real pet cannot
+    // block a preview.
     let pet_it = overlay.clone();
-    let guard = SingleInstance::acquire(move || {
+    let guard = SingleInstance::acquire_with(&mode.instance_names(), move || {
         pet_it.update(|pet, _| pet.petit());
     });
     if guard.is_none() {
@@ -503,8 +567,9 @@ fn windowed() {
     let _ = tray_relay.join();
     drop(guard);
     // A "Restart now" waits until the lock above is free, or the new copy would find this one
-    // still running and exit as a second instance.
-    if update::restart_requested()
+    // still running and exit as a second instance. A preview never restarts itself.
+    if !is_preview
+        && update::restart_requested()
         && let Err(error) = update::spawn_self()
     {
         eprintln!("t3-pet: could not restart: {error}");
@@ -531,9 +596,24 @@ fn data_dir() -> PathBuf {
 /// The test container imports the pure helpers without starting a pet.
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn the_data_folder_is_named_for_the_app() {
         let dir = super::data_dir();
         assert_eq!(dir.file_name().and_then(|n| n.to_str()), Some("t3-pet"));
+    }
+
+    /// Production keeps the folder, the identity and the instance names every release has used.
+    #[test]
+    fn production_defaults_are_unchanged() {
+        let mode = preview::Mode::Production;
+        assert_eq!(mode.data_dir(), super::data_dir());
+        assert_eq!(mode.app_id(), "dev.t3.pet");
+        assert_eq!(mode.app_name(), "t3-pet");
+        assert_eq!(mode.settings_name(), "T3 Pet settings");
+        let names = mode.instance_names();
+        assert_eq!(names.mutex, r"Local\dev.t3.pet.single-instance");
+        assert_eq!(names.wake, r"Local\dev.t3.pet.wake");
     }
 }

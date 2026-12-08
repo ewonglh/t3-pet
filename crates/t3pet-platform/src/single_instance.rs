@@ -1,6 +1,7 @@
 //! One running copy. A named mutex decides who runs; a named event lets a second launch ask the
 //! copy already running to come forward.
 
+use std::path::Path;
 use std::ptr;
 use std::thread::{self, JoinHandle};
 
@@ -14,6 +15,55 @@ use windows_sys::Win32::System::Threading::{
 /// `Local\` keeps both names per logon session, so two users can each run the pet.
 const MUTEX_NAME: &str = r"Local\dev.t3.pet.single-instance";
 const WAKE_NAME: &str = r"Local\dev.t3.pet.wake";
+
+/// The namespace a native preview takes its lock and wake event from. It sits beside the
+/// production names, never on them, so a preview can neither block nor wake the real pet. The
+/// root is folded into each name, so two previews with different temporary roots are two pets
+/// while a relaunch of the same profile still pets the copy already running.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstanceNames {
+    pub mutex: String,
+    pub wake: String,
+}
+
+impl InstanceNames {
+    /// The names every release has used.
+    pub fn production() -> Self {
+        Self {
+            mutex: MUTEX_NAME.to_owned(),
+            wake: WAKE_NAME.to_owned(),
+        }
+    }
+
+    /// A preview's own names, from its validated profile root. The root is hashed, so no path
+    /// text reaches the object namespace and the name stays well inside Windows' 260-character
+    /// object limit.
+    pub fn for_preview_root(root: &Path) -> Self {
+        let leaf = root
+            .file_name()
+            .map(|name| name.to_string_lossy().to_lowercase())
+            .unwrap_or_else(|| "root".to_owned());
+        let tag = format!(
+            "{:016x}-{:08x}",
+            fnv1a(root.to_string_lossy().to_lowercase().as_bytes()),
+            fnv1a(leaf.as_bytes()) as u32
+        );
+        Self {
+            mutex: format!(r"Local\dev.t3.pet.preview.{tag}.single-instance"),
+            wake: format!(r"Local\dev.t3.pet.preview.{tag}.wake"),
+        }
+    }
+}
+
+/// FNV-1a, 64-bit: a stable, dependency-free digest. Only ever identifies a namespace here.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
 
 /// The first copy's claim on the app: nothing else runs while it is alive.
 pub struct SingleInstance {
@@ -32,6 +82,15 @@ impl SingleInstance {
     /// none.
     pub fn acquire(on_second_instance: impl Fn() + Send + 'static) -> Option<Self> {
         Self::acquire_named(MUTEX_NAME, WAKE_NAME, on_second_instance)
+    }
+
+    /// [`Self::acquire`] under an explicit namespace: a preview passes its own names, so it never
+    /// touches the production mutex or wake event.
+    pub fn acquire_with(
+        names: &InstanceNames,
+        on_second_instance: impl Fn() + Send + 'static,
+    ) -> Option<Self> {
+        Self::acquire_named(&names.mutex, &names.wake, on_second_instance)
     }
 
     fn acquire_named(
@@ -189,5 +248,55 @@ mod tests {
         let first = SingleInstance::acquire_named(&mutex, &wake, || {}).unwrap();
         drop(first);
         assert!(SingleInstance::acquire_named(&mutex, &wake, || {}).is_some());
+    }
+
+    #[test]
+    fn a_preview_namespace_is_separate_from_production_and_from_other_previews() {
+        let production = InstanceNames::production();
+        assert_eq!(production.mutex, r"Local\dev.t3.pet.single-instance");
+        assert_eq!(production.wake, r"Local\dev.t3.pet.wake");
+
+        let first = InstanceNames::for_preview_root(Path::new(r"C:\Temp\t3pet-native-preview-a"));
+        let same = InstanceNames::for_preview_root(Path::new(r"c:\temp\T3PET-NATIVE-PREVIEW-A"));
+        let other = InstanceNames::for_preview_root(Path::new(r"C:\Temp\t3pet-native-preview-b"));
+        // Case and separators are not two profiles; a different root is.
+        assert_eq!(first.mutex, same.mutex);
+        assert_eq!(first.wake, same.wake);
+        assert_ne!(first.mutex, other.mutex);
+        assert_ne!(first.mutex, production.mutex);
+        assert_ne!(first.wake, production.wake);
+        assert!(first.mutex.starts_with(r"Local\dev.t3.pet.preview."));
+        // The path itself never reaches the object namespace.
+        assert!(!first.mutex.contains("temp"));
+        assert!(first.mutex.len() < 200 && first.wake.len() < 200);
+    }
+
+    #[test]
+    fn a_preview_lock_does_not_block_or_wake_the_production_one() {
+        let root = std::env::temp_dir().join(format!(
+            "t3pet-native-preview-test-{}",
+            std::process::id()
+        ));
+        let preview = InstanceNames::for_preview_root(&root);
+        let (woken, heard) = mpsc::channel();
+        let production_wake = unique("prod-wake");
+        let production_mutex = unique("prod-mutex");
+        let production =
+            SingleInstance::acquire_named(&production_mutex, &production_wake, move || {
+                let _ = woken.send(());
+            })
+            .unwrap();
+
+        // The preview takes its own lock while production holds its: both run.
+        let held = SingleInstance::acquire_with(&preview, || {});
+        assert!(held.is_some());
+        // A second launch of the same preview finds it, not production.
+        assert!(SingleInstance::acquire_with(&preview, || {}).is_none());
+        let woken = heard.recv_timeout(Duration::from_millis(300));
+        assert!(woken.is_err(), "a preview launch must not wake production");
+
+        drop(held);
+        assert!(SingleInstance::acquire_with(&preview, || {}).is_some());
+        drop(production);
     }
 }
