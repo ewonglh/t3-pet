@@ -20,6 +20,7 @@ use t3pet_ui::settings::{
 
 use crate::backend::BackendIn;
 use crate::pet::Pet;
+use crate::preview::{self, Mode};
 use crate::update;
 
 /// How many thumbnails download at once, so scrolling a page does not flood the network.
@@ -30,6 +31,8 @@ pub const PIP_SHEET: &[u8] = include_bytes!("../../../assets/pets/pip/spriteshee
 
 pub struct SettingsWindow {
     pub ui: SettingsUi,
+    /// Production, or the validated preview profile every guarded action checks.
+    mode: Mode,
     overlay: OverlayHandle<Pet>,
     settings_path: PathBuf,
     me: AppHandle<SettingsWindow>,
@@ -59,6 +62,7 @@ impl SettingsWindow {
         connection: ConnectionView,
         backend: Sender<BackendIn>,
         base_url: String,
+        mode: Mode,
     ) -> Self {
         let thumbs_dir = settings_path.parent().map_or_else(
             || PathBuf::from("petdex-thumbs"),
@@ -66,8 +70,15 @@ impl SettingsWindow {
         );
         let mut ui = SettingsUi::new(settings, system_dark);
         ui.connection.set_view(connection);
+        if mode.is_preview() {
+            // About shows the preview limit in place of the update controls. No check is ever
+            // started from a preview.
+            ui.update_enabled = false;
+            ui.update_off = preview::UPDATES_OFF.to_owned();
+        }
         Self {
             ui,
+            mode,
             overlay,
             settings_path,
             me,
@@ -87,6 +98,19 @@ impl SettingsWindow {
         self.ui.connection.set_view(view);
     }
 
+    /// Preview only: whether a removal names a pet inside the fixture pet folder this profile
+    /// validated. Production keeps the existing root-relative rule in `pet_model::remove_pet`.
+    fn may_remove(&self, key: &str) -> bool {
+        let Some(profile) = self.mode.profile() else {
+            return true;
+        };
+        self.mode
+            .pet_roots()
+            .iter()
+            .filter(|root| profile.is_inside(root))
+            .any(|root| root.join(key).exists())
+    }
+
     fn data_dir(&self) -> PathBuf {
         self.settings_path
             .parent()
@@ -97,6 +121,11 @@ impl SettingsWindow {
     /// the pairing to the backend, which rebuilds the live source. The pasted value never reaches
     /// the element tree: the field is secure.
     fn pair(&mut self, raw: String) {
+        if self.mode.is_preview() {
+            // No exchange, no saved token, no socket: only the reason is shown.
+            self.ui.connection.message = Some(preview::PAIRING_OFF.to_owned());
+            return;
+        }
         if self.ui.connection.busy {
             return;
         }
@@ -146,6 +175,10 @@ impl SettingsWindow {
     /// Forgets the pairing and goes back to the database poller alone. A test run's in-memory
     /// pairing is dropped without touching any saved file.
     fn unpair(&mut self) {
+        if self.mode.is_preview() {
+            self.ui.connection.message = Some(preview::PAIRING_OFF.to_owned());
+            return;
+        }
         let via_env = self.ui.connection.via_env;
         if !via_env {
             let store = PairingStore::in_dir(self.data_dir(), DpapiCipher, &self.base_url);
@@ -158,6 +191,10 @@ impl SettingsWindow {
     }
 
     fn retry(&mut self) {
+        if self.mode.is_preview() {
+            self.ui.connection.message = Some(preview::PAIRING_OFF.to_owned());
+            return;
+        }
         let _ = self.backend.send(BackendIn::Retry);
         self.ui.apply(&SettingsEvent::Retry);
     }
@@ -196,8 +233,9 @@ impl SettingsWindow {
             };
             let finished = key.clone();
             let me = self.me.clone();
+            let roots = self.mode.pet_roots();
             let spawned = rune::task::spawn("t3pet pet thumbnail", move || {
-                let result = load_pet_thumb(folder.as_deref());
+                let result = load_pet_thumb_in(&roots, folder.as_deref());
                 me.update(move |window, _| window.finish_pet_thumb(finished, result));
             });
             if spawned.is_err() {
@@ -237,6 +275,9 @@ impl SettingsWindow {
             SettingsEvent::CheckUpdate => self.check_update(),
             SettingsEvent::DownloadUpdate => self.download_update(),
             SettingsEvent::RestartUpdate => {
+                if self.mode.is_preview() {
+                    return;
+                }
                 // The new exe starts after this app quits (see `update::spawn_self`).
                 self.overlay.update(|pet, _| pet.restart_for_update());
             }
@@ -273,6 +314,12 @@ impl SettingsWindow {
             SettingsEvent::Unpair => self.unpair(),
             SettingsEvent::Retry => self.retry(),
             SettingsEvent::OpenPetdex(slug) => {
+                if self.mode.is_preview() {
+                    // No shell hand-off: a preview opens no URL at all.
+                    self.ui.browse.notice = None;
+                    self.ui.browse.error = Some(preview::OPEN_OFF.to_owned());
+                    return;
+                }
                 if let Some(url) = petdex::pet_page_url(slug)
                     && let Err(error) = open_url(&url)
                 {
@@ -310,6 +357,14 @@ impl SettingsWindow {
     }
 
     fn set_login_item(&mut self, target: bool) {
+        if self.mode.is_preview() {
+            // A preview never registers, removes or edits a startup item: the switch goes back
+            // and the reason is shown where Task Manager's approval note would be.
+            self.ui.settings.launch_at_login = !target;
+            self.ui.login_note = Some(preview::LOGIN_ITEM_OFF.to_owned());
+            self.push();
+            return;
+        }
         let me = self.me.clone();
         let spawned = rune::task::spawn("t3pet login item", move || {
             let result = rune::set_login_item(target);
@@ -342,7 +397,10 @@ impl SettingsWindow {
 
     /// Checks GitHub off the UI thread and pushes the new state into About.
     fn check_update(&mut self) {
-        if !self.ui.update.about(true, "").can_check || !self.ui.update_enabled {
+        if self.mode.is_preview()
+            || !self.ui.update.about(true, "").can_check
+            || !self.ui.update_enabled
+        {
             return;
         }
         self.set_update_state(UpdateState::checking());
@@ -363,7 +421,10 @@ impl SettingsWindow {
     /// shows an indeterminate state meanwhile: self_update has no byte progress to report.
     fn download_update(&mut self) {
         let previous = self.ui.update.clone();
-        if !self.ui.update_enabled || !matches!(previous, UpdateState::Available { .. }) {
+        if self.mode.is_preview()
+            || !self.ui.update_enabled
+            || !matches!(previous, UpdateState::Available { .. })
+        {
             return;
         }
         self.set_update_state(UpdateState::downloading(&previous));
@@ -381,6 +442,11 @@ impl SettingsWindow {
     }
 
     fn remove(&mut self, key: &str, tile: PetTile) {
+        if self.mode.is_preview() && !self.may_remove(key) {
+            self.ui.remove_error = Some(preview::REMOVE_OUTSIDE_OFF.to_owned());
+            self.ui.confirm_remove = Some(tile);
+            return;
+        }
         // The tile's source is the folder the pet was listed from (#164, #165). The picker shows one
         // pet per folder name (a Petdex pet hides a Codex one with the same name), so the source is
         // what sends the delete to the right root: a Codex-only pet is not in Petdex's folder.
@@ -394,7 +460,8 @@ impl SettingsWindow {
                 return;
             }
         };
-        match pet_model::remove_pet(key, &pet_model::pet_roots(), source) {
+        let roots = self.mode.pet_roots();
+        match pet_model::remove_pet(key, &roots, source) {
             Ok(removed) => {
                 if self.ui.settings.pet.as_deref() == Some(key) {
                     self.ui.settings.pet = None;
@@ -426,6 +493,12 @@ impl SettingsWindow {
     /// Loads the catalogue the first time Browse is opened, and again on Refresh. The disk cache
     /// keeps a day's copy, so opening the tab twice in a row costs nothing.
     fn ensure_catalogue(&mut self, force: bool) {
+        if self.mode.is_preview() {
+            // The catalogue is a network fetch; a preview lists nothing and says why.
+            self.ui.browse.loading = false;
+            self.ui.browse.error = Some(preview::CATALOGUE_OFF.to_owned());
+            return;
+        }
         if self.ui.browse.loading {
             return;
         }
@@ -467,6 +540,10 @@ impl SettingsWindow {
 
     /// Downloads one pet off the UI thread, then rescans the folders so the new tile appears.
     fn install(&mut self, slug: &str) {
+        if self.mode.is_preview() {
+            self.ui.browse.error = Some(preview::CATALOGUE_OFF.to_owned());
+            return;
+        }
         if self.ui.browse.installing.is_some() {
             return;
         }
@@ -509,6 +586,10 @@ impl SettingsWindow {
     /// Queues thumbnails for the rows that just scrolled into view. A slug is attempted once per
     /// session, so a broken sheet is not retried on every scroll.
     fn thumbs_visible(&mut self, slugs: &[String]) {
+        if self.mode.is_preview() {
+            // Thumbnails are downloaded from Petdex; with no catalogue there is nothing to fetch.
+            return;
+        }
         for slug in slugs {
             if self.ui.browse.thumbs.contains_key(slug) || self.thumb_tried.contains(slug) {
                 continue;
@@ -601,12 +682,12 @@ pub fn tiles(installed: &[ListedPet]) -> Vec<PetTile> {
     pets
 }
 
-/// Frame 0 of one pet's sheet: Pip's embedded one, or the installed folder's. Callers run this
-/// off the UI thread.
-fn load_pet_thumb(folder: Option<&str>) -> Result<Thumbnail, String> {
+/// Frame 0 of one pet's sheet: Pip's embedded one, or the installed folder's, read from the
+/// roots the picker listed. Callers run this off the UI thread.
+fn load_pet_thumb_in(roots: &[PathBuf], folder: Option<&str>) -> Result<Thumbnail, String> {
     let sheet: std::borrow::Cow<[u8]> = match folder {
         None => PIP_SHEET.into(),
-        Some(folder) => thumbnails::installed_sheet(&pet_model::pet_roots(), folder)?.into(),
+        Some(folder) => thumbnails::installed_sheet(roots, folder)?.into(),
     };
     thumbnails::decode_thumbnail(&sheet)
 }
@@ -647,7 +728,7 @@ mod tests {
 
     #[test]
     fn pip_decodes_a_preview_from_the_embedded_sheet() {
-        let thumb = load_pet_thumb(None).unwrap();
+        let thumb = load_pet_thumb_in(&[], None).unwrap();
         assert_eq!(
             (thumb.width, thumb.height),
             (thumbnails::THUMB, thumbnails::THUMB)

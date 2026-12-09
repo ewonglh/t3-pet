@@ -226,16 +226,58 @@ impl ViewportSizer {
 /// keeps the size at or above the content for that reason, and this clamps the window to the work
 /// area at the screen's edges.
 pub fn viewport_window(content: RectF, size: (f32, f32), area: RectF) -> RectF {
+    viewport_window_from(None, content, size, area)
+}
+
+/// [`viewport_window`] that also knows the window it is moving from. While the size has not
+/// changed, a window that still holds the content stays where it is: a held size (a shrink waiting
+/// out [`VIEWPORT_SHRINK_MS`]) would otherwise slide the window toward the content or the screen
+/// edge for no reason, a move the user sees as the whole pet and its card jumping (#219). A window
+/// that has to move, or that is changing size, is placed as [`viewport_window`] places it.
+pub fn viewport_window_from(
+    prev: Option<RectF>,
+    content: RectF,
+    size: (f32, f32),
+    area: RectF,
+) -> RectF {
     let right = area.x + area.width;
     let bottom = area.y + area.height;
     let width = size.0.clamp(1.0, area.width.max(1.0));
     let height = size.1.clamp(1.0, area.height.max(1.0));
+    let x = window_axis(
+        prev.map(|p| (p.x, p.width)),
+        width,
+        (content.x, content.x + content.width),
+        (area.x, right),
+    );
+    let y = window_axis(
+        prev.map(|p| (p.y, p.height)),
+        height,
+        (content.y, content.y + content.height),
+        (area.y, bottom),
+    );
+    RectF::new(x, y, width, height)
+}
+
+/// One axis of [`viewport_window_from`]: the window's start for a window of `len`.
+fn window_axis(prev: Option<(f32, f32)>, len: f32, content: (f32, f32), area: (f32, f32)) -> f32 {
+    let last_start = (area.1 - len).max(area.0);
     // The content's near edge if it fits, otherwise the far edge that keeps the window on screen;
     // the content is drawn exactly at its work-area position, so this also keeps its origin
     // within the window whenever it fits the size.
-    let x = content.x.clamp(area.x, (right - width).max(area.x));
-    let y = content.y.clamp(area.y, (bottom - height).max(area.y));
-    RectF::new(x, y, width, height)
+    let ideal = content.0.clamp(area.0, last_start);
+    if let Some((start, prev_len)) = prev
+        && prev_len == len
+    {
+        // The starts that still hold the content: not after its near edge, not before the point
+        // that puts its far edge inside.
+        let earliest = content.1 - len;
+        let latest = content.0;
+        if earliest <= latest {
+            return start.clamp(earliest, latest).clamp(area.0, last_start);
+        }
+    }
+    ideal
 }
 
 /// Whether a window got the rectangle it was asked for. A size 1 DIP off at a fractional scale is
@@ -2103,6 +2145,43 @@ mod tests {
         assert_eq!(edge, RectF::new(1620.0, 840.0, 300.0, 200.0));
         let big = viewport_window(RectF::new(-20.0, -10.0, 40.0, 40.0), (4000.0, 3000.0), area);
         assert_eq!(big, area);
+    }
+
+    #[test]
+    fn a_window_that_still_holds_the_content_does_not_slide_for_a_held_size() {
+        let area = RectF::new(0.0, 0.0, 1920.0, 1040.0);
+        // A deck at the right edge: the window is 440 wide and starts at 1454, held there.
+        let held = RectF::new(1454.0, 700.0, 440.0, 280.0);
+        // The deck hides, the content shrinks to the pet and its pill further right, and the size
+        // is still held. The window stays where it is, because it still holds the content.
+        let content = RectF::new(1600.0, 720.0, 133.0, 195.0);
+        assert_eq!(
+            viewport_window_from(Some(held), content, (440.0, 280.0), area),
+            held
+        );
+        // Without a previous window it is placed on the content, then clamped on screen: the slide.
+        assert_eq!(
+            viewport_window_from(None, content, (440.0, 280.0), area),
+            RectF::new(1480.0, 720.0, 440.0, 280.0)
+        );
+        // Once the content leaves the window, the window follows it, as little as it can.
+        let walked = RectF::new(1700.0, 720.0, 200.0, 195.0);
+        let win = viewport_window_from(Some(held), walked, (440.0, 280.0), area);
+        assert_eq!(
+            win.x, 1460.0,
+            "moved only as far as it must to hold the content"
+        );
+        let left = RectF::new(1300.0, 720.0, 133.0, 195.0);
+        assert_eq!(
+            viewport_window_from(Some(held), left, (440.0, 280.0), area).x,
+            1300.0,
+            "content past the near edge pulls the window to it"
+        );
+        // A different size is placed afresh.
+        assert_eq!(
+            viewport_window_from(Some(held), content, (133.0, 195.0), area).x,
+            1600.0
+        );
     }
 
     #[test]

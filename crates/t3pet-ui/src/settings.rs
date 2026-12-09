@@ -2203,6 +2203,17 @@ fn pet_picker<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
     group_surface(t, picker)
 }
 
+/// The part of a tile's element keys that names its pet. Pip's own tile has no folder key and is
+/// "pip"; an installed folder that is also called "pip" gets its own name, so two tiles never share
+/// a key.
+fn tile_name(pet: &PetTile) -> &str {
+    match pet.key.as_deref() {
+        None => "pip",
+        Some("pip") => "pip-installed",
+        Some(folder) => folder,
+    }
+}
+
 fn pet_tile<S: 'static>(
     t: &ThemeTokens,
     pet: &PetTile,
@@ -2212,7 +2223,7 @@ fn pet_tile<S: 'static>(
 ) -> El {
     let selected = pet.key.as_deref() == chosen;
     let key = pet.key.clone();
-    let name = pet.key.as_deref().unwrap_or("pip");
+    let name = tile_name(pet);
     let label = format!("Use {}", pet.name);
     let art = match thumb {
         // Decorative: the tile's label already names the pet.
@@ -2233,10 +2244,7 @@ fn pet_tile<S: 'static>(
             })),
     };
     let mut tile = col()
-        .key(format!(
-            "settings-pet-{}",
-            pet.key.as_deref().unwrap_or("pip")
-        ))
+        .key(format!("settings-pet-{name}"))
         .w(TILE_W)
         .h(TILE_H)
         .padding(10.0)
@@ -3872,6 +3880,22 @@ mod tests {
         assert!(rt.find(ROW_FOLLOW).is_some());
         assert!(rt.find("settings-slider-size").is_some());
         assert!(rt.find("settings-slider-radius").is_some());
+    }
+
+    #[test]
+    fn an_installed_pet_called_pip_does_not_share_the_built_in_tiles_key() {
+        let built_in = PetTile {
+            key: None,
+            name: "Pip".to_owned(),
+            source: PetSource::BuiltIn,
+        };
+        let installed = PetTile {
+            key: Some("pip".to_owned()),
+            name: "Pip".to_owned(),
+            source: PetSource::Petdex,
+        };
+        assert_eq!(tile_name(&built_in), "pip");
+        assert_eq!(tile_name(&installed), "pip-installed");
     }
 
     #[test]

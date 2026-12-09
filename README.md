@@ -67,8 +67,10 @@ card stack and settings window as one native Windows binary.
   and `t3pet-app` (the wiring).
 - Build it with `cargo run -p t3pet-app`; check it with `cargo test --workspace`,
   `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings`.
-- Native validation runs on GitHub-hosted Windows runners; see `docs/native-ci.md`. The active
-  release path is still the Electron installer.
+- Native validation runs on GitHub-hosted Windows runners; see `docs/native-ci.md`. A manual
+  workflow job can pack an isolated preview bundle (`native-preview-windows-x64`) with a launcher
+  and synthetic data, so the native build can be checked without touching the Electron pet or its
+  data; see `docs/native-preview.md`. The active release path is still the Electron installer.
 
 ## What the pet does
 

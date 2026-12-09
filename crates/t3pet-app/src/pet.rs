@@ -31,6 +31,7 @@ use t3pet_ui::sprite::LoadedSprite;
 
 use crate::Host;
 use crate::backend::{BackendIn, KeyMsg};
+use crate::preview;
 use crate::settings_window::{self, SettingsWindow};
 
 /// Forced done/error behave like the real thing for this long, then go idle.
@@ -96,6 +97,8 @@ pub(crate) fn viewport_placement(m: &MonitorInfo, viewport: RectF) -> (f32, f32,
 pub struct Pet {
     pub vs: OverlayViewState,
     pub settings: Settings,
+    /// Production, or the validated preview profile: the side-effect guards read it.
+    mode: preview::Mode,
     cards: CardStore,
     live: Option<LiveCard>,
     forced: Option<PetState>,
@@ -151,8 +154,18 @@ pub struct Pet {
     sizer: ViewportSizer,
     /// The last `Rect` asked of the overlay, so an unchanged one is not sent again.
     last_placement: Option<(f32, f32, f32, f32)>,
+    /// The origin of the window placement queued last turn. Rune applies a queued placement one turn
+    /// after the frame drawn from the same state, so the renderer subtracts this, the origin the
+    /// window really has, rather than the one just queued (#219).
+    queued_origin: (f32, f32),
+    /// The window rectangle last chosen, in work-area DIP. While the size holds, a window that still
+    /// holds the content stays put (see [`physics::viewport_window_from`]).
+    last_window: Option<RectF>,
     announced_test: bool,
     quit: bool,
+    /// A preview's last simulated command, for the tray's source line. Always `None` in
+    /// production.
+    preview_note: Option<String>,
 }
 
 impl Pet {
@@ -160,6 +173,7 @@ impl Pet {
     pub fn new(
         sprite: LoadedSprite,
         settings: Settings,
+        mode: preview::Mode,
         chosen_key: Option<String>,
         pet_name: String,
         pet_builtin: bool,
@@ -203,6 +217,7 @@ impl Pet {
         let mut pet = Self {
             vs,
             settings,
+            mode,
             cards,
             live: None,
             forced: None,
@@ -245,8 +260,11 @@ impl Pet {
             last_scale,
             sizer: ViewportSizer::default(),
             last_placement: None,
+            queued_origin: (0.0, 0.0),
+            last_window: None,
             announced_test: false,
             quit: false,
+            preview_note: None,
         };
         pet.refresh_cards();
         pet.prepare();
@@ -270,6 +288,8 @@ impl Pet {
         self.sizer = ViewportSizer::start_at(size);
         let win = physics::viewport_window(content, size, area);
         self.vs.viewport_origin = (win.x, win.y);
+        self.queued_origin = (win.x, win.y);
+        self.last_window = Some(win);
         let rect = viewport_placement(m, win);
         self.last_placement = Some(rect);
         rect
@@ -350,6 +370,11 @@ impl Pet {
         // sits still would leave the window oversized until the mouse moved.
         if let Some(due) = self.sizer.pending_shrink_at() {
             next = next.min(due.saturating_sub(now).max(1));
+        }
+        // The origin trails the window by a turn, so a window that just moved needs one more frame
+        // to draw with where it landed.
+        if self.origin_settling() {
+            next = 1;
         }
         next
     }
@@ -440,7 +465,8 @@ impl Pet {
     /// frame so a walking pet is a small window that walks rather than one that grows. The renderer
     /// lays everything out in work-area coordinates and subtracts `viewport_origin`, so that origin
     /// is set here, in the same turn, before the placement is queued: the frame Rune draws next and
-    /// the hit regions it registers both read it.
+    /// the hit regions it registers both read it. It is the origin of the placement queued the turn
+    /// before, the one the window actually has (see [`Self::step_origin`]).
     ///
     /// Only the size is smoothed ([`ViewportSizer`]): a grow is immediate, a shrink waits for the
     /// smaller size to hold, and a drag, an open menu or a swipe keeps the current size.
@@ -462,6 +488,7 @@ impl Pet {
             self.last_work = Some(m.work_area);
             self.last_scale = Some(m.scale);
             self.sizer.reset();
+            self.last_window = None;
         }
 
         let area = RectF::new(0.0, 0.0, self.vs.work.0, self.vs.work.1);
@@ -469,8 +496,13 @@ impl Pet {
         let want = (content.width, content.height);
         let hold = self.vs.sim.held || self.vs.menu.open || self.swiping;
         let size = self.sizer.step(want, now, hold);
-        let win = physics::viewport_window(content, size, area);
-        self.vs.viewport_origin = (win.x, win.y);
+        let win = physics::viewport_window_from(self.last_window, content, size, area);
+        self.last_window = Some(win);
+        Self::step_origin(
+            &mut self.vs.viewport_origin,
+            &mut self.queued_origin,
+            (win.x, win.y),
+        );
         let rect = viewport_placement(m, win);
         if !display_changed && self.last_placement == Some(rect) {
             return;
@@ -489,6 +521,22 @@ impl Pet {
             width,
             height,
         }));
+    }
+
+    /// Hands the renderer the origin the window has now, and remembers the one just queued for the
+    /// next turn. Rune applies a queued placement one turn after the frame drawn from the same
+    /// state, so drawing with the new origin straight away shows the content at its new place in a
+    /// window still at its old one: a card opening shifted the pet once (#219). Trailing by one turn
+    /// keeps the window and what it shows moving on the same frame.
+    fn step_origin(render: &mut (f32, f32), queued: &mut (f32, f32), next: (f32, f32)) {
+        *render = *queued;
+        *queued = next;
+    }
+
+    /// Whether the renderer still draws with an older origin than the window's latest placement, so
+    /// one more frame is due to catch it up even when the pet sits still.
+    fn origin_settling(&self) -> bool {
+        self.vs.viewport_origin != self.queued_origin
     }
 
     // ---- display following ------------------------------------------------------------------
@@ -766,6 +814,16 @@ impl Pet {
     fn on_command(&mut self, outcome: CommandOutcome) {
         self.vs.stop_busy = false;
         self.vs.reply.busy = false;
+        if outcome.ok && self.mode.is_preview() {
+            // The answer was simulated in the app, not sent. Record that on the tray's line, then
+            // take the normal success path so the reply bar behaves exactly as it would for real.
+            let label = match outcome.kind {
+                CommandKind::Stop => "Stop simulated",
+                CommandKind::Send => "Reply simulated",
+            };
+            self.preview_note = Some(format!("{label}: nothing left this app"));
+            self.send_tray();
+        }
         if outcome.ok {
             if outcome.kind == CommandKind::Send {
                 self.vs.reply_edit.clear();
@@ -822,7 +880,7 @@ impl Pet {
             }
             TrayCommand::Update(action) => self.on_update_action(action),
             TrayCommand::MenuOpening => {
-                self.installed = pet_model::list_pets(&pet_model::pet_roots());
+                self.installed = pet_model::list_pets(&self.mode.pet_roots());
                 self.send_tray();
             }
             TrayCommand::Quit => self.quit(),
@@ -832,6 +890,11 @@ impl Pet {
     /// The tray's updater row runs the same handler as the About pane's button. Before the
     /// settings window is attached there is nobody to run it, so the click is ignored.
     fn on_update_action(&self, action: TrayAction) {
+        if self.mode.is_preview() {
+            // The tray's updater row does not exist in a preview; refuse it even if one were
+            // drawn, so no check, download or restart can start from this path.
+            return;
+        }
         let Some(window) = &self.settings_window else {
             return;
         };
@@ -851,7 +914,15 @@ impl Pet {
     pub fn tray_state(&self) -> TrayState {
         let state = self.effective_state();
         let head = head_line(state, &self.title);
-        let source = if self.forced.is_some() {
+        let source = if self.mode.is_preview() {
+            // Named for what it is, ahead of the source line, so the owner always knows which
+            // icon they are about to quit. A simulated command replaces the tail, never hides
+            // that the data is sample data.
+            match &self.preview_note {
+                Some(note) => format!("{} {note}", preview::TRAY_SOURCE),
+                None => preview::TRAY_SOURCE.to_owned(),
+            }
+        } else if self.forced.is_some() {
             if self.test_keys_on() {
                 "Forced state (Ctrl+Alt+0 for live)".to_owned()
             } else {
@@ -886,7 +957,17 @@ impl Pet {
                     settings::accelerator_label(self.settings.test.get(command).unwrap_or("")),
                 )
             }),
-            update: self.update.tray(),
+            update: if self.mode.is_preview() {
+                // No updater row in a preview, whatever state a stray event carried in.
+                None
+            } else {
+                self.update.tray()
+            },
+            preview: if self.mode.is_preview() {
+                Some(preview::tray_label())
+            } else {
+                None
+            },
         }
     }
 
@@ -1031,7 +1112,7 @@ impl Pet {
     /// The installed folders changed (a pet was removed): rescan, tell the tray and repaint the
     /// picker from this pet's side.
     pub fn pets_changed(&mut self) {
-        self.installed = pet_model::list_pets(&pet_model::pet_roots());
+        self.installed = pet_model::list_pets(&self.mode.pet_roots());
         self.send_tray();
         self.push_settings();
     }
@@ -1083,7 +1164,7 @@ impl Pet {
     }
 
     fn choose_pet(&mut self, key: Option<String>, now: u64) {
-        let chosen = load_chosen(key.as_deref());
+        let chosen = load_chosen(key.as_deref(), &self.mode.pet_roots());
         if chosen.key == self.chosen_key && chosen.name == self.pet_name {
             self.send_tray();
             return;
@@ -1123,6 +1204,11 @@ impl Pet {
     // ---- actions ---------------------------------------------------------------------------
 
     fn open_app(&self) {
+        if self.mode.is_preview() {
+            // A preview opens no app, protocol handler or URL: it stays a closed loop.
+            eprintln!("t3-pet: {}", preview::OPEN_OFF);
+            return;
+        }
         lend_foreground(0);
         if let Err(error) = open_protocol_app(&scheme()) {
             eprintln!("t3-pet: {error}");
@@ -1130,6 +1216,10 @@ impl Pet {
     }
 
     fn open_thread(&mut self, thread: &str) -> bool {
+        if self.mode.is_preview() {
+            eprintln!("t3-pet: {}", preview::OPEN_OFF);
+            return false;
+        }
         if self.env_id.is_none() {
             self.env_id = read_environment_id();
         }
@@ -1301,6 +1391,10 @@ impl Pet {
     /// Restart to update: `windowed` starts the new exe once this app has quit and released the
     /// single-instance lock, so the new copy does not find a running pet and exit.
     pub fn restart_for_update(&mut self) {
+        if self.mode.is_preview() {
+            // Restarting is how an update installs itself; a preview never does either.
+            return;
+        }
         crate::update::request_restart();
         self.quit();
     }
@@ -1608,9 +1702,9 @@ pub struct Chosen {
     pub builtin: bool,
 }
 
-pub fn load_chosen(spec: Option<&str>) -> Chosen {
+pub fn load_chosen(spec: Option<&str>, roots: &[PathBuf]) -> Chosen {
     if let Some(spec) = spec {
-        match pet_model::resolve_pet(spec, &pet_model::pet_roots()) {
+        match pet_model::resolve_pet(spec, roots) {
             Ok(pet) => {
                 let sheet = pet.bytes.as_deref().unwrap_or_default();
                 let gaze = pet.gaze.as_ref().and_then(|g| g.bytes.as_deref());
@@ -1835,14 +1929,79 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_renderer_origin_trails_the_queued_window_by_one_turn() {
+        let displays = vec![monitor(
+            DisplayRect::new(0, 0.0, 0.0, 1920.0, 1080.0),
+            DisplayRect::new(0, 0.0, 0.0, 1920.0, 1040.0),
+            1.0,
+        )];
+        let mut pet = test_pet(displays, 0);
+        pet.vs.viewport_origin = (500.0, 300.0);
+        pet.queued_origin = (500.0, 300.0);
+        // A card opens: the window's near edge moves left. The frame drawn this turn must still
+        // use the origin the window has, or the pet would be drawn at its new place in the old
+        // window and jump sideways before the window catches up (#219).
+        Pet::step_origin(
+            &mut pet.vs.viewport_origin,
+            &mut pet.queued_origin,
+            (380.0, 300.0),
+        );
+        assert_eq!(
+            pet.vs.viewport_origin,
+            (500.0, 300.0),
+            "the window has not moved yet"
+        );
+        assert!(pet.origin_settling(), "one more frame is due to catch up");
+        // The next turn the window is where it was asked to be and the renderer follows.
+        Pet::step_origin(
+            &mut pet.vs.viewport_origin,
+            &mut pet.queued_origin,
+            (380.0, 300.0),
+        );
+        assert_eq!(pet.vs.viewport_origin, (380.0, 300.0));
+        assert!(!pet.origin_settling());
+    }
+
+    #[test]
+    fn a_settling_origin_wakes_an_idle_pet_for_one_more_frame() {
+        let displays = vec![monitor(
+            DisplayRect::new(0, 0.0, 0.0, 1920.0, 1080.0),
+            DisplayRect::new(0, 0.0, 0.0, 1920.0, 1040.0),
+            1.0,
+        )];
+        let mut pet = test_pet(displays, 0);
+        pet.vs.sim.mode = Mode::Ground;
+        pet.vs.sim.frame.resting = true;
+        pet.vs.sim.frame.wait_ms = 5_000.0;
+        pet.vs.viewport_origin = (500.0, 300.0);
+        pet.queued_origin = (500.0, 300.0);
+        assert!(pet.next_wake_ms(1_000) > 1, "a settled pet sleeps");
+        Pet::step_origin(
+            &mut pet.vs.viewport_origin,
+            &mut pet.queued_origin,
+            (380.0, 300.0),
+        );
+        assert_eq!(
+            pet.next_wake_ms(1_000),
+            1,
+            "a moved window is caught up next turn"
+        );
+    }
+
     /// A pet with no overlay, enough for the box and wake maths.
     fn test_pet(displays: Vec<MonitorInfo>, display: usize) -> Pet {
+        test_pet_in(preview::Mode::Production, displays, display)
+    }
+
+    fn test_pet_in(mode: preview::Mode, displays: Vec<MonitorInfo>, display: usize) -> Pet {
         let (backend, _rx) = std::sync::mpsc::channel();
         let (keys, _krx) = std::sync::mpsc::channel();
         let (tick, _trx) = std::sync::mpsc::sync_channel(1);
         Pet::new(
             LoadedSprite::pip(),
             Settings::default(),
+            mode,
             None,
             "Pip".to_owned(),
             true,
@@ -1939,6 +2098,72 @@ mod tests {
         vs.view = ShellView::Pill;
         vs.reduced_motion = false;
         assert!(!spinner_needs_frames(&vs), "the Rune loop drives it");
+    }
+
+    /// A profile built without touching the disk: only the fields the guards read matter.
+    fn preview_mode() -> preview::Mode {
+        let root = PathBuf::from(r"C:\Temp\t3pet-native-preview-test");
+        preview::Mode::Preview(std::sync::Arc::new(preview::Profile {
+            root: root.clone(),
+            home: root.join("home"),
+            appdata: root.join("appdata"),
+            local_appdata: root.join("localappdata"),
+            pets: root.join("pets"),
+            state_db: root.join(r"home\.t3\userdata\statev2.sqlite"),
+            environment_id_file: root.join(r"home\.t3\userdata\environment-id"),
+            pet_roots: vec![root.join("pets"), root.join(r"home\.codex\pets")],
+        }))
+    }
+
+    fn one_display() -> Vec<MonitorInfo> {
+        vec![monitor(
+            DisplayRect::new(0, 0.0, 0.0, 1920.0, 1080.0),
+            DisplayRect::new(0, 0.0, 0.0, 1920.0, 1040.0),
+            1.0,
+        )]
+    }
+
+    #[test]
+    fn a_preview_labels_its_tray_and_refuses_to_open_anything() {
+        let mut pet = test_pet_in(preview_mode(), one_display(), 0);
+        let state = pet.tray_state();
+        assert_eq!(
+            state.preview.as_deref(),
+            Some("t3-pet-preview (preview, sample data)")
+        );
+        assert!(state.source.starts_with(preview::TRAY_SOURCE));
+        assert!(
+            state.update.is_none(),
+            "a preview never offers an update row, whatever leaked in"
+        );
+
+        // Opening a thread is refused before the environment id is looked for: a preview never
+        // reads a real user-data file or hands a link to the shell.
+        assert!(!pet.open_thread("thread-1"), "a preview opens no thread");
+        assert!(!pet.open_thread(""), "not even an empty one");
+    }
+
+    #[test]
+    fn production_keeps_its_tray_line_and_adds_no_preview_row() {
+        let pet = test_pet(one_display(), 0);
+        let state = pet.tray_state();
+        assert!(state.preview.is_none());
+        assert!(!state.source.starts_with(preview::TRAY_SOURCE));
+    }
+
+    #[test]
+    fn a_simulated_command_is_never_reported_as_a_real_send() {
+        let mut pet = test_pet_in(preview_mode(), one_display(), 0);
+        pet.on_command(CommandOutcome {
+            kind: CommandKind::Send,
+            thread_id: "thread-1".to_owned(),
+            ok: true,
+            error: None,
+        });
+        let source = pet.tray_state().source;
+        assert!(source.starts_with(preview::TRAY_SOURCE), "{source}");
+        assert!(source.contains("Reply simulated"), "{source}");
+        assert!(source.contains("nothing left this app"), "{source}");
     }
 
     #[test]
