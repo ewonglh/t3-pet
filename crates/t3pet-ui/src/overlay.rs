@@ -6,7 +6,7 @@
 //! owns no state machine and no T3 access.
 
 use rune::{
-    Color, Cursor, El, ImageFilter, Key, LoopSpec, Phase, PointerPress, Shadow, TextEdit,
+    Anim, Color, Cursor, El, ImageFilter, Key, LoopSpec, Phase, PointerPress, Shadow, TextEdit,
     TextStyle, WheelEvent, col, edit_access, el, icon, row, text, text_input,
 };
 use t3pet_core::cards::{
@@ -541,8 +541,13 @@ pub fn compute_overlay_box(v: &OverlayViewState, work_w: f32, work_h: f32) -> Vi
 
 type Sink<S> = fn(&mut S, OverlayEvent);
 
+/// Places an element at a work-area position less the window's origin. The place lands at once:
+/// the position is the pet's own physics and the window's origin, and neither is a layout change to
+/// ease. Left to Rune's layout motion, a window move changed every offset by the same amount and
+/// the pet and its card glided back from where they had been, a jump and a slide on screen (#219).
 fn put(e: El, x: f32, y: f32, origin: (f32, f32)) -> El {
     e.absolute(x - origin.0, y - origin.1)
+        .frame_motion(Anim::INSTANT)
 }
 
 /// The whole overlay for this state. `edit` is the lens to the reply field's model, which the app
