@@ -154,10 +154,6 @@ pub struct Pet {
     sizer: ViewportSizer,
     /// The last `Rect` asked of the overlay, so an unchanged one is not sent again.
     last_placement: Option<(f32, f32, f32, f32)>,
-    /// The origin of the window placement queued last turn. Rune applies a queued placement one turn
-    /// after the frame drawn from the same state, so the renderer subtracts this, the origin the
-    /// window really has, rather than the one just queued (#219).
-    queued_origin: (f32, f32),
     /// The window rectangle last chosen, in work-area DIP. While the size holds, a window that still
     /// holds the content stays put (see [`physics::viewport_window_from`]).
     last_window: Option<RectF>,
@@ -260,7 +256,6 @@ impl Pet {
             last_scale,
             sizer: ViewportSizer::default(),
             last_placement: None,
-            queued_origin: (0.0, 0.0),
             last_window: None,
             announced_test: false,
             quit: false,
@@ -288,7 +283,6 @@ impl Pet {
         self.sizer = ViewportSizer::start_at(size);
         let win = physics::viewport_window(content, size, area);
         self.vs.viewport_origin = (win.x, win.y);
-        self.queued_origin = (win.x, win.y);
         self.last_window = Some(win);
         let rect = viewport_placement(m, win);
         self.last_placement = Some(rect);
@@ -370,11 +364,6 @@ impl Pet {
         // sits still would leave the window oversized until the mouse moved.
         if let Some(due) = self.sizer.pending_shrink_at() {
             next = next.min(due.saturating_sub(now).max(1));
-        }
-        // The origin trails the window by a turn, so a window that just moved needs one more frame
-        // to draw with where it landed.
-        if self.origin_settling() {
-            next = 1;
         }
         next
     }
@@ -465,8 +454,7 @@ impl Pet {
     /// frame so a walking pet is a small window that walks rather than one that grows. The renderer
     /// lays everything out in work-area coordinates and subtracts `viewport_origin`, so that origin
     /// is set here, in the same turn, before the placement is queued: the frame Rune draws next and
-    /// the hit regions it registers both read it. It is the origin of the placement queued the turn
-    /// before, the one the window actually has (see [`Self::step_origin`]).
+    /// the hit regions it registers both read it.
     ///
     /// Only the size is smoothed ([`ViewportSizer`]): a grow is immediate, a shrink waits for the
     /// smaller size to hold, and a drag, an open menu or a swipe keeps the current size.
@@ -498,11 +486,7 @@ impl Pet {
         let size = self.sizer.step(want, now, hold);
         let win = physics::viewport_window_from(self.last_window, content, size, area);
         self.last_window = Some(win);
-        Self::step_origin(
-            &mut self.vs.viewport_origin,
-            &mut self.queued_origin,
-            (win.x, win.y),
-        );
+        self.vs.viewport_origin = (win.x, win.y);
         let rect = viewport_placement(m, win);
         if !display_changed && self.last_placement == Some(rect) {
             return;
@@ -521,22 +505,6 @@ impl Pet {
             width,
             height,
         }));
-    }
-
-    /// Hands the renderer the origin the window has now, and remembers the one just queued for the
-    /// next turn. Rune applies a queued placement one turn after the frame drawn from the same
-    /// state, so drawing with the new origin straight away shows the content at its new place in a
-    /// window still at its old one: a card opening shifted the pet once (#219). Trailing by one turn
-    /// keeps the window and what it shows moving on the same frame.
-    fn step_origin(render: &mut (f32, f32), queued: &mut (f32, f32), next: (f32, f32)) {
-        *render = *queued;
-        *queued = next;
-    }
-
-    /// Whether the renderer still draws with an older origin than the window's latest placement, so
-    /// one more frame is due to catch it up even when the pet sits still.
-    fn origin_settling(&self) -> bool {
-        self.vs.viewport_origin != self.queued_origin
     }
 
     // ---- display following ------------------------------------------------------------------
@@ -1926,66 +1894,6 @@ mod tests {
         assert_eq!(
             pet.next_wake_ms(now),
             pet.vs.sim.next_wake_ms().ceil().max(1.0) as u64
-        );
-    }
-
-    #[test]
-    fn the_renderer_origin_trails_the_queued_window_by_one_turn() {
-        let displays = vec![monitor(
-            DisplayRect::new(0, 0.0, 0.0, 1920.0, 1080.0),
-            DisplayRect::new(0, 0.0, 0.0, 1920.0, 1040.0),
-            1.0,
-        )];
-        let mut pet = test_pet(displays, 0);
-        pet.vs.viewport_origin = (500.0, 300.0);
-        pet.queued_origin = (500.0, 300.0);
-        // A card opens: the window's near edge moves left. The frame drawn this turn must still
-        // use the origin the window has, or the pet would be drawn at its new place in the old
-        // window and jump sideways before the window catches up (#219).
-        Pet::step_origin(
-            &mut pet.vs.viewport_origin,
-            &mut pet.queued_origin,
-            (380.0, 300.0),
-        );
-        assert_eq!(
-            pet.vs.viewport_origin,
-            (500.0, 300.0),
-            "the window has not moved yet"
-        );
-        assert!(pet.origin_settling(), "one more frame is due to catch up");
-        // The next turn the window is where it was asked to be and the renderer follows.
-        Pet::step_origin(
-            &mut pet.vs.viewport_origin,
-            &mut pet.queued_origin,
-            (380.0, 300.0),
-        );
-        assert_eq!(pet.vs.viewport_origin, (380.0, 300.0));
-        assert!(!pet.origin_settling());
-    }
-
-    #[test]
-    fn a_settling_origin_wakes_an_idle_pet_for_one_more_frame() {
-        let displays = vec![monitor(
-            DisplayRect::new(0, 0.0, 0.0, 1920.0, 1080.0),
-            DisplayRect::new(0, 0.0, 0.0, 1920.0, 1040.0),
-            1.0,
-        )];
-        let mut pet = test_pet(displays, 0);
-        pet.vs.sim.mode = Mode::Ground;
-        pet.vs.sim.frame.resting = true;
-        pet.vs.sim.frame.wait_ms = 5_000.0;
-        pet.vs.viewport_origin = (500.0, 300.0);
-        pet.queued_origin = (500.0, 300.0);
-        assert!(pet.next_wake_ms(1_000) > 1, "a settled pet sleeps");
-        Pet::step_origin(
-            &mut pet.vs.viewport_origin,
-            &mut pet.queued_origin,
-            (380.0, 300.0),
-        );
-        assert_eq!(
-            pet.next_wake_ms(1_000),
-            1,
-            "a moved window is caught up next turn"
         );
     }
 
