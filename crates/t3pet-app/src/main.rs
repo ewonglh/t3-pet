@@ -61,6 +61,12 @@ use live_service::LiveService;
 use pet::{Pet, apply_fps, load_chosen};
 use settings_window::{PIP_SHEET, SettingsWindow};
 
+/// The sans and mono families both windows draw in, as `AppSpec::families` takes them. The Electron
+/// app's `--font-sans` resolves to Segoe UI on Windows, so the native app asks for it first and
+/// falls back to Rune's own Inter when it is not installed (#221). Segoe UI is a system font and is
+/// not bundled.
+const UI_FONTS: (&str, &str) = ("\"Segoe UI\", Inter", "ui-monospace");
+
 /// The windowless app's state: only what the global-key handlers need.
 pub struct Host {
     pub overlay: Option<OverlayHandle<Pet>>,
@@ -408,12 +414,10 @@ fn run_windowed(mode: preview::Mode) {
     let (first_x, first_y, first_width, first_height) = pet.initial_placement(&displays[display]);
 
     let app_name = mode.app_name();
-    let mut app = App::new(AppSpec::<Host>::new(
-        app_name,
-        (1.0, 1.0),
-        empty_host,
-        host_view,
-    ));
+    let mut app = App::new(AppSpec {
+        families: UI_FONTS,
+        ..AppSpec::<Host>::new(app_name, (1.0, 1.0), empty_host, host_view)
+    });
     let monitor_id = displays[display].id;
     let overlay = app.overlay(
         OverlaySpec::new(app_name, (first_width, first_height), pet_view).options(OverlayOptions {
@@ -436,6 +440,7 @@ fn run_windowed(mode: preview::Mode) {
     // The settings window is a second window of the same app, hidden until the gear, the menu or
     // the tray opens it. Closing it hides it; the pet keeps running.
     let mut settings_app = App::new(AppSpec {
+        families: UI_FONTS,
         on_key: Some(settings_window::on_key),
         ..AppSpec::new(
             mode.settings_name(),
