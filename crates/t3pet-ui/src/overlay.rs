@@ -510,11 +510,13 @@ pub fn compute_overlay_box(v: &OverlayViewState, work_w: f32, work_h: f32) -> Vi
     if v.shadow_fade > 0.0 {
         rects.push(v.shadow_rect());
     }
-    if v.view == ShellView::None {
-        if v.rest_dot.is_some() {
-            rects.push(v.dot_rect());
-        }
-    } else {
+    // The room for the rest dot stays while the pill or the deck is up and the dot is hidden. The
+    // window's top follows this box, so dropping it on hover moved the window down 16 points and
+    // back up on leave, and the pet showed a frame out of step with it each time (#228).
+    if v.rest_dot.is_some() {
+        rects.push(v.dot_rect());
+    }
+    if v.view != ShellView::None {
         let layout = v.layout();
         rects.push(layout.pill_rect());
         if v.view == ShellView::Deck {
@@ -1907,6 +1909,20 @@ mod tests {
         let menu = demo_state("context-menu");
         assert!(menu.menu.open);
         assert!(!menu.menu.rows.is_empty());
+    }
+
+    #[test]
+    fn the_box_keeps_the_rest_dot_room_while_the_pill_is_up() {
+        let mut state = demo_state("idle");
+        assert!(state.rest_dot.is_some());
+        assert_eq!(state.view, ShellView::None);
+        let idle = compute_overlay_box(&state, state.work.0, state.work.1);
+        state.view = ShellView::Pill;
+        let hovered = compute_overlay_box(&state, state.work.0, state.work.1);
+        assert_eq!(
+            idle.y, hovered.y,
+            "the window's top must not move when the pill appears (#228)"
+        );
     }
 
     #[test]
