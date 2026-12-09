@@ -54,12 +54,12 @@ pub fn tray_label() -> String {
 pub const EXIT_INVALID_PROFILE: i32 = 3;
 
 // What the UI says where a production action is unavailable in preview. Each names the limit, so
-// a reader is never left guessing whether something was sent.
+// a reader is never left guessing whether something was sent. There is no catalogue notice any
+// more: a preview lists and installs the sample pets it carries (#222).
 pub const UPDATES_OFF: &str = "Preview mode never checks for or installs updates.";
 pub const PAIRING_OFF: &str = "Preview mode: sample data, so pairing and live commands are off.";
 pub const CONNECTION_SAMPLE: &str =
     "Preview: sample status from a synthetic database. Nothing is paired.";
-pub const CATALOGUE_OFF: &str = "Preview mode: the Petdex catalogue and pet downloads are off.";
 pub const LOGIN_ITEM_OFF: &str = "Preview mode does not change startup apps.";
 pub const OPEN_OFF: &str = "Preview mode does not open links or T3 Code.";
 pub const REMOVE_OUTSIDE_OFF: &str = "Preview mode only removes pets from its own fixture folder.";
@@ -482,9 +482,89 @@ fn plain(path: &Path) -> PathBuf {
     }
 }
 
+/// The folder every sample asset path lives under, in the catalogue entry and in the URL
+/// [`sample_fetch`] answers. Nothing under it is on Petdex.
+const SAMPLE_DIR: &str = "preview-samples";
+/// Pip's manifest, compiled in like its sheet: a sample pet is Pip's art under another name.
+const SAMPLE_MANIFEST: &[u8] = include_bytes!("../../../assets/pets/pip/pet.json");
+
+/// A sample's asset path: absolute, so [`t3pet_petdex::catalogue::asset_url`] accepts it, and
+/// formed only from characters that function allows.
+fn sample_path(slug: &str, file: &str) -> String {
+    format!("/{SAMPLE_DIR}/{slug}/{file}")
+}
+
+/// The invented catalogue the preview's Browse tab draws: three pets, each wearing Pip's own art
+/// and installed from bytes already inside the exe. Install and remove can be tried with no
+/// download, and nothing outside the preview root changes (#222).
+pub fn sample_catalogue() -> Vec<t3pet_petdex::catalogue::CataloguePet> {
+    let sample = |slug: &str, name: &str, kind: &str| t3pet_petdex::catalogue::CataloguePet {
+        slug: slug.to_owned(),
+        name: name.to_owned(),
+        kind: kind.to_owned(),
+        by: "Preview samples".to_owned(),
+        sheet: sample_path(slug, "spritesheet.png"),
+        json: sample_path(slug, "pet.json"),
+    };
+    vec![
+        sample("sample-boba", "Boba", "character"),
+        sample("sample-mochi", "Mochi", "creature"),
+        sample("sample-kumo", "Kumo", "object"),
+    ]
+}
+
+/// The `fetch` closure for [`t3pet_petdex::catalogue::install_with`]: serves a sample's manifest,
+/// or Pip's sheet, from bytes this build carries, and refuses every other URL. It never opens a
+/// socket or reads a file, so a preview install is offline by construction (#222).
+pub fn sample_fetch(url: &str, cap: usize) -> Result<Vec<u8>, String> {
+    // The sample folder on the asset host, and nothing else: a URL is matched, never opened, so
+    // no other host is trusted and no redirect is followed.
+    let host = t3pet_petdex::catalogue::ASSETS_HOST;
+    let prefix = format!("https://{host}/{SAMPLE_DIR}/");
+    let rest = url
+        .strip_prefix(prefix.as_str())
+        .ok_or("not a preview sample")?;
+    let (slug, file) = rest.split_once('/').ok_or("not a preview sample")?;
+    let pet = sample_catalogue()
+        .into_iter()
+        .find(|pet| pet.slug == slug)
+        .ok_or("not a preview sample")?;
+    let bytes = match file {
+        "pet.json" => sample_manifest(&pet)?,
+        "spritesheet.png" => crate::settings_window::PIP_SHEET.to_vec(),
+        _ => return Err("not a preview sample".to_owned()),
+    };
+    if bytes.len() > cap {
+        return Err("too large".to_owned());
+    }
+    Ok(bytes)
+}
+
+/// Pip's manifest with this sample's own `id` and `displayName`, and without its gaze sheet, which
+/// a sample install does not carry. JSON bytes, ready for [`sample_fetch`].
+fn sample_manifest(pet: &t3pet_petdex::catalogue::CataloguePet) -> Result<Vec<u8>, String> {
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(SAMPLE_MANIFEST).map_err(|error| error.to_string())?;
+    let Some(fields) = manifest.as_object_mut() else {
+        return Err("the sample manifest is not an object".to_owned());
+    };
+    fields.insert("id".to_owned(), pet.slug.clone().into());
+    fields.insert("displayName".to_owned(), pet.name.clone().into());
+    // A sample install writes two files only, so a gaze path would fail the loader's check.
+    let _ = fields.remove("gazePath");
+    serde_json::to_vec_pretty(&manifest).map_err(|error| error.to_string())
+}
+
+/// Pip's first frame as a thumbnail, so a sample pet's Browse row and tile draw the art the
+/// install will carry, with no download (#222).
+pub fn sample_thumbnail() -> Result<t3pet_petdex::thumbnails::Thumbnail, String> {
+    t3pet_petdex::thumbnails::decode_thumbnail(crate::settings_window::PIP_SHEET)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use t3pet_petdex::catalogue;
 
     const ROOT: &str = r"C:\Temp\t3pet-native-preview-abc123";
 
@@ -843,5 +923,114 @@ mod tests {
         assert!(detect(&facts, &RealFs).is_err());
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sample_slugs_and_asset_paths_stay_safe() {
+        let pets = sample_catalogue();
+        let slugs: Vec<&str> = pets.iter().map(|pet| pet.slug.as_str()).collect();
+        assert_eq!(slugs, ["sample-boba", "sample-mochi", "sample-kumo"]);
+        assert_eq!(
+            pets.iter().map(|pet| pet.name.as_str()).collect::<Vec<_>>(),
+            ["Boba", "Mochi", "Kumo"]
+        );
+        assert_eq!(
+            pets.iter().map(|pet| pet.kind.as_str()).collect::<Vec<_>>(),
+            ["character", "creature", "object"]
+        );
+        for pet in &pets {
+            assert_eq!(catalogue::safe_slug(&pet.slug), Some(pet.slug.as_str()));
+            let json = catalogue::asset_url(&pet.json).expect("a usable pet.json url");
+            let sheet = catalogue::asset_url(&pet.sheet).expect("a usable sheet url");
+            assert!(json.starts_with("https://assets.petdex.dev/preview-samples/"));
+            assert!(json.ends_with(&format!("/{}/pet.json", pet.slug)));
+            assert!(sheet.ends_with(&format!("/{}/spritesheet.png", pet.slug)));
+            assert_eq!(pet.by, "Preview samples");
+        }
+    }
+
+    #[test]
+    fn sample_fetch_serves_each_manifest_with_its_own_name() {
+        for pet in sample_catalogue() {
+            let url = catalogue::asset_url(&pet.json).expect("a usable pet.json url");
+            let bytes = sample_fetch(&url, catalogue::JSON_MAX).expect("the sample manifest");
+            let manifest: serde_json::Value =
+                serde_json::from_slice(&bytes).expect("the sample manifest is JSON");
+            assert_eq!(manifest["id"], pet.slug.as_str());
+            assert_eq!(manifest["displayName"], pet.name.as_str());
+            assert_eq!(manifest["spritesheetPath"], "spritesheet.png");
+            assert!(
+                manifest.get("gazePath").is_none(),
+                "a sample install carries no gaze sheet"
+            );
+        }
+    }
+
+    #[test]
+    fn sample_fetch_serves_the_sheet_and_refuses_anything_else() {
+        let pets = sample_catalogue();
+        let pet = &pets[0];
+        let sheet_url = catalogue::asset_url(&pet.sheet).expect("a usable sheet url");
+        let bytes = sample_fetch(&sheet_url, catalogue::SHEET_MAX).expect("the sample sheet");
+        assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+        assert_eq!(bytes, crate::settings_window::PIP_SHEET.to_vec());
+
+        // The cap is honoured, and every address outside the sample folder is refused.
+        assert_eq!(
+            sample_fetch(&sheet_url, 4),
+            Err("too large".to_owned()),
+            "the sample sheet is larger than the cap"
+        );
+        for url in [
+            "https://assets.petdex.dev/pets/boba/pet.json",
+            "https://assets.petdex.dev/preview-samples/unknown/pet.json",
+            "https://assets.petdex.dev/preview-samples/sample-boba/gaze.png",
+            "https://elsewhere.example/preview-samples/sample-boba/pet.json",
+            "not a url",
+        ] {
+            assert_eq!(
+                sample_fetch(url, catalogue::SHEET_MAX),
+                Err("not a preview sample".to_owned()),
+                "{url} is not a sample"
+            );
+        }
+    }
+
+    #[test]
+    fn sample_thumbnail_is_pips_first_frame() {
+        let thumb = sample_thumbnail().expect("Pip's sheet is a build asset and must decode");
+        assert_eq!(thumb.width, t3pet_petdex::thumbnails::THUMB);
+        assert_eq!(thumb.height, t3pet_petdex::thumbnails::THUMB);
+        assert_eq!(
+            thumb.rgba.len(),
+            (thumb.width * thumb.height * 4) as usize,
+            "a square RGBA frame"
+        );
+        assert!(
+            thumb.rgba.chunks_exact(4).any(|px| px[3] != 0),
+            "it is painted"
+        );
+    }
+
+    #[test]
+    fn a_sample_installs_end_to_end_from_its_own_bytes() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "t3pet-preview-samples-{}-{nanos}",
+            std::process::id()
+        ));
+        let pet = sample_catalogue().remove(0);
+        let installed =
+            catalogue::install_with(&pet, &dir, sample_fetch).expect("a sample install");
+        assert_eq!(installed.key, "sample-boba");
+        assert_eq!(installed.name, "Boba");
+        assert!(dir.join("sample-boba").join("pet.json").is_file());
+        assert!(dir.join("sample-boba").join("spritesheet.png").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
