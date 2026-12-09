@@ -878,10 +878,22 @@ fn deck_card<S: 'static>(
     .origin(0.5, if below { 0.0 } else { 1.0 })
     .opacity(1.0 - depth as f32 * STACK_STEP_FADE);
 
+    // Every card carries one keyed content wrapper, at every depth, so stepping the deck keeps it
+    // and swaps only what is inside it. `instant_changes` on the wrapper lands the children it
+    // gains or loses at once: a card dropping behind gives up its text in the same frame, and the
+    // card that becomes front shows its own whole, instead of the two fading through each other.
+    // As in the Electron stack (`design/pet.css`), a back card is glass only. The wrapper takes
+    // the flag rather than the card, which would snap the stack's own gliding transform too.
+    let content = el()
+        .key(format!("card-{}-content", card.id()))
+        .size(CARD_WIDTH, CARD_HEIGHT)
+        .instant_changes();
+
     if depth > 0 {
         // A peeking card shows only its glass edge; pressing it brings it to the front.
         return wheel_step(
             glass_surface(card_el, t, RADIUS_CARD, false)
+                .child(content)
                 .hit()
                 .on_press_tx::<S>(move |state, _| on(state, OverlayEvent::BringCardToFront(index)))
                 .on_hover_change::<S>(move |state, inside, _| {
@@ -941,7 +953,7 @@ fn deck_card<S: 'static>(
             .on_hover_change::<S>(move |state, inside, _| {
                 on(state, OverlayEvent::ShellHover(inside))
             })
-            .child(card_body(v, card, t, on)),
+            .child(content.child(card_body(v, card, t, on))),
         on,
     )
 }
