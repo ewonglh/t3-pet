@@ -1376,17 +1376,28 @@ fn chips<S: 'static>(
             .hit()
             .role("button")
             .label(label.to_owned());
-        let surface = if active {
-            surface.child(
-                el().absolute(0.0, 0.0)
+        // The wash is always the first child and only its colour changes. Adding and removing it
+        // moved the icon from the second child slot to the first, and Rune matched the icon with
+        // the wash that used to be there, so the icon grew from the wash's size and shrank back
+        // each time the keys came on or went off (#224).
+        let wash = if active {
+            t.pill_hover
+        } else {
+            t.pill_hover.alpha(0.0)
+        };
+        surface
+            .child(
+                el().key(format!("chip-wash-{label}"))
+                    .absolute(0.0, 0.0)
                     .size(ROUND_BTN, ROUND_BTN)
                     .radius(RADIUS_PILL)
-                    .fill(t.pill_hover),
+                    .fill(wash),
             )
-        } else {
-            surface
-        };
-        surface.child(icon(glyph, 12.0).color(t.foreground))
+            .child(
+                icon(glyph, 12.0)
+                    .key(format!("chip-icon-{label}"))
+                    .color(t.foreground),
+            )
     };
     put(col(), rect.x, rect.y, v.viewport_origin)
         .size(rect.width, rect.height)
