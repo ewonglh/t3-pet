@@ -494,9 +494,10 @@ impl SettingsWindow {
     /// keeps a day's copy, so opening the tab twice in a row costs nothing.
     fn ensure_catalogue(&mut self, force: bool) {
         if self.mode.is_preview() {
-            // The catalogue is a network fetch; a preview lists nothing and says why.
+            // A preview lists the sample pets it carries, so Browse works with no network (#222).
             self.ui.browse.loading = false;
-            self.ui.browse.error = Some(preview::CATALOGUE_OFF.to_owned());
+            self.ui.browse.error = None;
+            self.ui.browse.set_pets(preview::sample_catalogue());
             return;
         }
         if self.ui.browse.loading {
@@ -539,11 +540,8 @@ impl SettingsWindow {
     }
 
     /// Downloads one pet off the UI thread, then rescans the folders so the new tile appears.
+    /// A preview installs from the sample bytes it carries instead of the network (#222).
     fn install(&mut self, slug: &str) {
-        if self.mode.is_preview() {
-            self.ui.browse.error = Some(preview::CATALOGUE_OFF.to_owned());
-            return;
-        }
         if self.ui.browse.installing.is_some() {
             return;
         }
@@ -557,9 +555,14 @@ impl SettingsWindow {
         self.ui.browse.installing = Some(slug.to_owned());
         self.ui.browse.error = None;
         self.ui.browse.notice = None;
+        let sample = self.mode.is_preview();
         let me = self.me.clone();
         let spawned = rune::task::spawn("t3pet install pet", move || {
-            let result = petdex::install(&pet, &pets_dir);
+            let result = if sample {
+                petdex::install_with(&pet, &pets_dir, preview::sample_fetch)
+            } else {
+                petdex::install(&pet, &pets_dir)
+            };
             me.update(move |window, _| window.finish_install(result));
         });
         if spawned.is_err() {
@@ -587,7 +590,21 @@ impl SettingsWindow {
     /// session, so a broken sheet is not retried on every scroll.
     fn thumbs_visible(&mut self, slugs: &[String]) {
         if self.mode.is_preview() {
-            // Thumbnails are downloaded from Petdex; with no catalogue there is nothing to fetch.
+            // A preview decodes its one sample thumbnail; there is no network and no queue (#222).
+            let fresh: Vec<&String> = slugs
+                .iter()
+                .filter(|slug| !self.ui.browse.thumbs.contains_key(*slug))
+                .collect();
+            if fresh.is_empty() {
+                return;
+            }
+            let Ok(thumb) = preview::sample_thumbnail() else {
+                return;
+            };
+            for slug in fresh {
+                let pixels = Pixels::from_rgba(thumb.width, thumb.height, thumb.rgba.clone());
+                self.ui.browse.thumbs.insert(slug.clone(), pixels);
+            }
             return;
         }
         for slug in slugs {
