@@ -45,12 +45,26 @@ const KEYCAP: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0).mono();
 /// Slider track width, in points (`input[type=range]` is 200px in the mockup; the controls column
 /// here also holds the value and reset button).
 const TRACK: f32 = 168.0;
-const TILE_W: f32 = 168.0;
-const TILE_H: f32 = 128.0;
+/// The Installed picker's tiles: the Electron app's compact pet tile (#220), a small rounded card
+/// with the thumbnail above one line naming the pet.
+const PET_TILE_W: f32 = 104.0;
+const PET_TILE_H: f32 = 108.0;
+const PET_TILE_GAP: f32 = 8.0;
+/// The cross that removes a pet: 22x22 in the tile's top-right corner, 4pt from the edges.
+const PET_REMOVE_BTN: f32 = 22.0;
+const PET_REMOVE_INSET: f32 = 4.0;
 /// The map key for Pip's preview: the built-in pet has no folder name.
 pub const PIP_THUMB_KEY: &str = ":pip";
-/// The pet preview drawn in a tile. A 128px thumbnail, kept under one frame's height.
-const PET_THUMB: f32 = 44.0;
+/// The pet preview drawn in a tile, kept under one frame's height.
+const PET_THUMB: f32 = 56.0;
+/// The tile's source marks: Petdex's own colours at 12pt, and OpenAI's Blossom drawn larger because
+/// its art carries clear space of its own (`src/settings/settings.css`).
+const PET_MARK: f32 = 12.0;
+const PET_MARK_CODEX: f32 = 22.0;
+/// How wide a name may get before it ends in an ellipsis: the tile inside its 8pt padding, less the
+/// mark's footprint and the gap before the name, so a long name never widens its tile. Both marks
+/// occupy `PET_MARK`: the Blossom's extra width is cancelled by its negative margins.
+const PET_NAME_W: f32 = PET_TILE_W - 16.0 - PET_MARK - 4.0;
 /// One row in the Browse list, tall enough for a thumbnail.
 const BROWSE_ROW_H: f32 = 48.0;
 /// The Browse row thumbnail.
@@ -1508,7 +1522,7 @@ fn pets<S: 'static>(
         return section(t, Pane::Pets.label(), rows);
     }
 
-    let picker = pet_picker(s, on);
+    let picker = pet_picker(s, width, on);
     let follow_enabled = s.settings.gravity;
     let follow_on = s.settings.follow;
     let mut follow = switch(
@@ -2156,16 +2170,17 @@ fn display_label(mode: DisplayMode) -> &'static str {
     }
 }
 
-fn pet_picker<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
+fn pet_picker<S: 'static>(s: &SettingsUi, width: f32, on: Sink<S>) -> El {
     let t = &s.theme;
     let info = row_info(ROW_CHOOSE_PET);
     let hint = info.map_or("", |row| row.hint);
-    let mut grid = col().w_full().padding(12.0).gap(8.0);
-    let mut line = row().w_full().gap(8.0).items_start();
+    let columns = pet_columns(width);
+    let mut grid = col().w_full().padding(12.0).gap(PET_TILE_GAP);
+    let mut line = row().w_full().gap(PET_TILE_GAP).items_start();
     for (i, pet) in s.pets.iter().enumerate() {
-        if i > 0 && i % 3 == 0 {
+        if i > 0 && i % columns == 0 {
             grid = grid.child(line);
-            line = row().w_full().gap(8.0).items_start();
+            line = row().w_full().gap(PET_TILE_GAP).items_start();
         }
         line = line.child(pet_tile(
             t,
@@ -2214,6 +2229,15 @@ fn tile_name(pet: &PetTile) -> &str {
     }
 }
 
+/// How many compact tiles a row holds: as many 104pt tiles and 8pt gaps as the picker's inner
+/// width fits, never fewer than one.
+fn pet_columns(window_width: f32) -> usize {
+    // The window less the sidebar and the panes' 24pt padding, then the picker grid's own 12pt.
+    let available = (window_width - SETTINGS_SIDEBAR - 48.0 - 24.0).max(0.0);
+    let fit = ((available + PET_TILE_GAP) / (PET_TILE_W + PET_TILE_GAP)).floor();
+    (fit as usize).max(1)
+}
+
 fn pet_tile<S: 'static>(
     t: &ThemeTokens,
     pet: &PetTile,
@@ -2224,7 +2248,12 @@ fn pet_tile<S: 'static>(
     let selected = pet.key.as_deref() == chosen;
     let key = pet.key.clone();
     let name = tile_name(pet);
-    let label = format!("Use {}", pet.name);
+    // Where it comes from is said in words for a screen reader, since the mark is decorative.
+    let label = if pet.source == PetSource::BuiltIn {
+        format!("Use {}", pet.name)
+    } else {
+        format!("Use {}, {}", pet.name, pet.source.label())
+    };
     let art = match thumb {
         // Decorative: the tile's label already names the pet.
         Some(pixels) => el()
@@ -2245,9 +2274,9 @@ fn pet_tile<S: 'static>(
     };
     let mut tile = col()
         .key(format!("settings-pet-{name}"))
-        .w(TILE_W)
-        .h(TILE_H)
-        .padding(10.0)
+        .w(PET_TILE_W)
+        .h(PET_TILE_H)
+        .padding(8.0)
         .gap(4.0)
         .radius(8.0)
         .role("button")
@@ -2260,51 +2289,63 @@ fn pet_tile<S: 'static>(
             .border(1.0, t.border)
             .hover_fill(t.control_surface_hover)
     };
-    let mut bottom = row().w_full().gap(6.0).center_y().child(
-        text(if selected { "In use" } else { "Use" })
-            .font(SMALL)
-            .color(if selected {
-                t.primary
-            } else {
-                t.muted_foreground
-            }),
-    );
-    if selected {
-        bottom = bottom.child(icon(&icons::CHECK, 13.0).color(t.primary));
+    let mut line = row().w_full().gap(4.0).justify_center().center_y();
+    match pet.source {
+        PetSource::BuiltIn => {}
+        // Petdex's mark carries its own colours, so it is drawn as provided.
+        PetSource::Petdex => {
+            line = line.child(icon(&icons::PETDEX_MARK, PET_MARK));
+        }
+        // OpenAI's Blossom carries about half its box as clear space, so it is drawn larger and
+        // pulled back in with negative margins, filled with the tile's text colour.
+        PetSource::Codex => {
+            line = line.child(
+                icon(&icons::OPENAI_BLOSSOM, PET_MARK_CODEX).mx(-5.0).my(-5.0).color(t.foreground),
+            );
+        }
     }
-    bottom = bottom.child(el().grow(1.0));
+    line = line.child(
+        text(pet.name.clone())
+            .font(LABEL)
+            .color(t.foreground)
+            .min_w(0.0)
+            .max_w(PET_NAME_W)
+            .truncate(),
+    );
+    let tile = tile
+        .on_press_tx::<S>(move |state, _| {
+            on(state, SettingsEvent::PickPet(key.clone()));
+        })
+        .child(row().w_full().justify_center().child(art))
+        // The thumbnail sits at the top and the name at the bottom of the tile, as the Electron
+        // tile did, with the leftover height between them.
+        .child(el().grow(1.0))
+        .child(line);
+    // The tile is a radio button, so it may hold no button of its own: the cross is its sibling,
+    // under a wrapper that positions it in the tile's top-right corner (#164, #220).
+    let mut item = col()
+        .w(PET_TILE_W)
+        .h(PET_TILE_H)
+        .child(tile);
     if pet.removable() {
         let remove = pet.key.clone().unwrap_or_default();
-        bottom = bottom.child(
-            text("Remove")
-                .font(SMALL)
-                .color(t.error_foreground)
-                .px(4.0)
-                .py(2.0)
-                .radius(4.0)
+        item = item.child(
+            el().key(format!("settings-pet-remove-{name}"))
+                .absolute(PET_TILE_W - PET_REMOVE_BTN - PET_REMOVE_INSET, PET_REMOVE_INSET)
+                .size(PET_REMOVE_BTN, PET_REMOVE_BTN)
+                .radius(6.0)
+                .center()
+                .role("button")
+                .label(format!("Remove {}", pet.name))
                 .hover_fill(t.control_surface_hover)
                 .on_press_tx::<S>(move |state, tx| {
                     on(state, SettingsEvent::RequestRemove(remove.clone()));
                     tx.instant();
-                }),
+                })
+                .child(icon(&icons::X, 13.0).color(t.muted_foreground)),
         );
     }
-    tile.on_press_tx::<S>(move |state, _| {
-        on(state, SettingsEvent::PickPet(key.clone()));
-    })
-    .child(row().w_full().center().child(art))
-    .child(
-        text(pet.name.clone())
-            .font(LABEL)
-            .color(t.foreground)
-            .truncate(),
-    )
-    .child(
-        text(pet.source.label())
-            .font(SMALL)
-            .color(t.muted_foreground),
-    )
-    .child(bottom)
+    item
 }
 
 fn size_slider<S: 'static>(s: &SettingsUi, on: Sink<S>) -> El {
@@ -4048,5 +4089,30 @@ mod tests {
         assert!(PetSource::Petdex.removable());
         assert!(PetSource::Codex.removable());
         assert!(!PetSource::BuiltIn.removable());
+
+        // The cross is a sibling of each removable tile, never a child of it, so a press on the
+        // cross cannot also choose the pet (#220).
+        let ui = demo_state("settings-pets", ResolvedTheme::Dark);
+        let mut rt = Runtime::new(Demo { ui }, demo_view, SETTINGS_SIZE, Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("settings-pet-remove-pip").is_none());
+        assert!(rt.find("settings-pet-remove-boba").is_some());
+        assert!(rt.find("settings-pet-remove-kumo").is_some());
+        let labels: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|info| info.label)
+            .collect();
+        assert!(labels.contains(&"Use Pip".to_owned()));
+        assert!(labels.contains(&"Use Boba, Petdex".to_owned()));
+        assert!(labels.contains(&"Use Kumo, Codex".to_owned()));
+        assert!(labels.contains(&"Remove Boba".to_owned()));
+    }
+
+    #[test]
+    fn the_pet_picker_fits_more_tiles_as_the_window_widens() {
+        assert_eq!(pet_columns(400.0), 1);
+        assert_eq!(pet_columns(860.0), 4);
+        assert_eq!(pet_columns(1920.0), 14);
     }
 }
