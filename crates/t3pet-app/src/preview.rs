@@ -1007,7 +1007,7 @@ mod tests {
             "a square RGBA frame"
         );
         assert!(
-            thumb.rgba.chunks_exact(4).any(|px| px[3] != 0),
+            thumb.rgba.iter().skip(3).step_by(4).any(|alpha| *alpha != 0),
             "it is painted"
         );
     }
