@@ -290,7 +290,11 @@ pub fn install(pet: &CataloguePet, pets_dir: &Path) -> Result<InstalledPet, Stri
 
 /// [`install`] with the fetch passed in, so a native preview can install sample pets from bytes it
 /// carries, with no network (#222). `fetch` gets the full URL and the size cap.
-pub fn install_with<F>(pet: &CataloguePet, pets_dir: &Path, fetch: F) -> Result<InstalledPet, String>
+pub fn install_with<F>(
+    pet: &CataloguePet,
+    pets_dir: &Path,
+    fetch: F,
+) -> Result<InstalledPet, String>
 where
     F: Fn(&str, usize) -> Result<Vec<u8>, String>,
 {
