@@ -1916,6 +1916,17 @@ mod tests {
         let mut state = demo_state("idle");
         assert!(state.rest_dot.is_some());
         assert_eq!(state.view, ShellView::None);
+        // A pet with room below it, so the pill sits under it, as on a pet standing on the floor
+        // with the pill below (#228).
+        let mut raised = false;
+        for alt in [100.0, 200.0, 300.0, 400.0, 500.0] {
+            state.sim.alt = alt;
+            if state.layout().placement.side == Side::Below {
+                raised = true;
+                break;
+            }
+        }
+        assert!(raised, "no height puts the pill below the pet");
         let idle = compute_overlay_box(&state, state.work.0, state.work.1);
         state.view = ShellView::Pill;
         let hovered = compute_overlay_box(&state, state.work.0, state.work.1);
