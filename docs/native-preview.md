@@ -44,7 +44,9 @@ place after the app quits, so it can be inspected or reused.
 
 The Rust side of this contract lives in crates/t3pet-app/src/preview.rs. It validates the marker and
 refuses an invalid profile before it reads app data, uses a separate instance lock and window title,
-and turns off updates, autostart, external links, pairing, live network and catalogue installs.
+and turns off updates, autostart, external links, pairing and the live network. The Petdex
+catalogue is replaced by three invented sample pets, installed from bytes inside the exe into the
+preview's own pets folder, so install and remove can be tried with no download (#222).
 Reply commands are simulated locally. These are application guards, not an OS sandbox.
 
 ## Prepare the profile (no native app started)
@@ -110,7 +112,12 @@ as in the app, so set it last and watch straight away; the others stay put.
 4. **Snooze → Woke → acknowledge.** Set `sleeping` and confirm the thread is hidden. Set `woken`
    and confirm its card returns with the "Woke" chip. Visit or dismiss the card and confirm the
    chip clears. This is the sequence the seeded `sleeping`/`woken`/`seen` states reproduce.
-5. **Quit from the preview's own tray menu.** Confirm it exits cleanly and the profile folder is
+5. **Install and remove a pet.** In Settings > Pets, open Browse. Three sample pets (Boba, Mochi,
+   Kumo, each wearing Pip's art) are listed. Install one: the button shows progress, a notice says
+   it was installed, and a tile for it appears under Installed. Remove it from the small x on its
+   tile: a confirmation dialog appears, and confirming removes the tile and its folder under the
+   profile's `pets` folder. Nothing is downloaded and nothing outside the profile changes.
+6. **Quit from the preview's own tray menu.** Confirm it exits cleanly and the profile folder is
    still there afterwards, with nothing else having stopped.
 
 Note what you saw for each step. A failure is useful evidence for the migration either way.
