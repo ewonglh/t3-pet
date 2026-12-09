@@ -2300,7 +2300,10 @@ fn pet_tile<S: 'static>(
         // pulled back in with negative margins, filled with the tile's text colour.
         PetSource::Codex => {
             line = line.child(
-                icon(&icons::OPENAI_BLOSSOM, PET_MARK_CODEX).mx(-5.0).my(-5.0).color(t.foreground),
+                icon(&icons::OPENAI_BLOSSOM, PET_MARK_CODEX)
+                    .mx(-5.0)
+                    .my(-5.0)
+                    .color(t.foreground),
             );
         }
     }
@@ -2323,15 +2326,15 @@ fn pet_tile<S: 'static>(
         .child(line);
     // The tile is a radio button, so it may hold no button of its own: the cross is its sibling,
     // under a wrapper that positions it in the tile's top-right corner (#164, #220).
-    let mut item = col()
-        .w(PET_TILE_W)
-        .h(PET_TILE_H)
-        .child(tile);
+    let mut item = col().w(PET_TILE_W).h(PET_TILE_H).child(tile);
     if pet.removable() {
         let remove = pet.key.clone().unwrap_or_default();
         item = item.child(
             el().key(format!("settings-pet-remove-{name}"))
-                .absolute(PET_TILE_W - PET_REMOVE_BTN - PET_REMOVE_INSET, PET_REMOVE_INSET)
+                .absolute(
+                    PET_TILE_W - PET_REMOVE_BTN - PET_REMOVE_INSET,
+                    PET_REMOVE_INSET,
+                )
                 .size(PET_REMOVE_BTN, PET_REMOVE_BTN)
                 .radius(6.0)
                 .center()
