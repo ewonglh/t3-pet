@@ -1261,10 +1261,35 @@ fn card_button(t: &ThemeTokens, label: &str) -> El {
     card_action_sized(t, label, CARD_ACTION_BTN)
 }
 
-/// The card's Reply and Message button: T3 Code's blue (`primary`) with a white arrow. Only the
-/// buttons inside a card are coloured; the pill, the chips and the follow-up bar keep theirs (#233).
+/// The card's Reply and Message button: T3 Code's blue button. A `primary` fill and edge, a faint
+/// blue shadow and a 1px white highlight along the top inside, which is what gives T3's blue
+/// buttons their definition. Under the pointer it turns a little darker, not translucent.
+/// Only the buttons inside a card are coloured; the pill, the chips and the follow-up bar keep
+/// theirs (#233).
 fn card_reply_button(t: &ThemeTokens, label: &str) -> El {
-    card_button(t, label).fill(t.primary).border(1.0, t.primary)
+    el().size(CARD_ACTION_BTN, CARD_ACTION_BTN)
+        .radius(RADIUS_PILL)
+        .center()
+        .fill(t.primary)
+        .border(1.0, t.primary)
+        .box_shadow(Shadow {
+            y: 1.0,
+            blur: 2.0,
+            color: t.primary.alpha(0.24),
+            inset: false,
+            ..Shadow::default()
+        })
+        .box_shadow(Shadow {
+            y: 1.0,
+            color: Color::WHITE.alpha(0.16),
+            inset: true,
+            ..Shadow::default()
+        })
+        .hover_fill(t.primary_hover)
+        .hover_border(t.primary_hover)
+        .hit()
+        .role("button")
+        .label(label.to_owned())
 }
 
 /// The card's Stop button: red (`error_fill`) with a white square, whether hovered or not.
@@ -1272,6 +1297,8 @@ fn card_stop_button(t: &ThemeTokens, label: &str) -> El {
     card_button(t, label)
         .fill(t.error_fill)
         .border(1.0, t.error_fill)
+        .hover_fill(t.error_fill)
+        .hover_border(t.error_fill)
 }
 
 /// A round action in the follow-up bar: Queue, Steer, Send or Close.
