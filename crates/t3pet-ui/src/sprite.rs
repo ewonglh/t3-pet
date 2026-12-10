@@ -279,11 +279,11 @@ fn decode(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 /// Decodes a sheet or gaze image with size limits, so a tiny file that declares huge dimensions
 /// is rejected before the decoder allocates them.
 fn decode_limited(bytes: &[u8]) -> Result<image::DynamicImage, image::ImageError> {
-    let limits = image::Limits {
-        max_image_width: Some(MAX_SHEET_WIDTH),
-        max_image_height: Some(MAX_SHEET_HEIGHT),
-        max_alloc: Some(MAX_SHEET_ALLOC),
-    };
+    // Set field by field: `image::Limits` is non-exhaustive, so it cannot be built with a literal.
+    let mut limits = image::Limits::no_limits();
+    limits.max_image_width = Some(MAX_SHEET_WIDTH);
+    limits.max_image_height = Some(MAX_SHEET_HEIGHT);
+    limits.max_alloc = Some(MAX_SHEET_ALLOC);
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes));
     reader.limits(limits);
     reader.with_guessed_format()?.decode()

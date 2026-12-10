@@ -117,11 +117,12 @@ fn decode_limited(
 }
 
 fn limits_with(max_width: u32, max_height: u32, max_alloc: u64) -> image::Limits {
-    image::Limits {
-        max_image_width: Some(max_width),
-        max_image_height: Some(max_height),
-        max_alloc: Some(max_alloc),
-    }
+    // Set field by field: `image::Limits` is non-exhaustive, so it cannot be built with a literal.
+    let mut limits = image::Limits::no_limits();
+    limits.max_image_width = Some(max_width);
+    limits.max_image_height = Some(max_height);
+    limits.max_alloc = Some(max_alloc);
+    limits
 }
 
 fn encode_png(thumb: &Thumbnail) -> Result<Vec<u8>, String> {
