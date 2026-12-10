@@ -93,7 +93,7 @@ impl Exchanger for HttpExchanger {
             .send()
             .map_err(|_| "could not reach T3 Code".to_owned())?;
         let status = response.status().as_u16();
-        let body = response.json::<Value>().unwrap_or(Value::Null);
+        let body = super::transport::read_json_capped(response);
         Ok((status, body))
     }
 
