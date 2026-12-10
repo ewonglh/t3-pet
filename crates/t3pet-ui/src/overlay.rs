@@ -1208,17 +1208,18 @@ fn card_body<S: 'static>(
             .map(|view| rel_time(view.completed_at, v.now_ms)),
         DeckCard::Live(_) => None,
     };
-    // The text column takes exactly what the buttons and the age leave, so the buttons sit flush
-    // right of it on every card, however short the title, and the age stays at the card's edge.
+    // The buttons and the age are one group at the card's right edge: the age at the edge, the
+    // buttons a fixed 8 px before it, whatever the age says. The text column takes the rest.
     let controls_w = if controls.is_empty() {
         0.0
     } else {
         controls.len() as f32 * CARD_ACTION_BTN + (controls.len() - 1) as f32 * 6.0
     };
     let age_w = if age.is_some() { CARD_AGE_WIDTH } else { 0.0 };
-    let parts = 2 + usize::from(!controls.is_empty()) + usize::from(age.is_some());
-    let gaps = (parts - 1) as f32 * 8.0;
-    let text_w = (CARD_WIDTH - 14.0 - 16.0 - 18.0 - gaps - controls_w - age_w).max(96.0);
+    let both = !controls.is_empty() && age.is_some();
+    let group_w = controls_w + age_w + if both { 8.0 } else { 0.0 };
+    let gaps = if group_w > 0.0 { 16.0 } else { 8.0 };
+    let text_w = (CARD_WIDTH - 14.0 - 16.0 - 18.0 - gaps - group_w).max(96.0);
     column = column.w(text_w);
 
     let mut main = row()
@@ -1230,17 +1231,19 @@ fn card_body<S: 'static>(
         .hit()
         .child(status)
         .child(column);
-    if !controls.is_empty() {
-        main = main.child(row().gap(6.0).children(controls));
-    }
-    if let Some(age) = age {
-        main = main.child(
-            el().w(CARD_AGE_WIDTH).justify_end().child(
+    if group_w > 0.0 {
+        let mut group = row().gap(8.0).center_y().w(group_w).justify_end();
+        if !controls.is_empty() {
+            group = group.child(row().gap(6.0).children(controls));
+        }
+        if let Some(age) = age {
+            group = group.child(
                 text(age)
                     .font(TextStyle::new(11.0, 400.0))
                     .color(t.muted_foreground),
-            ),
-        );
+            );
+        }
+        main = main.child(group);
     }
     main
 }
@@ -1249,7 +1252,7 @@ fn card_body<S: 'static>(
 /// they are easy to hit (#233).
 const CARD_ACTION_BTN: f32 = 28.0;
 const CARD_ACTION_ICON: f32 = 14.0;
-/// The width kept for a finished card's age at its right edge.
+/// The most width a finished card's age ("now", "30m", "6h", "12d") takes at its right edge.
 const CARD_AGE_WIDTH: f32 = 44.0;
 
 /// A round action inside a card's body.
