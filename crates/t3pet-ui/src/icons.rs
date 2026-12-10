@@ -158,7 +158,7 @@ lucide!(
     r#"<polyline points="9 17 4 12 9 7"/>"#,
     r#"<path d="M20 18v-2a4 4 0 0 0-4-4H4"/>"#,
 );
-/// A solid square, drawn in the element's colour: the Stop button's icon while it is hovered (#233).
+/// A solid square, drawn in the element's colour: the card's Stop button icon (#233).
 pub static SQUARE_FILLED: Icon = Icon {
     name: "square-filled",
     view: 24.0,

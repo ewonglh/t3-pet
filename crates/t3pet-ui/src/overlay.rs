@@ -1155,9 +1155,9 @@ fn card_body<S: 'static>(
         DeckCard::Live(live) if v.can_command && live.thread_id.is_some() => {
             if cards::followable(Some(card)) {
                 controls.push(
-                    card_button(t, &format!("Message {}", title))
+                    card_reply_button(t, &format!("Message {}", title))
                         .key("card-message")
-                        .child(icon(&icons::REPLY, CARD_ACTION_ICON).color(t.foreground))
+                        .child(icon(&icons::REPLY, CARD_ACTION_ICON).color(Color::WHITE))
                         .on_press_tx::<S>(move |state, tx| {
                             on(state, OverlayEvent::ReplyOpen);
                             tx.focus(REPLY_INPUT, false);
@@ -1171,44 +1171,29 @@ fn card_body<S: 'static>(
                 } else {
                     format!("Stop {title}")
                 };
-                let button = card_button(t, &label).key("card-stop").disabled(busy);
-                let button = if busy {
-                    button.child(spinner(
-                        v,
-                        "spin-stop",
-                        CARD_ACTION_ICON,
-                        icon(&icons::LOADER, CARD_ACTION_ICON).color(t.muted_foreground),
-                    ))
-                } else {
-                    // At rest an outlined square. Hovered, the button turns red and the square
-                    // fills white, as T3 Code's own stop button does (#233).
-                    let at = (CARD_ACTION_BTN - CARD_ACTION_ICON) / 2.0;
-                    button
-                        .hover_group()
-                        .hover_fill(t.error_fill)
-                        .hover_border(t.error_fill)
-                        .child(
-                            icon(&icons::SQUARE, CARD_ACTION_ICON)
-                                .color(t.foreground)
-                                .group_opacity(1.0, 0.0)
-                                .absolute(at, at),
+                // Always red with a solid white square, as T3 Code's own stop button is (#233).
+                let button = card_stop_button(t, &label)
+                    .key("card-stop")
+                    .disabled(busy)
+                    .child(if busy {
+                        spinner(
+                            v,
+                            "spin-stop",
+                            CARD_ACTION_ICON,
+                            icon(&icons::LOADER, CARD_ACTION_ICON).color(Color::WHITE),
                         )
-                        .child(
-                            icon(&icons::SQUARE_FILLED, CARD_ACTION_ICON)
-                                .color(Color::WHITE)
-                                .group_opacity(0.0, 1.0)
-                                .absolute(at, at),
-                        )
-                };
-                let button = button.on_press_tx::<S>(move |state, _| on(state, OverlayEvent::StopLive));
+                    } else {
+                        icon(&icons::SQUARE_FILLED, CARD_ACTION_ICON).color(Color::WHITE)
+                    })
+                    .on_press_tx::<S>(move |state, _| on(state, OverlayEvent::StopLive));
                 controls.push(button);
             }
         }
         DeckCard::Completed(reference) if v.can_command && v.card_view(&reference.id).is_some() => {
             controls.push(
-                card_button(t, &format!("Reply to {title}"))
+                card_reply_button(t, &format!("Reply to {title}"))
                     .key("card-reply")
-                    .child(icon(&icons::REPLY, CARD_ACTION_ICON).color(t.foreground))
+                    .child(icon(&icons::REPLY, CARD_ACTION_ICON).color(Color::WHITE))
                     .on_press_tx::<S>(move |state, tx| {
                         on(state, OverlayEvent::ReplyOpen);
                         tx.focus(REPLY_INPUT, false);
@@ -1274,6 +1259,19 @@ const CARD_AGE_WIDTH: f32 = 44.0;
 /// A round action inside a card's body.
 fn card_button(t: &ThemeTokens, label: &str) -> El {
     card_action_sized(t, label, CARD_ACTION_BTN)
+}
+
+/// The card's Reply and Message button: T3 Code's blue (`primary`) with a white arrow. Only the
+/// buttons inside a card are coloured; the pill, the chips and the follow-up bar keep theirs (#233).
+fn card_reply_button(t: &ThemeTokens, label: &str) -> El {
+    card_button(t, label).fill(t.primary).border(1.0, t.primary)
+}
+
+/// The card's Stop button: red (`error_fill`) with a white square, whether hovered or not.
+fn card_stop_button(t: &ThemeTokens, label: &str) -> El {
+    card_button(t, label)
+        .fill(t.error_fill)
+        .border(1.0, t.error_fill)
 }
 
 /// A round action in the follow-up bar: Queue, Steer, Send or Close.
