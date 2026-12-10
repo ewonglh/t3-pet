@@ -1,21 +1,71 @@
 # Releasing t3-pet
 
-Packaging is electron-builder with an NSIS installer (`npm run dist`). The build is Windows only
-(x64) for now. From the next release the app updates itself (see "Updates" below); before that,
-each release was a fresh `.exe` to install.
+The release workflow (`.github/workflows/release.yml`) builds the **native** app on a `v*` tag and
+attaches three files to a **draft** GitHub release. It never creates a tag and never publishes.
+The Electron packaging described further down is the old build, kept until it is removed.
 
 This follows AGENTS.md, "Milestones and versions": a milestone *is* a version, and the tag is made
-when the milestone closes. Do not tag early to "see if it works"; use the `workflow_dispatch` run
-below for that.
+when the milestone closes. Do not tag early to "see if it works"; run the workflow by hand
+(Actions, "release", "Run workflow", on a branch). That builds everything and uploads a workflow
+artifact, and makes no release.
 
-## One-time setup
+## The native release
+
+1. Set the workspace version in `Cargo.toml` (`[workspace.package] version`) in the
+   milestone-closing pull request. The workflow refuses a tag that is not `v` + that version.
+2. Merge the last pull request, then tag the release commit and push the tag:
+   `git tag v0.7.0` and `git push origin v0.7.0`.
+3. The workflow builds on `windows-latest` and drafts the release with:
+   - `t3pet-app_<version>_x64-setup.exe`, the per-user NSIS installer (cargo-packager 0.11.8,
+     pinned in the workflow);
+   - `latest.yml`, the feed an installed **Electron** copy reads (see below);
+   - `t3pet-app-x86_64-pc-windows-msvc.zip`, holding `t3pet-app.exe`, which the **native** app's own
+     updater (`self_update`, `crates/t3pet-app/src/update.rs`) downloads.
+4. Open the draft, check the three file names and sizes, write the notes, then publish. Publish the
+   release, not just the tag: GitHub's "latest release" skips drafts, so nobody is offered a draft.
+
+The installer is unsigned, so Windows SmartScreen shows "unknown publisher". electron-updater stays
+on 6.8.x until the installer is signed: 7.x refuses an unsigned update.
+
+## Upgrading from the Electron build
+
+An installed Electron copy (0.6.x) updates itself with electron-updater: it reads `latest.yml` from
+the latest published release, downloads the installer named in it, checks its SHA-512 and runs it as
+`<installer> --updated /S --force-run`. `scripts/release/make-latest-yml.mjs` writes that file;
+the installer file name must not contain a space.
+
+That installer is the native one, so it has to retire the Electron copy. The hook for that is
+`preinstall-section` in `crates/t3pet-app/Cargo.toml`. It runs before the install and:
+
+- runs the Electron uninstaller silently, keeping `%APPDATA%\t3-pet`, which the native app reads
+  as it is (the pet choice and settings carry over);
+- points the `Run\dev.t3.pet` login entry at the new exe if the old copy started at login;
+- turns `--force-run`, which cargo-packager ignores, into its own `/R` so the new app starts;
+- creates no desktop shortcut if the old copy had none.
+
+**Rehearsed on 10/12/2026**, on a real Electron 0.6.3 install, with the dry-run installer
+(0.7.0-alpha.3) run as electron-updater runs it: the Electron folder and both its registry keys
+went, the data folder was untouched (154 of 154 files), the login entry pointed at the native exe,
+the app started, no desktop shortcut appeared, the Start menu entry moved to the native one, and the
+owner confirmed the pet and settings carried over. **Not rehearsed:** electron-updater itself
+fetching `latest.yml` from a published release (that needs a real release, which is a publish), and
+a machine with a custom Electron install folder (the hook reads it from the registry).
+
+Users on 0.6.0 or earlier have no updater: say so in the notes and have them install by hand.
+
+## Electron build (old)
+
+The release workflow no longer builds this installer; `npm run dist` still builds it locally. The
+"tag and release" steps below describe how it used to ship and are kept for reference.
+
+### One-time setup
 
 - `npm ci` in the repo root (pulls electron-builder and Electron 44).
 - Nothing else. The installer is unsigned, so Windows SmartScreen shows its "unknown publisher"
   warning on first run. That is expected until a code-signing certificate is bought; signing is a
   later decision, not a blocker for a pre-1.0 build.
 
-## Build locally
+### Build locally
 
 ```
 npm test
@@ -36,7 +86,7 @@ npm run dist       # the installer, dist/t3-pet Setup <version>.exe
   default worker reader loads `src/status/poll-worker.js` and the `queries.js` it requires from the
   same unpacked folder, so `build.asarUnpack` must keep covering `src/status/*.js`.
 
-## The tag and the release
+### The tag and the release
 
 1. Decide that the milestone is done. The status flow in AGENTS.md has every issue at
    `status:review` until the owner closes them.
@@ -59,7 +109,7 @@ npm run dist       # the installer, dist/t3-pet Setup <version>.exe
 If the workflow needs trying without a tag, run it from the Actions tab ("Run workflow") on a
 branch. It builds and uploads a workflow artifact, and makes no release.
 
-## Updates
+### Updates (Electron)
 
 Installed builds update themselves through `electron-updater` (#169). It reads the `latest.yml`
 that this workflow attaches to the GitHub release, so the download comes from `ewonglh/t3-pet`
@@ -84,7 +134,7 @@ that this workflow attaches to the GitHub release, so the download comes from `e
   updater, so nothing tells them a new version exists. Say so in the release notes for the first
   release with the updater.
 
-## What is in the installer
+### What is in the installer
 
 - The app: `src/`, `design/tokens.css`, `design/pet.css`, Pip (`assets/pets/pip/`). Nothing else:
   no scripts, tests, docs or `package.json` extras beyond what Electron needs.
@@ -99,7 +149,7 @@ that this workflow attaches to the GitHub release, so the download comes from `e
   page and the shortcut code, so it keeps whatever choice the user made, and uninstall removes the
   shortcut only if it is there.
 
-## Installer size
+### Installer size
 
 Measured on 30/11/2026 with Electron 44.11.6 and electron-builder 26.18.0 (sizes in MiB, as Windows
 shows them). The "about 367 MB" Windows asks for is the *installed* size; the `.exe` you download
@@ -141,7 +191,7 @@ The packaged app was started after the cut (`dist\win-unpacked\t3-pet.exe` with
 `T3_STATE_DB` pointing at a missing file): Pip loaded, the log said `[t3] mode: demo`, and there
 was no stderr output.
 
-## Uninstall (for the README)
+### Uninstall (for the README)
 
 Settings > Apps > Installed apps > t3-pet > Uninstall. To also remove the saved pet choice,
 follow-cursor setting and card marks, delete `%APPDATA%\t3-pet` afterwards.
