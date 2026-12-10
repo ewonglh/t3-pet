@@ -1,0 +1,2 @@
+# The release signing key is raw bytes; never convert line endings in it.
+*.pub binary

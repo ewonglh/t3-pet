@@ -6,6 +6,12 @@
 //! `t3pet-app-x86_64-pc-windows-msvc.zip`, holding `t3pet-app.exe` at its root. self_update's
 //! GitHub backend picks the asset whose name contains the full target (`Release::asset_for`,
 //! self_update 1.3). Publish it beside the NSIS installer; the installer is not used for updates.
+//!
+//! The zip is signed (zipsign, ed25519) when the release is built, and `config()` makes the update
+//! refuse any download that does not carry a valid signature from `release-signing.pub` (#238). A
+//! swapped or tampered release asset therefore cannot replace the exe, even for someone who can
+//! upload to the release. The private key lives only in the `ZIPSIGN_PRIVATE_KEY` repository
+//! secret and its owner's backup; see docs/release.md.
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -19,6 +25,9 @@ const REPO_OWNER: &str = "ewonglh";
 const REPO_NAME: &str = "t3-pet";
 /// The binary inside the release zip, and the file self_update replaces.
 const BIN_NAME: &str = "t3pet-app";
+
+/// The public half of the release signing key: 32 raw bytes, made by `zipsign gen-key`'s format.
+const VERIFYING_KEY: self_update::VerifyingKey = *include_bytes!("../release-signing.pub");
 
 pub const OFF_DEV: &str = "Updates only run in an installed copy.";
 pub const OFF_ENV: &str = "Updates are turned off by T3PET_NO_UPDATE.";
@@ -105,6 +114,7 @@ fn config() -> self_update::errors::Result<self_update::backends::github::Update
         .current_version(env!("CARGO_PKG_VERSION"))
         .no_confirm(true)
         .show_output(false)
+        .verifying_keys([VERIFYING_KEY])
         .build()
 }
 
@@ -134,6 +144,31 @@ pub fn spawn_self() -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A zip with no entries and no signature: the smallest file that is a valid zip.
+    const EMPTY_ZIP: [u8; 22] = [
+        0x50, 0x4b, 0x05, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+
+    #[test]
+    fn the_updater_is_built_with_the_release_key() {
+        assert_ne!(
+            VERIFYING_KEY, [0u8; 32],
+            "the key must not be a placeholder"
+        );
+        assert!(config().is_ok(), "the updater builds with the key set");
+    }
+
+    #[test]
+    fn an_unsigned_download_is_refused() {
+        let dir = std::env::temp_dir().join(format!("t3pet-sig-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let zip = dir.join("t3pet-app-x86_64-pc-windows-msvc.zip");
+        std::fs::write(&zip, EMPTY_ZIP).unwrap();
+        let result = self_update::verify_signature(&zip, &[VERIFYING_KEY]);
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(result.is_err(), "an unsigned zip must not verify");
+    }
 
     #[test]
     fn only_the_per_user_install_folder_counts_as_installed() {

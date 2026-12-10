@@ -22,6 +22,9 @@ env:
   # cargo-packager is not pinned anywhere else; the NSIS hook in crates/t3pet-app/Cargo.toml was
   # written against this version's installer template.
   CARGO_PACKAGER_VERSION: 0.11.8
+  # Signs the updater zip (#238). The app refuses an update that is not signed by the key in
+  # crates/t3pet-app/release-signing.pub.
+  ZIPSIGN_VERSION: 0.3.0
 
 jobs:
   build:
@@ -68,6 +71,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem dist | Format-Table Name, Length
 
+      - name: Install zipsign
+        run: cargo install zipsign --version ${{ env.ZIPSIGN_VERSION }} --locked
+
       - name: Write latest.yml and the updater zip
         shell: pwsh
         run: |
@@ -75,8 +81,28 @@ jobs:
           if (-not $installer) { throw 'no installer in dist' }
           node scripts/release/make-latest-yml.mjs --installer $installer.FullName --version '${{ steps.version.outputs.version }}' --out dist/latest.yml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Compress-Archive -Path target/release/t3pet-app.exe -DestinationPath dist/t3pet-app-x86_64-pc-windows-msvc.zip
           Get-Content dist/latest.yml
+
+      # The zip's signature is salted with its file name, which is the release asset's name, so it
+      # is signed in place under that name. The step then checks it with the public key committed
+      # in the repo, which is the key the app trusts; a key that does not match fails the build.
+      - name: Sign the updater zip
+        shell: pwsh
+        env:
+          ZIPSIGN_PRIVATE_KEY: ${{ secrets.ZIPSIGN_PRIVATE_KEY }}
+        run: |
+          if (-not $env:ZIPSIGN_PRIVATE_KEY) { throw 'the ZIPSIGN_PRIVATE_KEY secret is not set' }
+          $key = Join-Path $env:RUNNER_TEMP 'zipsign-private.key'
+          [IO.File]::WriteAllBytes($key, [Convert]::FromBase64String($env:ZIPSIGN_PRIVATE_KEY))
+          try {
+            Compress-Archive -Path target/release/t3pet-app.exe -DestinationPath dist/t3pet-app-x86_64-pc-windows-msvc.zip
+            zipsign sign zip dist/t3pet-app-x86_64-pc-windows-msvc.zip $key
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item $key -Force -ErrorAction SilentlyContinue
+          }
+          zipsign verify zip dist/t3pet-app-x86_64-pc-windows-msvc.zip crates/t3pet-app/release-signing.pub
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload the files as a workflow artifact
         uses: actions/upload-artifact@v4
