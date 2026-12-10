@@ -16,6 +16,11 @@ const PIP_MANIFEST: &[u8] = include_bytes!("../../../assets/pets/pip/pet.json");
 const PIP_SHEET: &[u8] = include_bytes!("../../../assets/pets/pip/spritesheet.png");
 const PIP_GAZE: &[u8] = include_bytes!("../../../assets/pets/pip/gaze.png");
 
+/// The largest sheet we decode: 8 columns by 11 rows of 192x208 frames, with slack.
+const MAX_SHEET_WIDTH: u32 = 4096;
+const MAX_SHEET_HEIGHT: u32 = 4096;
+const MAX_SHEET_ALLOC: u64 = 64 * 1024 * 1024;
+
 /// Below this alpha a pixel counts as unpainted when scanning the sheet (`sheet-grid.js`).
 const ALPHA_MIN: u8 = 8;
 /// The ground shadow the JS draws (`SHADOW_GONE` and the 44x8 art canvas in pet.js).
@@ -267,13 +272,56 @@ impl LoadedSprite {
 }
 
 fn decode(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-    let image = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let image = decode_limited(bytes).ok()?.to_rgba8();
     Some((image.width(), image.height(), image.into_raw()))
+}
+
+/// Decodes a sheet or gaze image with size limits, so a tiny file that declares huge dimensions
+/// is rejected before the decoder allocates them.
+fn decode_limited(bytes: &[u8]) -> Result<image::DynamicImage, image::ImageError> {
+    let limits = image::Limits {
+        max_image_width: Some(MAX_SHEET_WIDTH),
+        max_image_height: Some(MAX_SHEET_HEIGHT),
+        max_alloc: Some(MAX_SHEET_ALLOC),
+    };
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes));
+    reader.limits(limits);
+    reader.with_guessed_format()?.decode()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffffu32;
+        for byte in bytes {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+            }
+        }
+        !crc
+    }
+
+    /// A valid PNG whose IHDR declares `width` by `height`, whatever the pixel data says.
+    fn over_limit_png(width: u32, height: u32) -> Vec<u8> {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 255]))
+            .write_to(
+                &mut std::io::Cursor::new(&mut png),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        // The IHDR data sits between its type tag and its CRC: width, height, then the bytes
+        // for bit depth, colour type and methods.
+        png[16..20].copy_from_slice(&width.to_be_bytes());
+        png[20..24].copy_from_slice(&height.to_be_bytes());
+        let crc = crc32(&png[12..29]);
+        png[29..33].copy_from_slice(&crc.to_be_bytes());
+        png
+    }
 
     #[test]
     fn pip_loads_with_its_rows_gaze_and_idle_box() {
@@ -333,5 +381,24 @@ mod tests {
         sprite.blit_frame(99, 0);
         sprite.blit_gaze(9, 9);
         assert_eq!(sprite.uploads, 0);
+    }
+
+    #[test]
+    fn an_image_over_the_size_limit_does_not_decode() {
+        assert!(decode(&over_limit_png(60_000, 60_000)).is_none());
+    }
+
+    #[test]
+    fn a_normal_image_still_decodes() {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(FRAME_W, FRAME_H, image::Rgba([1, 2, 3, 255]))
+            .write_to(
+                &mut std::io::Cursor::new(&mut png),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let (width, height, rgba) = decode(&png).unwrap();
+        assert_eq!((width, height), (FRAME_W, FRAME_H));
+        assert_eq!(rgba.len(), (FRAME_W * FRAME_H * 4) as usize);
     }
 }

@@ -12,6 +12,15 @@ use crate::catalogue::{self, CataloguePet};
 /// serves both.
 pub const THUMB: u32 = 128;
 
+/// The largest sheet the catalogue serves: 8 columns by 11 rows of 192x208 frames, with slack.
+const MAX_SHEET_WIDTH: u32 = 4096;
+const MAX_SHEET_HEIGHT: u32 = 4096;
+const MAX_SHEET_ALLOC: u64 = 64 * 1024 * 1024;
+/// A cached thumbnail is at most [`THUMB`] square, so anything larger is not our cache.
+const MAX_THUMB_WIDTH: u32 = 1024;
+const MAX_THUMB_HEIGHT: u32 = 1024;
+const MAX_THUMB_ALLOC: u64 = 8 * 1024 * 1024;
+
 /// One decoded thumbnail, straight-alpha RGBA8, rows top first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Thumbnail {
@@ -50,7 +59,11 @@ fn cache_path(cache_dir: &Path, slug: &str) -> PathBuf {
 /// The first 192 by 208 frame of a sheet, resized to [`THUMB`] square as RGBA8. A sheet smaller
 /// than one frame is rejected rather than cropped into a half-frame.
 pub fn decode_thumbnail(bytes: &[u8]) -> Result<Thumbnail, String> {
-    let image = image::load_from_memory(bytes).map_err(|_| "the spritesheet is not an image")?;
+    let image = decode_limited(
+        bytes,
+        limits_with(MAX_SHEET_WIDTH, MAX_SHEET_HEIGHT, MAX_SHEET_ALLOC),
+    )
+    .map_err(|_| "the spritesheet is not an image")?;
     if image.width() < FRAME_W || image.height() < FRAME_H {
         return Err("the spritesheet is too small".to_owned());
     }
@@ -79,13 +92,36 @@ pub fn installed_sheet(roots: &[PathBuf], key: &str) -> Result<Vec<u8>, String> 
 
 /// Any image as straight-alpha RGBA8, at its own size. Reads a cached thumbnail back.
 fn decode_rgba(bytes: &[u8]) -> Result<Thumbnail, String> {
-    let image = image::load_from_memory(bytes).map_err(|_| "the thumbnail is not an image")?;
+    let image = decode_limited(
+        bytes,
+        limits_with(MAX_THUMB_WIDTH, MAX_THUMB_HEIGHT, MAX_THUMB_ALLOC),
+    )
+    .map_err(|_| "the thumbnail is not an image")?;
     let rgba = image.to_rgba8();
     Ok(Thumbnail {
         width: rgba.width(),
         height: rgba.height(),
         rgba: rgba.into_raw(),
     })
+}
+
+/// Decodes `bytes` with `limits` applied, so a tiny file that declares huge dimensions is
+/// rejected before the decoder allocates them.
+fn decode_limited(
+    bytes: &[u8],
+    limits: image::Limits,
+) -> Result<image::DynamicImage, image::ImageError> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes));
+    reader.limits(limits);
+    reader.with_guessed_format()?.decode()
+}
+
+fn limits_with(max_width: u32, max_height: u32, max_alloc: u64) -> image::Limits {
+    image::Limits {
+        max_image_width: Some(max_width),
+        max_image_height: Some(max_height),
+        max_alloc: Some(max_alloc),
+    }
 }
 
 fn encode_png(thumb: &Thumbnail) -> Result<Vec<u8>, String> {
@@ -104,6 +140,36 @@ fn encode_png(thumb: &Thumbnail) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffffu32;
+        for byte in bytes {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+            }
+        }
+        !crc
+    }
+
+    /// A valid PNG whose IHDR declares `width` by `height`, whatever the pixel data says.
+    fn over_limit_png(width: u32, height: u32) -> Vec<u8> {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 255]))
+            .write_to(
+                &mut std::io::Cursor::new(&mut png),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        // The IHDR data sits between its type tag and its CRC: width, height, then the bytes
+        // for bit depth, colour type and methods.
+        png[16..20].copy_from_slice(&width.to_be_bytes());
+        png[20..24].copy_from_slice(&height.to_be_bytes());
+        let crc = crc32(&png[12..29]);
+        png[29..33].copy_from_slice(&crc.to_be_bytes());
+        png
+    }
 
     fn sheet_png() -> Vec<u8> {
         let image = image::RgbaImage::from_pixel(FRAME_W, FRAME_H, image::Rgba([12, 34, 56, 255]));
@@ -137,6 +203,20 @@ mod tests {
             )
             .unwrap();
         assert!(decode_thumbnail(&bytes).is_err());
+    }
+
+    #[test]
+    fn an_image_over_the_size_limit_is_rejected() {
+        let huge = over_limit_png(60_000, 60_000);
+        assert_eq!(decode_thumbnail(&huge).unwrap_err(), "the spritesheet is not an image");
+        assert_eq!(decode_rgba(&huge).unwrap_err(), "the thumbnail is not an image");
+    }
+
+    #[test]
+    fn a_normal_image_still_decodes() {
+        let thumb = decode_rgba(&sheet_png()).unwrap();
+        assert_eq!((thumb.width, thumb.height), (FRAME_W, FRAME_H));
+        assert_eq!(thumb.rgba.len(), (FRAME_W * FRAME_H * 4) as usize);
     }
 
     #[test]
