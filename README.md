@@ -15,6 +15,8 @@ card appears beside the pet. Click the card and T3 Code opens that thread.
 This is a fork of [kausthubh-coder/t3-pet](https://github.com/kausthubh-coder/t3-pet) (MIT). It has
 been rewritten in Rust, with new cards, settings, themes and a pet catalogue.
 
+<p align="center"><img src="assets/pet-in-action.gif" width="672" alt="Pip reacts to the pointer, the hover pill appears, and the bell opens a card with a blue reply button"></p>
+
 <table>
 <tr>
 <td align="center"><img src="assets/overlay-cards.png" width="420" alt="Pip standing under the hover pill, with a finished-thread card in front of a stack of four"><br><sub>A finished thread, with the pill open</sub></td>
