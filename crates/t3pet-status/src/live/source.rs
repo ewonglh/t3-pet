@@ -78,7 +78,7 @@ impl Default for Backoff {
 }
 
 /// What the live source needs to connect.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct LiveConfig {
     /// T3 Code's HTTP base, such as `http://127.0.0.1:3773`.
     pub base_url: String,
@@ -89,6 +89,19 @@ pub struct LiveConfig {
     /// How long a command waits for its answer before it is reported as unanswered.
     pub request_timeout_ms: u64,
     pub backoff: Backoff,
+}
+
+impl std::fmt::Debug for LiveConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LiveConfig")
+            .field("base_url", &self.base_url)
+            .field("token", &"***")
+            .field("debug", &self.debug)
+            .field("request_timeout_ms", &self.request_timeout_ms)
+            .field("backoff", &self.backoff)
+            .finish()
+    }
 }
 
 impl Default for LiveConfig {
@@ -108,10 +121,10 @@ impl LiveConfig {
     /// token override is for a test run; the app reads the saved token from its encrypted store.
     pub fn from_env() -> Self {
         let mut config = Self::default();
-        if let Ok(url) = std::env::var("T3PET_T3_URL")
-            && !url.trim().is_empty()
+        if let Ok(value) = std::env::var("T3PET_T3_URL")
+            && let Some(url) = checked_url(&value)
         {
-            config.base_url = url.trim().trim_end_matches('/').to_owned();
+            config.base_url = url;
         }
         if let Ok(token) = std::env::var("T3PET_T3_TOKEN") {
             config.token = token.trim().to_owned();
@@ -123,6 +136,13 @@ impl LiveConfig {
     pub fn paired(&self) -> bool {
         !self.token.trim().is_empty()
     }
+}
+
+/// A `T3PET_T3_URL` value the app may use: any `https` server, or `http` on a loopback host. An
+/// override that fails the rule is ignored, leaving the default local server in place.
+fn checked_url(value: &str) -> Option<String> {
+    let url = value.trim().trim_end_matches('/');
+    (!url.is_empty() && crate::pairing::check_server(url).is_ok()).then(|| url.to_owned())
 }
 
 /// Why a connection attempt failed. An auth failure backs off to the maximum at once.
@@ -1026,6 +1046,36 @@ mod tests {
     use crate::poller::StatusEvent;
 
     const NOW: u64 = 1_795_600_800_000;
+
+    #[test]
+    fn the_url_override_is_ignored_for_a_plain_http_server_somewhere_else() {
+        assert_eq!(
+            checked_url("  https://example.com:8443/  "),
+            Some("https://example.com:8443".to_owned())
+        );
+        assert_eq!(
+            checked_url(" http://127.0.0.1:3773/ "),
+            Some("http://127.0.0.1:3773".to_owned())
+        );
+        assert_eq!(checked_url("http://192.168.1.5:3773"), None);
+        assert_eq!(checked_url("http://example.com"), None);
+        assert_eq!(checked_url("   "), None);
+    }
+
+    #[test]
+    fn the_debug_output_never_shows_the_token() {
+        let config = LiveConfig {
+            base_url: "https://host:9000".to_owned(),
+            token: "secret-token-123".to_owned(),
+            ..LiveConfig::default()
+        };
+        let text = format!("{config:?}");
+        assert!(text.contains("LiveConfig"));
+        assert!(text.contains("***"));
+        assert!(text.contains("https://host:9000"));
+        assert!(text.contains("request_timeout_ms"));
+        assert!(!text.contains("secret-token-123"));
+    }
 
     /// What the fake transport hands the source: a queue the test pushes frames into.
     #[derive(Default)]

@@ -618,7 +618,8 @@ mod tests {
         assert_eq!(mode.app_name(), "t3-pet");
         assert_eq!(mode.settings_name(), "T3 Pet settings");
         let names = mode.instance_names();
-        assert_eq!(names.mutex, r"Local\dev.t3.pet.single-instance");
-        assert_eq!(names.wake, r"Local\dev.t3.pet.wake");
+        // Since #241 the names carry the user's SID, so only the prefix is fixed.
+        assert!(names.mutex.starts_with(r"Local\dev.t3.pet.single-instance"));
+        assert!(names.wake.starts_with(r"Local\dev.t3.pet.wake"));
     }
 }
