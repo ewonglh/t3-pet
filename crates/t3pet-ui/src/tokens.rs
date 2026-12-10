@@ -52,6 +52,8 @@ pub struct ThemeTokens {
     pub muted_foreground: Color,
     pub border: Color,
     pub primary: Color,
+    /// `primary` about 10% darker: a blue button under the pointer (#233).
+    pub primary_hover: Color,
     /// Text and thin rings on glass (`--accent-glass`), kept legible over any wallpaper.
     pub accent_glass: Color,
     pub success: Color,
@@ -119,6 +121,7 @@ impl ThemeTokens {
             muted_foreground: hex("#52525b"),
             border: hex("#e4e4e7"),
             primary: hex("#1b4ed8"),
+            primary_hover: hex("#1846c3"),
             accent_glass: hex("#1b4ed8"),
             success: hex("#10b981"),
             success_foreground: hex("#047857"),
@@ -169,6 +172,7 @@ impl ThemeTokens {
             muted_foreground: hex("#a3a3a3"),
             border: hex("#191919"),
             primary: hex("#346bf1"),
+            primary_hover: hex("#2f60d9"),
             accent_glass: hex("#6a9bff"),
             success: hex("#10b981"),
             success_foreground: hex("#34d399"),

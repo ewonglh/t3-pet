@@ -1130,7 +1130,7 @@ fn card_body<S: 'static>(
         line1 = line1.child(chip);
     }
 
-    let mut column = col().grow(1.0).gap(3.0).max_w(284.0).min_w(0.0);
+    let mut column = col().gap(3.0).min_w(0.0);
     column = column.child(line1);
     if matches!(card, DeckCard::Completed(_)) && !detail_text.is_empty() {
         column = column.child(
@@ -1155,9 +1155,9 @@ fn card_body<S: 'static>(
         DeckCard::Live(live) if v.can_command && live.thread_id.is_some() => {
             if cards::followable(Some(card)) {
                 controls.push(
-                    card_action(t, &format!("Message {}", title))
+                    card_reply_button(t, &format!("Message {}", title))
                         .key("card-message")
-                        .child(icon(&icons::MESSAGE_SQUARE, 12.0).color(t.foreground))
+                        .child(icon(&icons::REPLY, CARD_ACTION_ICON).color(Color::WHITE))
                         .on_press_tx::<S>(move |state, tx| {
                             on(state, OverlayEvent::ReplyOpen);
                             tx.focus(REPLY_INPUT, false);
@@ -1171,18 +1171,19 @@ fn card_body<S: 'static>(
                 } else {
                     format!("Stop {title}")
                 };
-                let button = card_action(t, &label)
+                // Always red with a solid white square, as T3 Code's own stop button is (#233).
+                let button = card_stop_button(t, &label)
                     .key("card-stop")
                     .disabled(busy)
                     .child(if busy {
                         spinner(
                             v,
                             "spin-stop",
-                            12.0,
-                            icon(&icons::LOADER, 12.0).color(t.muted_foreground),
+                            CARD_ACTION_ICON,
+                            icon(&icons::LOADER, CARD_ACTION_ICON).color(Color::WHITE),
                         )
                     } else {
-                        icon(&icons::SQUARE, 12.0).color(t.foreground)
+                        icon(&icons::SQUARE_FILLED, CARD_ACTION_ICON).color(Color::WHITE)
                     })
                     .on_press_tx::<S>(move |state, _| on(state, OverlayEvent::StopLive));
                 controls.push(button);
@@ -1190,9 +1191,9 @@ fn card_body<S: 'static>(
         }
         DeckCard::Completed(reference) if v.can_command && v.card_view(&reference.id).is_some() => {
             controls.push(
-                card_action(t, &format!("Reply to {title}"))
+                card_reply_button(t, &format!("Reply to {title}"))
                     .key("card-reply")
-                    .child(icon(&icons::MESSAGE_SQUARE, 12.0).color(t.foreground))
+                    .child(icon(&icons::REPLY, CARD_ACTION_ICON).color(Color::WHITE))
                     .on_press_tx::<S>(move |state, tx| {
                         on(state, OverlayEvent::ReplyOpen);
                         tx.focus(REPLY_INPUT, false);
@@ -1201,10 +1202,26 @@ fn card_body<S: 'static>(
         }
         _ => {}
     }
-    let width = controls.len() as f32 * ROUND_BTN + (controls.len().saturating_sub(1)) as f32 * 6.0;
-    if width > 0.0 {
-        column = column.max_w((284.0 - width - 8.0).max(96.0));
-    }
+    // The age of a finished card, kept at the far right.
+    let age = match card {
+        DeckCard::Completed(reference) => v
+            .card_view(&reference.id)
+            .map(|view| rel_time(view.completed_at, v.now_ms)),
+        DeckCard::Live(_) => None,
+    };
+    // The buttons and the age are one group at the card's right edge: the age at the edge, the
+    // buttons a fixed 8 px before it, whatever the age says. The text column takes the rest.
+    let controls_w = if controls.is_empty() {
+        0.0
+    } else {
+        controls.len() as f32 * CARD_ACTION_BTN + (controls.len() - 1) as f32 * 6.0
+    };
+    let age_w = if age.is_some() { CARD_AGE_WIDTH } else { 0.0 };
+    let both = !controls.is_empty() && age.is_some();
+    let group_w = controls_w + age_w + if both { 8.0 } else { 0.0 };
+    let gaps = if group_w > 0.0 { 16.0 } else { 8.0 };
+    let text_w = (CARD_WIDTH - 14.0 - 16.0 - 18.0 - gaps - group_w).max(96.0);
+    column = column.w(text_w);
 
     let mut main = row()
         .size(CARD_WIDTH, CARD_HEIGHT)
@@ -1215,27 +1232,77 @@ fn card_body<S: 'static>(
         .hit()
         .child(status)
         .child(column);
-    if !controls.is_empty() {
-        main = main.child(row().gap(6.0).children(controls));
-    }
-
-    if let DeckCard::Completed(reference) = card
-        && let Some(view) = v.card_view(&reference.id)
-    {
-        main = main.child(
-            el().w(44.0).justify_end().child(
-                text(rel_time(view.completed_at, v.now_ms))
+    if group_w > 0.0 {
+        let mut group = row().gap(8.0).center_y().w(group_w).justify_end();
+        if !controls.is_empty() {
+            group = group.child(row().gap(6.0).children(controls));
+        }
+        if let Some(age) = age {
+            group = group.child(
+                text(age)
                     .font(TextStyle::new(11.0, 400.0))
                     .color(t.muted_foreground),
-            ),
-        );
+            );
+        }
+        main = main.child(group);
     }
     main
 }
 
-/// A round action inside a card: Stop, Message or Reply.
+/// The Stop, Message and Reply buttons on a card: a little bigger than the follow-up bar's, so
+/// they are easy to hit (#233).
+const CARD_ACTION_BTN: f32 = 28.0;
+const CARD_ACTION_ICON: f32 = 14.0;
+/// The most width a finished card's age ("now", "30m", "6h", "12d") takes at its right edge.
+const CARD_AGE_WIDTH: f32 = 44.0;
+
+/// A solid, defined card button in T3 Code's style: a `fill` with a matching edge, a faint shadow
+/// of the same colour and a 1px white highlight along the top inside. Under the pointer it turns
+/// to `hover`, which is the fill or a little darker, never translucent. Only the buttons inside a
+/// card use this; the pill, the chips and the follow-up bar keep theirs (#233).
+fn card_solid_button(label: &str, fill: Color, hover: Color) -> El {
+    el().size(CARD_ACTION_BTN, CARD_ACTION_BTN)
+        .radius(RADIUS_PILL)
+        .center()
+        .fill(fill)
+        .border(1.0, fill)
+        .box_shadow(Shadow {
+            y: 1.0,
+            blur: 2.0,
+            color: fill.alpha(0.24),
+            inset: false,
+            ..Shadow::default()
+        })
+        .box_shadow(Shadow {
+            y: 1.0,
+            color: Color::WHITE.alpha(0.16),
+            inset: true,
+            ..Shadow::default()
+        })
+        .hover_fill(hover)
+        .hover_border(hover)
+        .hit()
+        .role("button")
+        .label(label.to_owned())
+}
+
+/// The card's Reply and Message button: T3 blue, a little darker under the pointer.
+fn card_reply_button(t: &ThemeTokens, label: &str) -> El {
+    card_solid_button(label, t.primary, t.primary_hover)
+}
+
+/// The card's Stop button: red with a white square, the same red hovered or not.
+fn card_stop_button(t: &ThemeTokens, label: &str) -> El {
+    card_solid_button(label, t.error_fill, t.error_fill)
+}
+
+/// A round action in the follow-up bar: Queue, Steer, Send or Close.
 fn card_action(t: &ThemeTokens, label: &str) -> El {
-    el().size(ROUND_BTN, ROUND_BTN)
+    card_action_sized(t, label, ROUND_BTN)
+}
+
+fn card_action_sized(t: &ThemeTokens, label: &str, size: f32) -> El {
+    el().size(size, size)
         .radius(RADIUS_PILL)
         .center()
         .fill(t.popover)
