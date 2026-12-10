@@ -1157,7 +1157,7 @@ fn card_body<S: 'static>(
                 controls.push(
                     card_button(t, &format!("Message {}", title))
                         .key("card-message")
-                        .child(icon(&icons::MESSAGE_SQUARE, CARD_ACTION_ICON).color(t.foreground))
+                        .child(icon(&icons::REPLY, CARD_ACTION_ICON).color(t.foreground))
                         .on_press_tx::<S>(move |state, tx| {
                             on(state, OverlayEvent::ReplyOpen);
                             tx.focus(REPLY_INPUT, false);
@@ -1171,20 +1171,36 @@ fn card_body<S: 'static>(
                 } else {
                     format!("Stop {title}")
                 };
-                let button = card_button(t, &label)
-                    .key("card-stop")
-                    .disabled(busy)
-                    .child(if busy {
-                        spinner(
-                            v,
-                            "spin-stop",
-                            CARD_ACTION_ICON,
-                            icon(&icons::LOADER, CARD_ACTION_ICON).color(t.muted_foreground),
+                let button = card_button(t, &label).key("card-stop").disabled(busy);
+                let button = if busy {
+                    button.child(spinner(
+                        v,
+                        "spin-stop",
+                        CARD_ACTION_ICON,
+                        icon(&icons::LOADER, CARD_ACTION_ICON).color(t.muted_foreground),
+                    ))
+                } else {
+                    // At rest an outlined square. Hovered, the button turns red and the square
+                    // fills white, as T3 Code's own stop button does (#233).
+                    let at = (CARD_ACTION_BTN - CARD_ACTION_ICON) / 2.0;
+                    button
+                        .hover_group()
+                        .hover_fill(t.error_fill)
+                        .hover_border(t.error_fill)
+                        .child(
+                            icon(&icons::SQUARE, CARD_ACTION_ICON)
+                                .color(t.foreground)
+                                .group_opacity(1.0, 0.0)
+                                .absolute(at, at),
                         )
-                    } else {
-                        icon(&icons::SQUARE, CARD_ACTION_ICON).color(t.foreground)
-                    })
-                    .on_press_tx::<S>(move |state, _| on(state, OverlayEvent::StopLive));
+                        .child(
+                            icon(&icons::SQUARE_FILLED, CARD_ACTION_ICON)
+                                .color(Color::WHITE)
+                                .group_opacity(0.0, 1.0)
+                                .absolute(at, at),
+                        )
+                };
+                let button = button.on_press_tx::<S>(move |state, _| on(state, OverlayEvent::StopLive));
                 controls.push(button);
             }
         }
@@ -1192,7 +1208,7 @@ fn card_body<S: 'static>(
             controls.push(
                 card_button(t, &format!("Reply to {title}"))
                     .key("card-reply")
-                    .child(icon(&icons::MESSAGE_SQUARE, CARD_ACTION_ICON).color(t.foreground))
+                    .child(icon(&icons::REPLY, CARD_ACTION_ICON).color(t.foreground))
                     .on_press_tx::<S>(move |state, tx| {
                         on(state, OverlayEvent::ReplyOpen);
                         tx.focus(REPLY_INPUT, false);
