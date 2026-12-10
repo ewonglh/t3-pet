@@ -26,10 +26,13 @@ assets/pets/*
 !assets/pets/pip/gaze.png
 
 # A new PNG in assets/ is taken to be a screenshot that may show a pet, so it stays ignored
-# until it is cleared. animations.png and overlay.png both show Pip, which is ours (MIT).
+# until it is cleared. animations.png, overlay.png, overlay-cards.png and overlay-working.png all
+# show Pip, which is ours (MIT), and sample card text only.
 assets/*.png
 !assets/animations.png
 !assets/overlay.png
+!assets/overlay-cards.png
+!assets/overlay-working.png
 
 # Rust build output
 /target/
