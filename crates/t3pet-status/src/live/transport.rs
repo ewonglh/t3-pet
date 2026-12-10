@@ -4,7 +4,7 @@
 //! `reqwest` and `tungstenite` use the system TLS (schannel on Windows), which covers `wss` without
 //! pulling another TLS stack into the build.
 
-use std::io;
+use std::io::{self, Read};
 use std::net::TcpStream;
 use std::time::Duration;
 
@@ -19,6 +19,8 @@ use super::source::{
 
 /// A ticket request must not hang a stop for long.
 pub(crate) const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
+/// A reply body is read up to this many bytes; a longer body is not parsed as JSON.
+const MAX_REPLY_BYTES: usize = 64 * 1024;
 /// A short socket read timeout is what lets the source notice a stop while no frames arrive.
 const READ_TIMEOUT: Duration = Duration::from_millis(200);
 
@@ -81,9 +83,23 @@ pub fn fetch_ticket(config: &LiveConfig) -> Result<Ticket, LiveError> {
             ),
         ));
     }
-    let body: Value = response.json().unwrap_or(Value::Null);
+    let body = read_json_capped(response);
     read_ticket(&body)
         .ok_or_else(|| LiveError::new(ErrorKind::Protocol, "T3 Code sent no WebSocket ticket"))
+}
+
+/// Read at most `MAX_REPLY_BYTES` of a reply and parse it; a longer or invalid one is `Null`.
+pub(super) fn read_json_capped(mut reader: impl Read) -> Value {
+    let mut body = Vec::new();
+    if reader
+        .by_ref()
+        .take(MAX_REPLY_BYTES as u64)
+        .read_to_end(&mut body)
+        .is_err()
+    {
+        return Value::Null;
+    }
+    serde_json::from_slice(&body).unwrap_or(Value::Null)
 }
 
 fn set_read_timeout(stream: &mut MaybeTlsStream<TcpStream>) {
@@ -138,6 +154,44 @@ mod tests {
     use std::thread;
 
     use super::*;
+
+    /// A reader that yields JSON-looking bytes (an unclosed string) and counts what it served.
+    struct Jsonish {
+        served: usize,
+        total: usize,
+    }
+
+    impl Read for Jsonish {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            const PREFIX: &[u8] = b"{\"pad\":\"";
+            let left = self.total.saturating_sub(self.served);
+            let count = left.min(out.len());
+            for (offset, byte) in out[..count].iter_mut().enumerate() {
+                let index = self.served + offset;
+                *byte = PREFIX.get(index).copied().unwrap_or(b'a');
+            }
+            self.served += count;
+            Ok(count)
+        }
+    }
+
+    #[test]
+    fn a_small_valid_json_body_parses() {
+        let body = read_json_capped(&b"{\"ticket\":\"t1\"}"[..]);
+        assert_eq!(body["ticket"], "t1");
+    }
+
+    #[test]
+    fn an_over_long_reply_is_cut_at_the_cap_and_falls_back() {
+        let mut reader = Jsonish {
+            served: 0,
+            total: 200 * 1024,
+        };
+        let body = read_json_capped(&mut reader);
+        assert_eq!(body, Value::Null);
+        assert!(reader.served <= MAX_REPLY_BYTES, "read {}", reader.served);
+        assert_eq!(reader.served, MAX_REPLY_BYTES);
+    }
 
     /// A one-request HTTP server, with the request it received for the assertions.
     fn serve_once(status: &str, body: &str) -> (String, Arc<Mutex<String>>) {
