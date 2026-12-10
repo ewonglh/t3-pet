@@ -158,10 +158,7 @@ mod tests {
     fn over_limit_png(width: u32, height: u32) -> Vec<u8> {
         let mut png = Vec::new();
         image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 255]))
-            .write_to(
-                &mut std::io::Cursor::new(&mut png),
-                image::ImageFormat::Png,
-            )
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
         // The IHDR data sits between its type tag and its CRC: width, height, then the bytes
         // for bit depth, colour type and methods.
@@ -209,8 +206,14 @@ mod tests {
     #[test]
     fn an_image_over_the_size_limit_is_rejected() {
         let huge = over_limit_png(60_000, 60_000);
-        assert_eq!(decode_thumbnail(&huge).unwrap_err(), "the spritesheet is not an image");
-        assert_eq!(decode_rgba(&huge).unwrap_err(), "the thumbnail is not an image");
+        assert_eq!(
+            decode_thumbnail(&huge).unwrap_err(),
+            "the spritesheet is not an image"
+        );
+        assert_eq!(
+            decode_rgba(&huge).unwrap_err(),
+            "the thumbnail is not an image"
+        );
     }
 
     #[test]

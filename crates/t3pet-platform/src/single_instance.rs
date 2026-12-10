@@ -336,7 +336,11 @@ mod tests {
     #[test]
     fn a_preview_namespace_is_separate_from_production_and_from_other_previews() {
         let production = InstanceNames::production();
-        assert!(production.mutex.starts_with(r"Local\dev.t3.pet.single-instance"));
+        assert!(
+            production
+                .mutex
+                .starts_with(r"Local\dev.t3.pet.single-instance")
+        );
         assert!(production.wake.starts_with(r"Local\dev.t3.pet.wake"));
         assert_ne!(production.mutex, production.wake);
 
@@ -358,7 +362,11 @@ mod tests {
     #[test]
     fn production_names_carry_the_current_user_sid() {
         let production = InstanceNames::production();
-        assert!(production.mutex.starts_with(r"Local\dev.t3.pet.single-instance"));
+        assert!(
+            production
+                .mutex
+                .starts_with(r"Local\dev.t3.pet.single-instance")
+        );
         assert!(production.wake.starts_with(r"Local\dev.t3.pet.wake"));
         assert_ne!(production.mutex, production.wake);
 

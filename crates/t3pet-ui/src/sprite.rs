@@ -309,10 +309,7 @@ mod tests {
     fn over_limit_png(width: u32, height: u32) -> Vec<u8> {
         let mut png = Vec::new();
         image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 255]))
-            .write_to(
-                &mut std::io::Cursor::new(&mut png),
-                image::ImageFormat::Png,
-            )
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
         // The IHDR data sits between its type tag and its CRC: width, height, then the bytes
         // for bit depth, colour type and methods.
@@ -392,10 +389,7 @@ mod tests {
     fn a_normal_image_still_decodes() {
         let mut png = Vec::new();
         image::RgbaImage::from_pixel(FRAME_W, FRAME_H, image::Rgba([1, 2, 3, 255]))
-            .write_to(
-                &mut std::io::Cursor::new(&mut png),
-                image::ImageFormat::Png,
-            )
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
         let (width, height, rgba) = decode(&png).unwrap();
         assert_eq!((width, height), (FRAME_W, FRAME_H));

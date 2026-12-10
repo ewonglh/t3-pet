@@ -173,7 +173,8 @@ fn is_loopback_authority(authority: &str) -> bool {
     if host.eq_ignore_ascii_case("localhost") {
         return true;
     }
-    host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    host.parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// What the encrypted file holds: the Electron-compatible packed JSON `{ token, server }`.
