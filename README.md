@@ -25,7 +25,7 @@ It then updates itself: it checks once, a few seconds after start-up, and again 
 **Check for updates** in Settings → About, shows what is new, downloads only when you ask, and
 installs when you quit or straight away with **Restart now**. It never restarts on its own. **If you
 are on v0.6.0 or earlier**, your build predates the updater, so install this version by hand once;
-from then on it updates itself. See [docs/release.md](docs/release.md#updates).
+from then on it updates itself. See [docs/release.md](docs/release.md#updates-electron).
 
 The installer is not code-signed yet, so SmartScreen shows an "unknown publisher" warning on the
 first run. Choose **More info**, then **Run anyway**, and only trust a file that came from this

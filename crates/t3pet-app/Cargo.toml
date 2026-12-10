@@ -51,3 +51,40 @@ formats = ["nsis"]
 [package.metadata.packager.nsis]
 installer-mode = "currentUser"
 installer-icon = "../../build/icon.ico"
+
+# Retires an Electron build (0.6.x) when this installer runs over one, which is how electron-updater
+# upgrades an installed Electron copy (docs/release.md, "Upgrading from the Electron build"). The
+# section runs before cargo-packager's own `Install` section:
+#   - runs the Electron uninstaller silently, from a temp copy, as electron-builder's own installer
+#     does for its upgrades (`_?=` makes it wait; the leftover file and folder are then removed).
+#     The user's data in %APPDATA%\t3-pet is kept;
+#   - if the old copy started at login, points that Run entry at this install instead;
+#   - electron-updater passes --force-run, which this installer ignores, so it is turned into the
+#     installer's own /R (start the app when done); no desktop shortcut if the old copy had none.
+# 99bdcb0d-... is electron-builder's uninstall key for appId dev.t3.pet.
+preinstall-section = """
+Section "RetireElectronBuild"
+  ReadRegStr $R1 HKCU "Software\\99bdcb0d-2476-5041-90b9-a1f8563091c5" "InstallLocation"
+  ${If} $R1 == ""
+    StrCpy $R1 "$LOCALAPPDATA\\Programs\\t3-pet"
+  ${EndIf}
+  ${If} ${FileExists} "$R1\\Uninstall t3-pet.exe"
+    ${IfNot} ${FileExists} "$DESKTOP\\t3-pet.lnk"
+      StrCpy $CMDLINE "$CMDLINE /NS"
+    ${EndIf}
+    CopyFiles /SILENT "$R1\\Uninstall t3-pet.exe" "$TEMP\\t3-pet-old-uninstall.exe"
+    ExecWait '"$TEMP\\t3-pet-old-uninstall.exe" /currentuser /S /KEEP_APP_DATA _?=$R1'
+    Delete "$TEMP\\t3-pet-old-uninstall.exe"
+    Delete "$R1\\Uninstall t3-pet.exe"
+    RMDir "$R1"
+  ${EndIf}
+  ReadRegStr $R2 HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "dev.t3.pet"
+  ${If} $R2 != ""
+    WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "dev.t3.pet" '"$INSTDIR\\${MAINBINARYNAME}.exe"'
+  ${EndIf}
+  ${GetOptions} $CMDLINE "--force-run" $R3
+  ${IfNot} ${Errors}
+    StrCpy $CMDLINE "$CMDLINE /R"
+  ${EndIf}
+SectionEnd
+"""
