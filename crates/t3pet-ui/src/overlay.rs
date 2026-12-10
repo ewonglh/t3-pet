@@ -1256,26 +1256,20 @@ const CARD_ACTION_ICON: f32 = 14.0;
 /// The most width a finished card's age ("now", "30m", "6h", "12d") takes at its right edge.
 const CARD_AGE_WIDTH: f32 = 44.0;
 
-/// A round action inside a card's body.
-fn card_button(t: &ThemeTokens, label: &str) -> El {
-    card_action_sized(t, label, CARD_ACTION_BTN)
-}
-
-/// The card's Reply and Message button: T3 Code's blue button. A `primary` fill and edge, a faint
-/// blue shadow and a 1px white highlight along the top inside, which is what gives T3's blue
-/// buttons their definition. Under the pointer it turns a little darker, not translucent.
-/// Only the buttons inside a card are coloured; the pill, the chips and the follow-up bar keep
-/// theirs (#233).
-fn card_reply_button(t: &ThemeTokens, label: &str) -> El {
+/// A solid, defined card button in T3 Code's style: a `fill` with a matching edge, a faint shadow
+/// of the same colour and a 1px white highlight along the top inside. Under the pointer it turns
+/// to `hover`, which is the fill or a little darker, never translucent. Only the buttons inside a
+/// card use this; the pill, the chips and the follow-up bar keep theirs (#233).
+fn card_solid_button(label: &str, fill: Color, hover: Color) -> El {
     el().size(CARD_ACTION_BTN, CARD_ACTION_BTN)
         .radius(RADIUS_PILL)
         .center()
-        .fill(t.primary)
-        .border(1.0, t.primary)
+        .fill(fill)
+        .border(1.0, fill)
         .box_shadow(Shadow {
             y: 1.0,
             blur: 2.0,
-            color: t.primary.alpha(0.24),
+            color: fill.alpha(0.24),
             inset: false,
             ..Shadow::default()
         })
@@ -1285,20 +1279,21 @@ fn card_reply_button(t: &ThemeTokens, label: &str) -> El {
             inset: true,
             ..Shadow::default()
         })
-        .hover_fill(t.primary_hover)
-        .hover_border(t.primary_hover)
+        .hover_fill(hover)
+        .hover_border(hover)
         .hit()
         .role("button")
         .label(label.to_owned())
 }
 
-/// The card's Stop button: red (`error_fill`) with a white square, whether hovered or not.
+/// The card's Reply and Message button: T3 blue, a little darker under the pointer.
+fn card_reply_button(t: &ThemeTokens, label: &str) -> El {
+    card_solid_button(label, t.primary, t.primary_hover)
+}
+
+/// The card's Stop button: red with a white square, the same red hovered or not.
 fn card_stop_button(t: &ThemeTokens, label: &str) -> El {
-    card_button(t, label)
-        .fill(t.error_fill)
-        .border(1.0, t.error_fill)
-        .hover_fill(t.error_fill)
-        .hover_border(t.error_fill)
+    card_solid_button(label, t.error_fill, t.error_fill)
 }
 
 /// A round action in the follow-up bar: Queue, Steer, Send or Close.
