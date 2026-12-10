@@ -1064,9 +1064,11 @@ mod tests {
 
     #[test]
     fn the_debug_output_never_shows_the_token() {
-        let mut config = LiveConfig::default();
-        config.base_url = "https://host:9000".to_owned();
-        config.token = "secret-token-123".to_owned();
+        let config = LiveConfig {
+            base_url: "https://host:9000".to_owned(),
+            token: "secret-token-123".to_owned(),
+            ..LiveConfig::default()
+        };
         let text = format!("{config:?}");
         assert!(text.contains("LiveConfig"));
         assert!(text.contains("***"));
