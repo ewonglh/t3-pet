@@ -283,8 +283,8 @@ impl OverlayViewState {
         RectF::new(x, y, 10.0, 10.0)
     }
 
-    fn shell_box(&self) -> (f32, f32) {
-        match self.view {
+    fn shell_box(&self, view: ShellView) -> (f32, f32) {
+        match view {
             ShellView::Deck => (
                 CARD_WIDTH,
                 PILL_HEIGHT
@@ -301,7 +301,13 @@ impl OverlayViewState {
     }
 
     fn layout(&self) -> ShellLayout {
-        let (width, height) = self.shell_box();
+        self.layout_as(self.view)
+    }
+
+    /// The shell's layout as it would be with `view` showing. [`compute_overlay_box`] asks for the
+    /// deck's layout while the pill or nothing is up, to keep the window big enough for it (#223).
+    fn layout_as(&self, view: ShellView) -> ShellLayout {
+        let (width, height) = self.shell_box(view);
         let (w, h) = self.work;
         let bar = if self.reply_shown() {
             REPLY_BAR_HEIGHT
@@ -344,7 +350,7 @@ impl OverlayViewState {
             placement,
             pill_shift,
             chips,
-            has_deck: self.view == ShellView::Deck,
+            has_deck: view == ShellView::Deck,
             has_bar: self.reply_shown(),
             shell_width: width,
         }
@@ -527,6 +533,20 @@ pub fn compute_overlay_box(v: &OverlayViewState, work_w: f32, work_h: f32) -> Vi
             if v.cards.len() + usize::from(v.live.is_some()) >= 2 {
                 rects.push(layout.chips_rect());
             }
+        }
+    }
+    // With cards to show, the window keeps the deck's room whether or not the deck is up. Opening
+    // and closing it then never resizes or moves the window: a big resize blanked the pet for a
+    // frame on every open, and for a while after, because the window and the picture land on
+    // different frames (#223). The room is transparent and passes clicks through outside the pet,
+    // the pill and the cards (`OverlayInput::Regions`).
+    let total = v.cards.len() + usize::from(v.live.is_some());
+    if v.view != ShellView::Deck && total >= 1 {
+        let layout = v.layout_as(ShellView::Deck);
+        rects.push(layout.pill_rect());
+        rects.push(layout.deck_rect());
+        if total >= 2 {
+            rects.push(layout.chips_rect());
         }
     }
     if v.menu.open {
@@ -1969,6 +1989,32 @@ mod tests {
         assert!(b.y <= deck.y && b.bottom() >= deck.bottom());
         let pet = state.pet_box();
         assert!(b.x <= pet.l && b.right() >= pet.r);
+    }
+
+    #[test]
+    fn opening_and_closing_the_deck_does_not_change_the_box() {
+        // With cards the window already holds the deck's room, so the deck coming and going never
+        // resizes or moves it (#223).
+        let mut state = demo_state("expanded-stack");
+        assert_eq!(state.view, ShellView::Deck);
+        let open = compute_overlay_box(&state, state.work.0, state.work.1);
+        for view in [ShellView::None, ShellView::Pill] {
+            state.view = view;
+            let shut = compute_overlay_box(&state, state.work.0, state.work.1);
+            assert_eq!(shut, open, "the box changed with the deck {view:?}");
+        }
+    }
+
+    #[test]
+    fn without_cards_the_box_stays_pet_sized() {
+        let mut state = demo_state("expanded-stack");
+        state.live = None;
+        state.cards.clear();
+        state.view = ShellView::None;
+        let none = compute_overlay_box(&state, state.work.0, state.work.1);
+        let with_cards = demo_state("expanded-stack");
+        let deck = compute_overlay_box(&with_cards, with_cards.work.0, with_cards.work.1);
+        assert!(none.width < deck.width && none.height < deck.height);
     }
 
     #[test]
