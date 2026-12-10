@@ -78,7 +78,7 @@ impl Default for Backoff {
 }
 
 /// What the live source needs to connect.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct LiveConfig {
     /// T3 Code's HTTP base, such as `http://127.0.0.1:3773`.
     pub base_url: String,
@@ -89,6 +89,19 @@ pub struct LiveConfig {
     /// How long a command waits for its answer before it is reported as unanswered.
     pub request_timeout_ms: u64,
     pub backoff: Backoff,
+}
+
+impl std::fmt::Debug for LiveConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LiveConfig")
+            .field("base_url", &self.base_url)
+            .field("token", &"***")
+            .field("debug", &self.debug)
+            .field("request_timeout_ms", &self.request_timeout_ms)
+            .field("backoff", &self.backoff)
+            .finish()
+    }
 }
 
 impl Default for LiveConfig {
@@ -1047,6 +1060,19 @@ mod tests {
         assert_eq!(checked_url("http://192.168.1.5:3773"), None);
         assert_eq!(checked_url("http://example.com"), None);
         assert_eq!(checked_url("   "), None);
+    }
+
+    #[test]
+    fn the_debug_output_never_shows_the_token() {
+        let mut config = LiveConfig::default();
+        config.base_url = "https://host:9000".to_owned();
+        config.token = "secret-token-123".to_owned();
+        let text = format!("{config:?}");
+        assert!(text.contains("LiveConfig"));
+        assert!(text.contains("***"));
+        assert!(text.contains("https://host:9000"));
+        assert!(text.contains("request_timeout_ms"));
+        assert!(!text.contains("secret-token-123"));
     }
 
     /// What the fake transport hands the source: a queue the test pushes frames into.

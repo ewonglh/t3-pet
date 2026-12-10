@@ -18,10 +18,20 @@ use crate::live::{ExchangeErrorKind, Exchanger, to_access_token};
 use crate::token::TokenStore;
 
 /// The encrypted pairing: the access token and the T3 Code server it belongs to.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Pairing {
     pub token: String,
     pub server: String,
+}
+
+impl std::fmt::Debug for Pairing {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Pairing")
+            .field("token", &"***")
+            .field("server", &self.server)
+            .finish()
+    }
 }
 
 impl Pairing {
@@ -519,5 +529,15 @@ mod tests {
         assert!(store.save(&Pairing::new("access-1", "http://192.168.1.5:3773")));
         assert_eq!(store.load(), None);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_debug_output_never_shows_the_token() {
+        let pairing = Pairing::new("secret-token-123", "https://host:9000");
+        let text = format!("{pairing:?}");
+        assert!(text.contains("Pairing"));
+        assert!(text.contains("***"));
+        assert!(text.contains("https://host:9000"));
+        assert!(!text.contains("secret-token-123"));
     }
 }
