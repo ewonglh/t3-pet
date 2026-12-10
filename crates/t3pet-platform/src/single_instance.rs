@@ -6,13 +6,17 @@ use std::ptr;
 use std::thread::{self, JoinHandle};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, LocalFree, WAIT_OBJECT_0,
 };
+use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, CreateMutexW, INFINITE, SetEvent, WaitForMultipleObjects,
+    CreateEventW, CreateMutexW, GetCurrentProcess, INFINITE, OpenProcessToken, SetEvent,
+    WaitForMultipleObjects,
 };
 
-/// `Local\` keeps both names per logon session, so two users can each run the pet.
+/// The production name prefixes: `Local\` keeps them per logon session, and production appends
+/// the current user's SID so another process in the same session cannot claim them first.
 const MUTEX_NAME: &str = r"Local\dev.t3.pet.single-instance";
 const WAKE_NAME: &str = r"Local\dev.t3.pet.wake";
 
@@ -27,11 +31,19 @@ pub struct InstanceNames {
 }
 
 impl InstanceNames {
-    /// The names every release has used.
+    /// The production names, scoped to the current user's SID when Windows will give it to us.
+    /// Another process in the same logon session therefore cannot claim them first. If the SID
+    /// cannot be read, the older fixed names are kept so the pet still starts.
     pub fn production() -> Self {
-        Self {
-            mutex: MUTEX_NAME.to_owned(),
-            wake: WAKE_NAME.to_owned(),
+        match current_user_sid() {
+            Some(sid) => Self {
+                mutex: format!("{}.{sid}", MUTEX_NAME),
+                wake: format!("{}.{sid}", WAKE_NAME),
+            },
+            None => Self {
+                mutex: MUTEX_NAME.to_owned(),
+                wake: WAKE_NAME.to_owned(),
+            },
         }
     }
 
@@ -53,6 +65,76 @@ impl InstanceNames {
             wake: format!(r"Local\dev.t3.pet.preview.{tag}.wake"),
         }
     }
+}
+
+/// The current process token's user SID in string form, like `S-1-5-21-...`, or `None` when any
+/// step fails. Never panics: `InstanceNames::production` falls back to the fixed names instead.
+fn current_user_sid() -> Option<String> {
+    let mut token: HANDLE = ptr::null_mut();
+    // SAFETY: `GetCurrentProcess` returns a pseudo-handle that needs no closing, and
+    // `OpenProcessToken` only writes to `token`. On success `token` is closed below.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return None;
+    }
+
+    let sid = (|| {
+        // Ask for the required buffer size: a null buffer with zero length is the documented
+        // way to do that, and only `needed` is written.
+        let mut needed: u32 = 0;
+        // SAFETY: the call writes solely to `needed`; a null buffer of length zero is allowed.
+        unsafe { GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut needed) };
+        if needed == 0 {
+            return None;
+        }
+
+        // `TOKEN_USER` holds pointers, so it needs pointer alignment: a `u64` buffer rounded up
+        // to the reported byte size gives that on both 32- and 64-bit Windows.
+        let mut buffer = vec![0u64; (needed as usize).div_ceil(8)];
+        // SAFETY: the buffer is at least `needed` bytes and as aligned as `TOKEN_USER`; on
+        // success the call initialises a `TOKEN_USER` at its start.
+        if unsafe {
+            GetTokenInformation(
+                token,
+                TokenUser,
+                buffer.as_mut_ptr().cast(),
+                needed,
+                &mut needed,
+            )
+        } == 0
+        {
+            return None;
+        }
+        // SAFETY: a successful call above wrote a `TOKEN_USER` into the start of the buffer,
+        // which is still alive here.
+        let user: &TOKEN_USER = unsafe { &*buffer.as_ptr().cast() };
+
+        let mut sid_text: *mut u16 = ptr::null_mut();
+        // SAFETY: `user.User.Sid` is the SID inside the `TOKEN_USER` above; the call writes only
+        // to `sid_text` and, on success, returns a `LocalAlloc`'d string.
+        if unsafe { ConvertSidToStringSidW(user.User.Sid, &mut sid_text) } == 0 {
+            return None;
+        }
+
+        // SAFETY: on success `sid_text` points to a NUL-terminated UTF-16 string; this only
+        // reads it and stops at the terminator.
+        let mut len = 0usize;
+        unsafe {
+            while *sid_text.add(len) != 0 {
+                len += 1;
+            }
+        }
+        // SAFETY: the same live allocation, whose first `len` units are the non-NUL part.
+        let text = unsafe { std::slice::from_raw_parts(sid_text, len) };
+        let sid = String::from_utf16_lossy(text);
+        // SAFETY: `sid_text` came from `ConvertSidToStringSidW` and is not used after this.
+        unsafe { LocalFree(sid_text.cast()) };
+
+        Some(sid)
+    })();
+
+    // SAFETY: `token` is an open handle from `OpenProcessToken`, closed exactly once here.
+    unsafe { CloseHandle(token) };
+    sid
 }
 
 /// FNV-1a, 64-bit: a stable, dependency-free digest. Only ever identifies a namespace here.
@@ -81,7 +163,8 @@ impl SingleInstance {
     /// A mutex Windows refuses to create is treated as "already running": two pets are worse than
     /// none.
     pub fn acquire(on_second_instance: impl Fn() + Send + 'static) -> Option<Self> {
-        Self::acquire_named(MUTEX_NAME, WAKE_NAME, on_second_instance)
+        let names = InstanceNames::production();
+        Self::acquire_with(&names, on_second_instance)
     }
 
     /// [`Self::acquire`] under an explicit namespace: a preview passes its own names, so it never
@@ -253,8 +336,9 @@ mod tests {
     #[test]
     fn a_preview_namespace_is_separate_from_production_and_from_other_previews() {
         let production = InstanceNames::production();
-        assert_eq!(production.mutex, r"Local\dev.t3.pet.single-instance");
-        assert_eq!(production.wake, r"Local\dev.t3.pet.wake");
+        assert!(production.mutex.starts_with(r"Local\dev.t3.pet.single-instance"));
+        assert!(production.wake.starts_with(r"Local\dev.t3.pet.wake"));
+        assert_ne!(production.mutex, production.wake);
 
         let first = InstanceNames::for_preview_root(Path::new(r"C:\Temp\t3pet-native-preview-a"));
         let same = InstanceNames::for_preview_root(Path::new(r"c:\temp\T3PET-NATIVE-PREVIEW-A"));
@@ -269,6 +353,25 @@ mod tests {
         // The path itself never reaches the object namespace.
         assert!(!first.mutex.contains("temp"));
         assert!(first.mutex.len() < 200 && first.wake.len() < 200);
+    }
+
+    #[test]
+    fn production_names_carry_the_current_user_sid() {
+        let production = InstanceNames::production();
+        assert!(production.mutex.starts_with(r"Local\dev.t3.pet.single-instance"));
+        assert!(production.wake.starts_with(r"Local\dev.t3.pet.wake"));
+        assert_ne!(production.mutex, production.wake);
+
+        #[cfg(windows)]
+        {
+            let sid = current_user_sid().expect("the current process token has a user SID");
+            assert!(sid.starts_with("S-1-"), "unexpected SID: {sid}");
+            assert_eq!(
+                production.mutex,
+                format!(r"Local\dev.t3.pet.single-instance.{sid}")
+            );
+            assert_eq!(production.wake, format!(r"Local\dev.t3.pet.wake.{sid}"));
+        }
     }
 
     #[test]
