@@ -130,6 +130,42 @@ pub fn server_from_input(raw: &str) -> String {
     format!("{}://{authority}", scheme.to_ascii_lowercase())
 }
 
+/// The refusal shown when a server is neither on this computer nor reachable over https.
+const NOT_LOCAL: &str = "This server is not on this computer and does not use https.";
+
+/// Accept any `https:` server, and `http:` only for a loopback host. Everything else is refused,
+/// so a pairing cannot point the app at a plain-http server somewhere else on the network.
+pub fn check_server(server: &str) -> Result<(), PairingError> {
+    let text = server.trim();
+    let (scheme, rest) = text.split_once("://").unwrap_or_default();
+    match scheme.to_ascii_lowercase().as_str() {
+        "https" => Ok(()),
+        "http" => {
+            let authority = rest.find(['/', '?', '#']).map_or(rest, |end| &rest[..end]);
+            if is_loopback_authority(authority) {
+                Ok(())
+            } else {
+                Err(PairingError::input(NOT_LOCAL))
+            }
+        }
+        _ => Err(PairingError::input(NOT_LOCAL)),
+    }
+}
+
+/// True for `localhost`, `127.0.0.1`, `[::1]` and any other literal loopback IP, with or without a
+/// port or user info. A name other than `localhost` is not resolved.
+fn is_loopback_authority(authority: &str) -> bool {
+    let host = authority.rsplit('@').next().unwrap_or(authority);
+    let host = match host.strip_prefix('[') {
+        Some(rest) => rest.split_once(']').map_or(rest, |(inside, _)| inside),
+        None => host.split(':').next().unwrap_or(host),
+    };
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
 /// What the encrypted file holds: the Electron-compatible packed JSON `{ token, server }`.
 pub fn pack_pairing(token: &str, server: &str) -> String {
     serde_json::json!({ "token": token, "server": server }).to_string()
@@ -183,6 +219,7 @@ pub fn pair_with<E: Exchanger + ?Sized>(
     } else {
         server
     };
+    check_server(&target)?;
     to_access_token(exchanger, &target, &value, is_pairing_link(raw))
         .map(|token| Pairing::new(token, target))
         .map_err(|error| PairingError {
@@ -209,10 +246,13 @@ impl<C: Cipher> PairingStore<C> {
         Self::new(TokenStore::in_dir(dir, cipher), base_url)
     }
 
+    /// The saved pairing, unless it is empty or names a server that is neither on this computer
+    /// nor https: such a pairing is not used.
     pub fn load(&self) -> Option<Pairing> {
         let text = self.store.read();
         let pairing = unpack_pairing(&text, &self.base_url);
-        (!pairing.token.is_empty()).then_some(pairing)
+        let usable = !pairing.token.is_empty() && check_server(&pairing.server).is_ok();
+        usable.then_some(pairing)
     }
 
     pub fn save(&self, pairing: &Pairing) -> bool {
@@ -314,11 +354,60 @@ mod tests {
     }
 
     #[test]
+    fn https_is_accepted_for_any_host_and_http_is_accepted_for_loopback() {
+        assert!(check_server("https://example.com").is_ok());
+        assert!(check_server("https://192.168.1.5:3773").is_ok());
+        assert!(check_server("https://127.0.0.1:3773").is_ok());
+        assert!(check_server("http://127.0.0.1:3773").is_ok());
+        assert!(check_server("http://[::1]:3773").is_ok());
+        assert!(check_server("http://localhost:3773").is_ok());
+        assert!(check_server("HTTPS://Host.Test:9").is_ok());
+    }
+
+    #[test]
+    fn a_plain_http_server_somewhere_else_is_refused() {
+        assert_eq!(
+            check_server("http://192.168.1.5:3773").unwrap_err().message,
+            "This server is not on this computer and does not use https."
+        );
+        assert_eq!(
+            check_server("http://example.com").unwrap_err().message,
+            "This server is not on this computer and does not use https."
+        );
+        assert_eq!(
+            check_server("not a url").unwrap_err().message,
+            "This server is not on this computer and does not use https."
+        );
+    }
+
+    #[test]
+    fn a_pasted_link_to_a_plain_http_server_somewhere_else_is_refused_before_any_call() {
+        let fake = Fake::access();
+        let error = pair_with(
+            &fake,
+            "http://127.0.0.1:3773",
+            "http://192.168.1.5:3773/pair#token=p1",
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.message,
+            "This server is not on this computer and does not use https."
+        );
+        assert!(fake.asked.lock().unwrap().is_empty());
+        let error = pair_with(&fake, "http://10.0.0.2:3773", "access-3").unwrap_err();
+        assert_eq!(
+            error.message,
+            "This server is not on this computer and does not use https."
+        );
+        assert!(fake.asked.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn the_stored_value_round_trips_and_an_older_bare_token_still_reads() {
-        let packed = pack_pairing("tok", "http://host:3773");
+        let packed = pack_pairing("tok", "https://host:3773");
         assert_eq!(
             unpack_pairing(&packed, "http://default"),
-            Pairing::new("tok", "http://host:3773")
+            Pairing::new("tok", "https://host:3773")
         );
         assert_eq!(
             unpack_pairing("bare", "http://default"),
@@ -340,13 +429,13 @@ mod tests {
         let pairing = pair_with(
             &fake,
             "http://127.0.0.1:3773",
-            "http://host:9000/pair#token=p1",
+            "https://host:9000/pair#token=p1",
         )
         .unwrap();
-        assert_eq!(pairing, Pairing::new("access-1", "http://host:9000"));
+        assert_eq!(pairing, Pairing::new("access-1", "https://host:9000"));
         assert_eq!(
             fake.asked.lock().unwrap().as_slice(),
-            ["http://host:9000/oauth/token"]
+            ["https://host:9000/oauth/token"]
         );
     }
 
@@ -411,14 +500,23 @@ mod tests {
         let dir = temp_dir("store");
         let store = PairingStore::in_dir(&dir, Flip, "http://127.0.0.1:3773");
         assert_eq!(store.load(), None);
-        assert!(store.save(&Pairing::new("access-1", "http://host:9000")));
+        assert!(store.save(&Pairing::new("access-1", "https://host:9000")));
         assert_eq!(
             store.load(),
-            Some(Pairing::new("access-1", "http://host:9000"))
+            Some(Pairing::new("access-1", "https://host:9000"))
         );
         let raw = std::fs::read(crate::token::token_file(&dir)).unwrap();
         assert!(!raw.windows(8).any(|window| window == b"access-1"));
         assert!(store.remove());
+        assert_eq!(store.load(), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_saved_pairing_on_a_plain_http_server_somewhere_else_is_not_used() {
+        let dir = temp_dir("refused");
+        let store = PairingStore::in_dir(&dir, Flip, "http://127.0.0.1:3773");
+        assert!(store.save(&Pairing::new("access-1", "http://192.168.1.5:3773")));
         assert_eq!(store.load(), None);
         let _ = std::fs::remove_dir_all(dir);
     }
