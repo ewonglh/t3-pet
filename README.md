@@ -1,5 +1,10 @@
 # t3-pet
 
+[![Latest release](https://img.shields.io/github/v/release/ewonglh/t3-pet?label=release&color=346bf1)](https://github.com/ewonglh/t3-pet/releases)
+[![Windows](https://img.shields.io/badge/platform-Windows-0078d6)](#install)
+[![Built with Rust](https://img.shields.io/badge/built%20with-Rust-dea584)](#build-from-source)
+[![MIT licence](https://img.shields.io/github/license/ewonglh/t3-pet?color=3fb950)](LICENSE)
+
 > **Unofficial.** t3-pet is a fan project. It is not affiliated with or endorsed by T3 Tools, Inc.
 > "T3" and "T3 Code" belong to their owners.
 
@@ -9,6 +14,13 @@ card appears beside the pet. Click the card and T3 Code opens that thread.
 
 This is a fork of [kausthubh-coder/t3-pet](https://github.com/kausthubh-coder/t3-pet) (MIT). It has
 been rewritten in Rust, with new cards, settings, themes and a pet catalogue.
+
+<table>
+<tr>
+<td align="center"><img src="assets/overlay-cards.png" width="420" alt="Pip standing under the hover pill, with a finished-thread card in front of a stack of four"><br><sub>A finished thread, with the pill open</sub></td>
+<td align="center"><img src="assets/overlay-working.png" width="420" alt="A working thread's card with a blue reply button and a red stop button, above Pip"><br><sub>A thread that is still working</sub></td>
+</tr>
+</table>
 
 ## Install
 
@@ -50,6 +62,8 @@ Pip, a small robot, is built in. To add more, open Settings → Pet → Browse a
 [Petdex](https://github.com/crafter-station/petdex) catalogue. t3-pet also picks up pets in
 `~/.petdex/pets` and `~/.codex/pets`. [docs/pets.md](docs/pets.md) covers the format and the
 optional gaze frames.
+
+![Pip stepping through its animation states](assets/demo.gif)
 
 ## Limits
 
