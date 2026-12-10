@@ -152,7 +152,10 @@ mod tests {
 
     #[test]
     fn the_updater_is_built_with_the_release_key() {
-        assert_ne!(VERIFYING_KEY, [0u8; 32], "the key must not be a placeholder");
+        assert_ne!(
+            VERIFYING_KEY, [0u8; 32],
+            "the key must not be a placeholder"
+        );
         assert!(config().is_ok(), "the updater builds with the key set");
     }
 
