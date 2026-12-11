@@ -1,0 +1,246 @@
+//! The non-Windows face of this crate: honest stubs for every name the app imports.
+//!
+//! Nothing here pretends to work. Each item names the macOS or Linux API that the real version
+//! needs, and answers with the empty, absent or failed value until that version lands. The tray
+//! and the secure store refuse outright rather than acting as if they succeeded.
+
+use std::path::Path;
+use std::sync::mpsc::Sender;
+
+use t3pet_core::shell::{TrayAction, TrayItem};
+use t3pet_core::{DisplayMode, DisplayRect};
+
+/// The name prefixes for the single-instance lock; portable, so previews and tests agree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstanceNames {
+    /// The lock name; macOS will map it to a lock file in the user data directory.
+    pub mutex: String,
+    /// The wake name; macOS will map it to a distributed notification or named pipe.
+    pub wake: String,
+}
+
+impl InstanceNames {
+    /// The production names; macOS will scope them to the current user, as the Windows SID does.
+    pub fn production() -> Self {
+        Self {
+            mutex: "dev.t3.pet.single-instance".to_owned(),
+            wake: "dev.t3.pet.wake".to_owned(),
+        }
+    }
+
+    /// A preview's own names, hashed from its root so no path text reaches a lock name.
+    pub fn for_preview_root(root: &Path) -> Self {
+        let leaf = root
+            .file_name()
+            .map(|name| name.to_string_lossy().to_lowercase())
+            .unwrap_or_else(|| "root".to_owned());
+        let tag = format!(
+            "{:016x}-{:08x}",
+            fnv1a(root.to_string_lossy().to_lowercase().as_bytes()),
+            fnv1a(leaf.as_bytes()) as u32
+        );
+        Self {
+            mutex: format!("dev.t3.pet.preview.{tag}.single-instance"),
+            wake: format!("dev.t3.pet.preview.{tag}.wake"),
+        }
+    }
+}
+
+/// FNV-1a, 64-bit: the same stable digest the Windows names use.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// The single-instance guard once a real lock exists; today it holds nothing and locks nothing.
+pub struct SingleInstance;
+
+impl SingleInstance {
+    /// Always `Some`: macOS will take a lock file with `flock` in the user data directory.
+    pub fn acquire(_on_second_instance: impl Fn() + Send + 'static) -> Option<Self> {
+        Some(Self)
+    }
+
+    /// Always `Some`: a preview will take its own lock file named by [`InstanceNames`].
+    pub fn acquire_with(
+        _names: &InstanceNames,
+        _on_second_instance: impl Fn() + Send + 'static,
+    ) -> Option<Self> {
+        Some(Self)
+    }
+}
+
+/// A tray icon image; macOS will build one from `NSImage` through `tray-icon` on the main thread.
+#[derive(Clone, Debug, Default)]
+pub struct Icon;
+
+/// What the tray shows; portable, so the app can build it before any platform can draw it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TrayState {
+    /// The status line, for example `T3: Working - Add a T3 Code Screen Pet`.
+    pub head: String,
+    /// Where the status came from, for example `Live: reading T3 Code state`.
+    pub source: String,
+    pub gravity: bool,
+    pub following: bool,
+    pub display: DisplayMode,
+    pub unread_count: u32,
+    /// Installed pets as `(key, name)`, in menu order.
+    pub installed_pets: Vec<(String, String)>,
+    pub chosen_pet_key: Option<String>,
+    /// The state forced from the State submenu, as a `PetState::key`; `None` means live.
+    pub forced_state: Option<String>,
+    pub test_keys_on: bool,
+    /// The accelerator shown for `live`, `idle`, `working`, `waiting`, `done` and `error`.
+    pub test_key_labels: [(String, String); 6],
+    /// The updater row at the top of the menu, absent when there is nothing to offer.
+    pub update: Option<TrayItem>,
+    /// A preview's own label; `None` is the production pet.
+    pub preview: Option<String>,
+}
+
+/// What the menu asks the app to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TrayCommand {
+    OpenSettings,
+    ToggleFollow(bool),
+    ToggleGravity(bool),
+    SetDisplay(DisplayMode),
+    PetIt,
+    MarkAllRead,
+    GoToSleep,
+    /// A pet by key, or Pip (the built-in pet) for `None`.
+    ChoosePet(Option<String>),
+    /// A forced state by key, or live T3 status for `None`.
+    ForceState(Option<String>),
+    /// The updater row: download the offered release, or restart to install it.
+    Update(TrayAction),
+    Quit,
+    /// The icon was clicked.
+    MenuOpening,
+}
+
+/// The text a tray attempt fails with until a real tray exists.
+const TRAY_NOT_SUPPORTED: &str = "the tray icon is not supported on this platform yet";
+
+/// The running tray icon once one exists; today nothing is ever created.
+pub struct TrayHandle;
+
+impl TrayHandle {
+    /// Always `Err`: macOS will create an `NSStatusItem` through `tray-icon` on the main thread.
+    pub fn spawn(
+        _icon: Icon,
+        _state: TrayState,
+        _commands: Sender<TrayCommand>,
+    ) -> Result<Self, String> {
+        Err(TRAY_NOT_SUPPORTED.to_owned())
+    }
+
+    /// A no-op: with no status item there is nothing to redraw.
+    pub fn update(&self, _state: TrayState) {}
+}
+
+/// An image cut from a Petdex sheet; macOS will crop it into an `NSImage` for the status item.
+pub fn tray_icon_from_sheet(_sheet: &[u8]) -> Result<Icon, String> {
+    Err(TRAY_NOT_SUPPORTED.to_owned())
+}
+
+/// Where the pointer is; macOS will read `CGEvent` location through Core Graphics.
+pub fn cursor_pos() -> Option<(i32, i32)> {
+    None
+}
+
+/// The box of the front window; macOS will use `CGWindowListCopyWindowInfo` from Core Graphics.
+pub fn foreground_rect() -> Option<DisplayRect> {
+    None
+}
+
+/// One display, in the same shape the Windows version reports.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MonitorInfo {
+    /// The display handle; macOS will use a `CGDirectDisplayID`.
+    pub id: isize,
+    /// The whole display, including the menu bar and Dock.
+    pub bounds: DisplayRect,
+    /// The part the shell leaves to apps, which is where the pet walks.
+    pub work_area: DisplayRect,
+    /// 1.0 at standard resolution, 2.0 on a Retina display, and so on.
+    pub scale: f64,
+}
+
+/// Every connected display; macOS will enumerate `CGDirectDisplayID`s through Core Graphics.
+pub fn monitors() -> Vec<MonitorInfo> {
+    Vec::new()
+}
+
+/// Whether any mouse button is held; macOS will read `NSEvent.pressedMouseButtons` from AppKit.
+pub fn mouse_buttons_down() -> bool {
+    false
+}
+
+/// Lets the next app take focus; macOS will activate it with `NSRunningApplication` from AppKit.
+pub fn lend_foreground(_hwnd: isize) {}
+
+/// Re-raises the overlay above other windows; macOS will set `NSWindow.level` from AppKit.
+pub fn reassert_topmost() -> usize {
+    0
+}
+
+/// The text an open attempt fails with until the platform hand-off exists.
+const OPEN_NOT_SUPPORTED: &str = "opening links is not supported on this platform yet";
+
+/// Opens a URL; macOS will hand it to `NSWorkspace.open` from AppKit.
+pub fn open_url(_url: &str) -> Result<(), String> {
+    Err(OPEN_NOT_SUPPORTED.to_owned())
+}
+
+/// Starts the app registered for a scheme; macOS will ask Launch Services through AppKit.
+pub fn open_protocol_app(_scheme: &str) -> Result<(), String> {
+    Err(OPEN_NOT_SUPPORTED.to_owned())
+}
+
+/// Whether apps are drawn dark; macOS will read the `AppleInterfaceStyle` default from Foundation.
+pub fn system_uses_dark_theme() -> bool {
+    false
+}
+
+/// Whether the system asks for reduced motion; macOS will read it from `NSWorkspace` in AppKit.
+pub fn system_reduced_motion() -> bool {
+    false
+}
+
+/// Names the process in the shell; macOS will set the bundle identity, which needs a real bundle.
+pub fn set_app_user_model_id(_id: &str) {}
+
+/// The text a secure-storage attempt fails with until the Keychain version exists.
+const NO_SECURE_STORAGE: &str = "no secure storage on this platform yet";
+
+/// Seals bytes for this user; macOS will use the Keychain through the Security framework.
+pub fn protect_data(_plain: &[u8]) -> Result<Vec<u8>, String> {
+    Err(NO_SECURE_STORAGE.to_owned())
+}
+
+/// Opens sealed bytes; macOS will use the Keychain through the Security framework.
+pub fn unprotect_data(_sealed: &[u8]) -> Result<Vec<u8>, String> {
+    Err(NO_SECURE_STORAGE.to_owned())
+}
+
+/// The token store cipher; macOS will seal through the Keychain, not a pass-through.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DpapiCipher;
+
+impl t3pet_core::Cipher for DpapiCipher {
+    /// Always fails: macOS will encrypt with the Keychain through the Security framework.
+    fn encrypt(&self, _plain: &[u8]) -> Result<Vec<u8>, String> {
+        Err(NO_SECURE_STORAGE.to_owned())
+    }
+
+    /// Always fails: macOS will decrypt with the Keychain through the Security framework.
+    fn decrypt(&self, _sealed: &[u8]) -> Result<Vec<u8>, String> {
+        Err(NO_SECURE_STORAGE.to_owned())
+    }
+}
