@@ -1028,6 +1028,9 @@ pub fn write_settings(path: impl AsRef<Path>, settings: &Settings) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
     #[test]
     fn pet_key_rejects_dot_segments() {
         assert!(!valid_pet_key("."));
@@ -1035,9 +1038,6 @@ mod tests {
         assert!(valid_pet_key("a.b"));
         assert!(valid_pet_key("...x"));
     }
-
-    use super::*;
-    use std::path::PathBuf;
 
     fn temp_dir(name: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()

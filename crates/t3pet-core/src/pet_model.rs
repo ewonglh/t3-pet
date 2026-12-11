@@ -1042,6 +1042,9 @@ pub fn filter_pets<T: Clone>(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use serde_json::json;
+
     #[test]
     fn pet_key_rejects_dot_segments() {
         assert!(!valid_pet_key("."));
@@ -1049,9 +1052,6 @@ mod tests {
         assert!(valid_pet_key("a.b"));
         assert!(valid_pet_key("...x"));
     }
-
-    use super::*;
-    use serde_json::json;
 
     fn temp_dir(name: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()
