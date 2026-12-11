@@ -603,8 +603,12 @@ fn data_dir() -> PathBuf {
 /// Where settings and cards live: `~/Library/Application Support/t3-pet` on macOS.
 #[cfg(target_os = "macos")]
 fn data_dir() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    home.join("Library").join("Application Support").join("t3-pet")
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    home.join("Library")
+        .join("Application Support")
+        .join("t3-pet")
 }
 
 /// Where settings and cards live: `$XDG_CONFIG_HOME/t3-pet`, or `~/.config/t3-pet`, elsewhere.
