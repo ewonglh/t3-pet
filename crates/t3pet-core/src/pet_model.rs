@@ -625,9 +625,11 @@ fn fail(reason: impl Into<String>) -> PetError {
     PetError(reason.into())
 }
 
-/// True for the pet key rule: letters, digits, dot, dash and underscore.
+/// True for the pet key rule: letters, digits, dot, dash and underscore, but never `.` or `..`.
 pub fn valid_pet_key(key: &str) -> bool {
     !key.is_empty()
+        && key != "."
+        && key != ".."
         && key
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
@@ -1042,6 +1044,14 @@ pub fn filter_pets<T: Clone>(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn pet_key_rejects_dot_segments() {
+        assert!(!valid_pet_key("."));
+        assert!(!valid_pet_key(".."));
+        assert!(valid_pet_key("a.b"));
+        assert!(valid_pet_key("...x"));
+    }
 
     fn temp_dir(name: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()
