@@ -1,25 +1,43 @@
-//! Windows platform glue: the cursor the pet tracks, the notification-area icon and menu, and the
+//! Platform glue: the cursor the pet tracks, the notification-area icon and menu, and the
 //! hand-offs to T3 Code and the shell.
 //!
-//! t3-pet is Windows 11 only, so the crate is empty on anything else rather than carrying stubs
-//! that pretend to answer.
+//! Windows has the real implementation. Every other platform compiles the same names from
+//! `stub`, which answers honestly rather than pretending, so the app crate can build while the
+//! macOS and Linux versions are written.
 
-#![cfg(windows)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+#[cfg(windows)]
 pub mod single_instance;
+#[cfg(windows)]
 pub mod tray;
+#[cfg(windows)]
 pub mod win32;
 
+#[cfg(not(windows))]
+mod stub;
+
+#[cfg(windows)]
 pub use single_instance::{InstanceNames, SingleInstance};
+#[cfg(windows)]
 pub use tray::{TrayCommand, TrayHandle, TrayState, tray_icon_from_sheet};
+#[cfg(windows)]
 pub use win32::{
     DpapiCipher, MonitorInfo, cursor_pos, foreground_rect, lend_foreground, monitors,
     mouse_buttons_down, open_protocol_app, open_url, protect_data, reassert_topmost,
     set_app_user_model_id, system_reduced_motion, system_uses_dark_theme, unprotect_data,
 };
 
+#[cfg(not(windows))]
+pub use stub::{
+    DpapiCipher, Icon, InstanceNames, MonitorInfo, SingleInstance, TrayCommand, TrayHandle,
+    TrayState, cursor_pos, foreground_rect, lend_foreground, monitors, mouse_buttons_down,
+    open_protocol_app, open_url, protect_data, reassert_topmost, set_app_user_model_id,
+    system_reduced_motion, system_uses_dark_theme, tray_icon_from_sheet, unprotect_data,
+};
+
 /// A NUL-terminated UTF-16 copy of `text`, the form every Win32 `W` call takes.
+#[cfg(windows)]
 pub(crate) fn wide(text: &str) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
 
@@ -29,7 +47,7 @@ pub(crate) fn wide(text: &str) -> Vec<u16> {
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::wide;
 
