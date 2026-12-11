@@ -590,12 +590,32 @@ fn on_event(pet: &mut Pet, event: OverlayEvent) {
     pet.on_event(event);
 }
 
+/// Where settings and cards live: `%APPDATA%\t3-pet` on Windows.
+#[cfg(windows)]
 fn data_dir() -> PathBuf {
     let home = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))
         .unwrap_or_default();
     home.join("t3-pet")
+}
+
+/// Where settings and cards live: `~/Library/Application Support/t3-pet` on macOS.
+#[cfg(target_os = "macos")]
+fn data_dir() -> PathBuf {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    home.join("Library").join("Application Support").join("t3-pet")
+}
+
+/// Where settings and cards live: `$XDG_CONFIG_HOME/t3-pet`, or `~/.config/t3-pet`, elsewhere.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn data_dir() -> PathBuf {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .unwrap_or_default();
+    config.join("t3-pet")
 }
 
 /// The test container imports the pure helpers without starting a pet.

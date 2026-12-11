@@ -1,8 +1,7 @@
 name: Portable validation
 
 # Checks that the shared crates compile and pass tests on macOS and Linux. Windows stays covered
-# by native-validation.yml. The app crate is expected to fail until the macOS platform module
-# lands, so its check is allowed to fail.
+# by native-validation.yml. The app crate is checked too, so the macOS and Linux builds keep compiling.
 on:
   pull_request:
     paths:
@@ -50,7 +49,5 @@ jobs:
         run: cargo check --locked -p t3pet-core -p t3pet-status -p t3pet-petdex -p t3pet-ui -p t3pet-platform
       - name: Test portable crates
         run: cargo test --locked -p t3pet-core -p t3pet-status -p t3pet-petdex -p t3pet-ui
-      # Expected to fail until the macOS platform module lands; remove this once it passes.
-      - name: Check the app crate (expected to fail on macOS)
-        continue-on-error: true
+      - name: Check the app crate
         run: cargo check --locked -p t3pet-app
