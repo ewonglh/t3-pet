@@ -1,0 +1,140 @@
+# macOS and Linux support
+
+Status: researched, not started; research date 12/12/2026, issue #235.
+
+## Where we are
+
+The spike ran `cargo check` per crate on `ubuntu-latest` and `macos-latest` (workflow `portable-spike.yml` on branch `spike/235-portable-build`, Actions run 48820677876, `origin/main` at `f74fa96`, v0.7.1). Both OSes fail in the same places, so nothing found here is macOS-specific.
+
+Passes on both OSes:
+- `t3pet-core`, `t3pet-status`, `t3pet-petdex` (check) and `t3pet-ui` (Rune, winit, wgpu).
+- `t3pet-platform` compiles only because `crates/t3pet-platform/src/lib.rs:7` is `#![cfg(windows)]`, so the crate is empty off Windows.
+- On Linux, only `libssl-dev` shows evidence of being needed. `libxkbcommon`, `libwayland`, `libx11`, `libxcb` and `libvulkan` dev headers were installed but not proven necessary.
+
+Fails on both OSes:
+- `t3pet-app`: ten errors, all unresolved `t3pet_platform` names (`crates/t3pet-app/src/main.rs:52`, `crates/t3pet-app/src/backend.rs:12`), plus `reassert_topmost` (`crates/t3pet-app/src/backend.rs:220`).
+- `t3pet-petdex`: `an_absolute_spritesheet_path_is_rejected` fails (`crates/t3pet-petdex/src/lib.rs:315`). The fixture at `:319` uses `C:/elsewhere/spritesheet.png`, which Unix does not treat as absolute, so the check at `:156` accepts it.
+- The failing test binary stops `cargo test`, so `t3pet-status` tests never ran.
+- `rust-toolchain.toml` pins `channel = "stable-x86_64-pc-windows-msvc"`, which rustup rejects off Windows.
+
+## Recommendation
+
+Order: macOS, then Linux X11, then Linux Wayland with a reduced feature set.
+
+- macOS first: every capability the pet needs exists, and none needs a privacy permission. The cost is 99 USD/year plus a Mac runner for signing.
+- Linux X11 second: override-redirect plus XShape gives per-rectangle click-through, `XQueryPointer` gives the cursor, and `XGrabKey` needs no portal. Transparency needs a running compositor.
+- Linux Wayland third, reduced: the gaps are protocol limits, not bugs we can fix cheaply.
+
+What to cut on Wayland:
+- Cursor following: cut it. Anchor the pet per output, move it on hotkey or tray click, and track only while the pointer is over our own surface.
+- Per-element click-through: keep whole-surface only, and allow regions only where `zwlr_layer_shell_v1` exists (KDE, sway, Hyprland, river), never on GNOME.
+- GNOME: no layer-shell and no tray. Ship the XWayland fallback, tell users to add an AppIndicator extension, and call always-on-top best effort.
+- Global hotkeys: portal only, with a consent dialog per binding. Fall back to clicking the tray icon.
+- Flatpak: do not ship in v1. Inside it, updates go through the sandbox.
+
+## What each platform can do
+
+A footnote marked unverified is prior knowledge, not a tested result.
+
+| Capability | macOS | X11 | Wayland |
+|---|---|---|---|
+| Always on top | yes | yes | partly [1] |
+| Transparent window | yes | partly [2] | yes |
+| Click-through | partly [3] | yes | partly [1] |
+| Follow cursor, global pointer | yes | yes | no [4] |
+| Global mouse-button state | partly [5] | yes | no [4] |
+| Global hotkeys | yes | yes | partly [6] |
+| Tray icon | yes | yes | partly [7] |
+| Launch at login | yes [8] | yes | yes |
+| Multiple displays and DPI | yes | partly [9] | partly [10] |
+| Above fullscreen apps and Spaces | partly [11] | yes | partly [12] |
+| URL scheme, focus another app | yes | yes | partly [13] |
+
+- [1] Wayland: only with `zwlr_layer_shell_v1` (`Layer::Overlay`). GNOME has no layer-shell, falls back to XWayland, and otherwise reports `placement`, `always_on_top` and `click_through` as unsupported.
+- [2] X11: needs a compositing manager, else the window is black or the alpha tears.
+- [3] macOS: whole window only, through `setIgnoresMouseEvents`. Per-element regions are unverified.
+- [4] No global pointer or button protocol. Rune knows only the last position seen on its own surfaces.
+- [5] macOS: `NSEvent` global monitors need Accessibility, while `CGEventSource.buttonState` needs none. Which works is unverified.
+- [6] Wayland: `org.freedesktop.portal.GlobalShortcuts` only, a consent dialog per binding, and support varies by desktop.
+- [7] Wayland: StatusNotifierItem needs a tray host (KDE, waybar, most bars). GNOME needs an extension.
+- [8] macOS 13+ with a real `.app` bundle. An unbundled binary reports `NotFound`.
+- [9] X11: exact only where displays share a scale, so mixed 100%/125% desktops misplace rects.
+- [10] Wayland: fractional scaling is compositor-side, and Rune notes that GNOME at 125% differs from winit's integer scale.
+- [11] macOS: a non-activating `NSPanel`, but floating above a fullscreen app depends on `collectionBehavior`. Unverified.
+- [12] Wayland: `Layer::Overlay` is documented as above fullscreen. Whether each compositor honours that is unverified.
+- [13] Wayland: needs an `xdg_activation_v1` token, and a background app usually cannot raise itself. Unverified.
+
+## What has to change in the code
+
+| Capability | Where (file:line) | Difficulty |
+|---|---|---|
+| Topmost, with a 2 s re-raise | `crates/t3pet-platform/src/win32.rs:185`, `:205`, `crates/t3pet-app/src/backend.rs:218`, `crates/t3pet-app/src/main.rs:431` | macOS medium, X11 easy, Wayland hard |
+| Click-through regions | `crates/t3pet-app/src/main.rs:432`, `crates/t3pet-ui/src/overlay.rs:541` | easy-medium, app side unchanged |
+| Transparent background | `crates/t3pet-app/src/main.rs:423` | easy on all three |
+| Cursor position | `crates/t3pet-platform/src/win32.rs:42`, `crates/t3pet-app/src/backend.rs:223` | macOS easy, X11 easy, Wayland impossible |
+| Global mouse-button state | `crates/t3pet-platform/src/win32.rs:160`, `crates/t3pet-app/src/backend.rs:228` | macOS medium (permission), X11 easy, Wayland hard |
+| Monitor list and work areas | `crates/t3pet-platform/src/win32.rs:67`, `crates/t3pet-app/src/pet.rs:497` | medium |
+| Foreground window rect | `crates/t3pet-platform/src/win32.rs:51`, `crates/t3pet-app/src/pet.rs:41` | medium, hard on Wayland |
+| Global hotkeys | `crates/t3pet-app/src/main.rs:434`, `:558` | easy-medium, registration unverified |
+| Tray icon and menu | `crates/t3pet-platform/src/tray.rs:12`, `crates/t3pet-app/src/main.rs:520` | medium, backend unverified |
+| Single instance | `crates/t3pet-platform/src/single_instance.rs:165` | easy |
+| Launch at login | `crates/t3pet-app/src/settings_window.rs:359` | easy-medium |
+| App data folder | `crates/t3pet-app/src/main.rs:593`, `crates/t3pet-app/src/preview.rs:328` | easy |
+| Paired-token cipher (DPAPI) | `crates/t3pet-platform/src/win32.rs:464`, `crates/t3pet-app/src/main.rs:349` | easy-medium |
+| Theme and reduced motion | `crates/t3pet-platform/src/win32.rs:433`, `:444` | easy |
+| Self-update install dir | `crates/t3pet-app/src/update.rs:51` | medium on macOS |
+| Icon, subsystem, app id | `crates/t3pet-app/build.rs:18`, `crates/t3pet-app/src/main.rs:25`, `:262` | trivial |
+
+## Smallest steps to a Mac build
+
+1. Add a `macos-latest` job that runs `cargo build -p t3pet-app` and `cargo test -p t3pet-core -p t3pet-ui -p t3pet-status`, so the breakage list is measured rather than inferred.
+2. Give `t3pet-platform` a macOS face: stub the names imported at `crates/t3pet-app/src/main.rs:51-54` and `crates/t3pet-app/src/pet.rs:22-23` (cursor `None`, monitors empty, tray `Err`, single instance `Some`), in one new file.
+3. Drop the three non-platform Windows references: the subsystem attribute at `crates/t3pet-app/src/main.rs:25`, and `NativeDisplayId::Windows` at `:430` and `crates/t3pet-app/src/pet.rs:497`. `crates/t3pet-app/src/update.rs:135` already compiles away.
+4. Make `data_dir()` (`crates/t3pet-app/src/main.rs:593`) per OS, and let the preview harness run without `APPDATA` and `LOCALAPPDATA` (`crates/t3pet-app/src/preview.rs:328`).
+5. Use a pass-through `Cipher` on macOS instead of `DpapiCipher` (`crates/t3pet-app/src/main.rs:349`), then test on a real Mac: `--snap` first, then the overlay at a fixed `Rect` placement.
+
+Steps 1 to 4 total about 150 lines and need no Mac. Step 5 is the first one that does.
+
+## Cost and packaging
+
+- Apple Developer Program: 99 USD/year. Signing needs a Developer ID Application certificate, an App Store Connect API key, hardened runtime and entitlements, and a Mac, so a macOS CI runner. `cargo-packager`'s own signing options are unverified.
+- Linux: AppImage fits `self_update` best, and Rune's login item prefers `$APPIMAGE`, so autostart survives reboots. `.deb` is the second artefact and updates belong to `apt`.
+- Flatpak is not a `cargo-packager` target. Its sandbox also restricts autostart (Background portal) and global hotkeys (portal only).
+- `cargo-packager` offers `.app`, `.dmg`, AppImage, `.deb`, pacman and NSIS. The repo ships NSIS only today (`crates/t3pet-app/Cargo.toml:45`).
+- `self_update` has GitHub, GitLab, Gitea, Gitee and S3 backends, and verifies `.zip` and `.tar.gz` with zipsign. On macOS, replace the whole bundle: swapping files inside `Contents/MacOS` leaves stale resources and breaks the signature.
+- `rune bundle` is planned, not shipped (#6141). Do not depend on it.
+
+## Not known yet
+
+One bullet each; test on a Mac or Linux box before relying on them.
+
+Rune:
+- The macOS `NativeDisplayId` variant, and whether Rune enumerates displays itself.
+- Which Rune feature replaces `windows-system-material` (`Cargo.toml:27`) on macOS and Linux.
+- How `OverlayInput::Regions` is implemented, and whether the macOS and Linux backends honour it.
+- What `OverlayLevel::AboveOverlays` maps to on each OS.
+- Which API Rune uses for global keys, and which permissions that triggers.
+- What `rune::set_login_item` does on macOS and Linux, and whether it needs a bundle.
+- The `tray-icon` 0.28 and `muda` 0.22 backends: Linux GTK/GLib needs, and the macOS main-thread rule.
+
+T3 Code and the pet:
+- T3 Code's data path on macOS and Linux. `~/.t3/userdata` is a Windows observation, and macOS may use `~/Library/Application Support`.
+- Whether `t3code://` is registered on macOS and Linux, by which installer, and whether a second launch focuses the running app.
+- `self_update` replacing a file inside a signed `.app`, and whether the bundle must be re-signed.
+- macOS permissions for the pet's global reads: cursor position, mouse-button state and key monitoring.
+- `cargo-packager`'s macOS signing configuration.
+
+Linux dependencies:
+- Whether GTK and libappindicator are needed for the tray.
+- Whether the xkbcommon, Wayland, X11, XCB and Vulkan headers are needed at build time, given only `libssl-dev` showed evidence.
+
+Platform behaviour:
+- Whether the macOS panel floats above a fullscreen app, which depends on `collectionBehavior`.
+- Whether focusing another app from the pet is refused without Accessibility on macOS.
+- Whether macOS needs no privacy permission at all for this feature set. This is unverified as a general OS statement.
+- Whether some X11 window managers restack override-redirect windows oddly.
+- X11 URL scheme handling and focusing another app. There is no permission model, but it is untested.
+- Wayland feasibility overall. The judgement comes from the protocol surface, not from running anything.
+- Whether `Layer::Overlay` floats above fullscreen apps on KDE and GNOME.
+- Whether `xdg_activation_v1` lets a background Wayland app raise itself.
+- Whether a Wayland compositor can run headless on GitHub runners for automated overlay tests.
