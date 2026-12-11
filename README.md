@@ -5,11 +5,12 @@
 [![Built with Rust](https://img.shields.io/badge/built%20with-Rust-dea584)](#build-from-source)
 [![MIT licence](https://img.shields.io/github/license/ewonglh/t3-pet?color=3fb950)](LICENSE)
 
-A small desktop pet that tells you when your [T3 Code](https://github.com/pingdotgg/t3code) agents
-need you.
+A small desktop pet for [T3 Code](https://github.com/pingdotgg/t3code). It sits on top of your
+windows and watches your agent threads.
 
-It sits on top of your windows. When a thread finishes, fails or needs an answer, a card appears
-beside the pet. Click the card and T3 Code opens that thread. Windows only, for now.
+- A thread finishes, fails or needs an answer: a card appears beside the pet.
+- You click the card: T3 Code opens that thread.
+- Windows only, for now.
 
 <p align="center"><img src="assets/pet-in-action.gif" width="672" alt="Pip reacts to the pointer, the hover pill appears, and the bell opens a card with a blue reply button"></p>
 
@@ -21,16 +22,15 @@ beside the pet. Click the card and T3 Code opens that thread. Windows only, for 
    [releases page](https://github.com/ewonglh/t3-pet/releases).
 2. Run it. It installs for your user only, so there is no admin prompt.
 
-The installer isn't code-signed yet, so Windows SmartScreen will say the publisher is unknown.
-Choose **More info**, then **Run anyway**. Only run a file that came from the releases page.
-
-To update, open Settings → About and press **Check for updates**. Every update is checked against
-the project's signing key before it replaces the app.
+- The installer isn't code-signed yet, so Windows SmartScreen says the publisher is unknown. Choose
+  **More info**, then **Run anyway**. Only run a file from the releases page.
+- To update, open Settings → About and press **Check for updates**. Updates are checked against the
+  project's signing key before they replace the app.
 
 ## What it does
 
-Hover the pet and a small pill appears with three buttons: open T3 Code, show the cards, and
-Settings. Right-click the pet for more.
+- **Hover the pet** and a pill appears with three buttons: open T3 Code, show the cards, Settings.
+- **Right-click** the pet for more.
 
 <table>
 <tr>
@@ -39,22 +39,21 @@ Settings. Right-click the pet for more.
 </tr>
 </table>
 
-The cards are your recent threads. Dismiss one with its x or by swiping it away. Dismissing hides
-the card here and leaves the thread alone in T3 Code.
+- **Cards** are your recent threads. Dismiss one with its x or by swiping it away. That hides the
+  card here and leaves the thread alone in T3 Code.
+- **No setup needed.** t3-pet reads T3 Code's local database (read only) for cards and status.
+- **Pair it with T3 Code** and you can also stop a running thread, and reply to or queue a message
+  for one, straight from its card.
 
-With no setup, t3-pet reads T3 Code's local database (read only) to show cards and status. Pair it
-with T3 Code and you can also stop a running thread, and reply to or queue a message for one,
-straight from its card.
-
-The full tour (cards, keys, gravity, display following, pairing and Settings) is in
-[docs/usage.md](docs/usage.md).
+More (keys, gravity, display following, pairing, Settings): [docs/usage.md](docs/usage.md).
 
 ## Pets
 
-Pip, a small robot, is built in. To add more, open Settings → Pet → Browse and install one from the
-[Petdex](https://github.com/crafter-station/petdex) catalogue. t3-pet also picks up pets in
-`~/.petdex/pets` and `~/.codex/pets`. [docs/pets.md](docs/pets.md) covers the format and the
-optional gaze frames.
+- **Pip**, a small robot, is built in.
+- **Add more:** Settings → Pet → Browse, then install from the
+  [Petdex](https://github.com/crafter-station/petdex) catalogue.
+- **Already have some?** t3-pet also picks up pets in `~/.petdex/pets` and `~/.codex/pets`.
+- **Make your own:** [docs/pets.md](docs/pets.md) covers the format and the optional gaze frames.
 
 ![Pip stepping through its animation states](assets/demo.gif)
 
@@ -71,14 +70,14 @@ t3-pet never writes to T3 Code's own data.
 
 ## Coming from the Electron version
 
-Versions 0.6.1 to 0.6.3 offer the native version as an update. It replaces the old one and keeps
-your pet, your settings and launch at login. Version 0.6.0 and earlier can't update themselves, so
-run the latest installer once by hand.
+- **0.6.1 to 0.6.3** offer the native version as an update. It keeps your pet, your settings and
+  launch at login.
+- **0.6.0 and earlier** can't update themselves. Run the latest installer once by hand.
 
 ## Uninstall
 
-Settings → Apps → Installed apps → t3-pet. Your settings live in `%APPDATA%\t3-pet`; delete that
-folder too if you want them gone.
+1. Settings → Apps → Installed apps → t3-pet.
+2. Optional: delete `%APPDATA%\t3-pet` to remove your settings too.
 
 ## Build from source
 
@@ -90,20 +89,30 @@ cd t3-pet
 cargo run -p t3pet-app
 ```
 
-Before sending a change, run `cargo test --workspace`, `cargo fmt --all --check` and
-`cargo clippy --workspace --all-targets -- -D warnings`.
+Before sending a change, run:
 
-The crates are `t3pet-core` (logic), `t3pet-status` (reads T3 state), `t3pet-petdex` (pet
-downloads), `t3pet-platform` (Windows), `t3pet-ui` ([Rune](https://github.com/anomalyco/rune)
-views) and `t3pet-app` (the wiring). More: [docs/native-ci.md](docs/native-ci.md) for CI,
-[docs/native-preview.md](docs/native-preview.md) for trying a build without touching your real pet,
-and [docs/release.md](docs/release.md) for releases. The old Electron app is still in the repository
-(`src/`) but is no longer released.
+```
+cargo test --workspace
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+The crates:
+
+- `t3pet-core`: logic
+- `t3pet-status`: reads T3 state
+- `t3pet-petdex`: pet downloads
+- `t3pet-platform`: Windows
+- `t3pet-ui`: views, written in [Rune](https://github.com/anomalyco/rune)
+- `t3pet-app`: the wiring
+
+More docs: [CI](docs/native-ci.md), [trying a build without touching your real pet](docs/native-preview.md),
+[releases](docs/release.md). The old Electron app is still in `src/` but is no longer released.
 
 ## Where it came from
 
-This is a fork of [kausthubh-coder/t3-pet](https://github.com/kausthubh-coder/t3-pet) (MIT), rewritten
-in Rust with new cards, settings, themes and a pet catalogue.
+A fork of [kausthubh-coder/t3-pet](https://github.com/kausthubh-coder/t3-pet) (MIT), rewritten in
+Rust with new cards, settings, themes and a pet catalogue.
 
 - [Lucide](https://lucide.dev) icons (ISC).
 - The Petdex mark, from [crafter-station/petdex](https://github.com/crafter-station/petdex) (MIT, ©
