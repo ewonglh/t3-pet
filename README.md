@@ -10,7 +10,7 @@ windows and watches your agent threads.
 
 - A thread finishes, fails or needs an answer: a card appears beside the pet.
 - You click the card: T3 Code opens that thread.
-- Windows only, for now, and I have only tested it on Windows 11.
+- Windows only. Mac and Linux support coming soon.
 
 <p align="center"><img src="assets/pet-in-action.gif" width="672" alt="Pip reacts to the pointer, the hover pill appears, and the bell opens a card with a blue reply button"></p>
 
