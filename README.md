@@ -47,6 +47,14 @@ windows and watches your agent threads.
 
 More (keys, gravity, display following, pairing, Settings): [docs/usage.md](docs/usage.md).
 
+## Why I made it
+
+I like the pet in OpenAI's Codex app. I also wanted T3 Code as my control plane, so I can drive
+agents from the different subscriptions I have in one place. T3 Code had no pet, so I made one.
+
+- I want to see the status of my threads without keeping T3 Code open.
+- I want a cute pet I can play with while I wait.
+
 ## Pets
 
 - **Pip**, a small robot, is built in.
