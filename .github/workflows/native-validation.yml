@@ -28,10 +28,10 @@ jobs:
     env:
       T3PET_NO_UPDATE: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
       - name: Check the preview scripts and fixtures
@@ -50,10 +50,10 @@ jobs:
             $errors | ForEach-Object { Write-Host "Start-NativePreview.ps1:$($_.Extent.StartLineNumber): $($_.Message)" }
             exit 1
           }
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-on-failure: true
       - name: Check formatting
@@ -69,7 +69,7 @@ jobs:
           git diff --binary --no-ext-diff --no-textconv "--output=$formatPatch"
       - name: Keep formatting patch
         if: failure() && steps.format.outcome == 'failure'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: native-format
           path: ${{ runner.temp }}/native-format.patch
@@ -102,7 +102,7 @@ jobs:
         run: pwsh -File scripts/snap-scenes.ps1
       - name: Keep scene images
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: native-scenes
           path: target/snaps
@@ -120,14 +120,14 @@ jobs:
     env:
       T3PET_NO_UPDATE: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Build the release app
         run: cargo build --locked --release -p t3pet-app
       - name: Pack the preview bundle
@@ -139,7 +139,7 @@ jobs:
           node scripts/native-preview/package-preview.js --out=target/native-preview/native-preview-windows-x64 --sha=$sha
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Keep the preview bundle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: native-preview-windows-x64
           path: target/native-preview/native-preview-windows-x64

@@ -834,6 +834,8 @@ fn read_window(value: Option<&Value>) -> Option<WindowSize> {
 /// The pet key rule `pet.json`'s folder name follows: letters, digits, dot, dash, underscore.
 pub fn valid_pet_key(key: &str) -> bool {
     !key.is_empty()
+        && key != "."
+        && key != ".."
         && key
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
@@ -1026,6 +1028,14 @@ pub fn write_settings(path: impl AsRef<Path>, settings: &Settings) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pet_key_rejects_dot_segments() {
+        assert!(!valid_pet_key("."));
+        assert!(!valid_pet_key(".."));
+        assert!(valid_pet_key("a.b"));
+        assert!(valid_pet_key("...x"));
+    }
+
     use super::*;
     use std::path::PathBuf;
 
