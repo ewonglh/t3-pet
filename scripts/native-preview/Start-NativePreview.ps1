@@ -221,7 +221,18 @@ if (Test-Path -LiteralPath $sourceExe -PathType Leaf) {
   if ($appItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
     Fail "The profile's app folder $appDir is a symlink or junction; refusing to write."
   }
-  Copy-Item -LiteralPath $sourceFull -Destination $paths.Exe -Force
+  # A running preview keeps its exe open, so a second launch cannot overwrite it. When the copy
+  # already there is identical there is nothing to do; when it differs and is in use, say so.
+  $upToDate = (Test-Path -LiteralPath $paths.Exe -PathType Leaf) -and
+    ((Get-FileHash -LiteralPath $sourceFull -Algorithm SHA256).Hash -eq
+      (Get-FileHash -LiteralPath $paths.Exe -Algorithm SHA256).Hash)
+  if (-not $upToDate) {
+    try {
+      Copy-Item -LiteralPath $sourceFull -Destination $paths.Exe -Force -ErrorAction Stop
+    } catch {
+      Fail "Could not replace $($paths.Exe). If a preview from this profile is still running, quit it from its tray menu and try again. ($($_.Exception.Message))"
+    }
+  }
   $copied = $true
 } elseif (-not $PrepareOnly) {
   Fail "No native executable at $sourceExe. Unpack the preview bundle first (README.md beside this script, or docs/native-preview.md in the repository) or pass -ExePath."

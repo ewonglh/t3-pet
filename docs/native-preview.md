@@ -82,6 +82,11 @@ profile and starts it; a launch with `-Root` and no `-Scenario` keeps the data t
 Quit the preview from its own tray menu. Do not stop the Electron pet: the two use separate instance
 locks and separate data, and the launcher never touches another process.
 
+Launching the same profile again while it runs is safe. The launcher leaves the running exe alone when
+the bundle's copy is identical, and the second copy prints `t3-pet: already running` and exits. If the
+bundle has changed and the old exe is still in use, the launcher stops and asks you to quit the preview
+from its tray menu first.
+
 ## Change the data of a running preview
 
 With the preview open, rewrite its sample data without restarting it. The app picks the change up
