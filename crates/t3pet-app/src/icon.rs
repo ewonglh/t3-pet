@@ -1,102 +1,56 @@
-//! The app icon's pure maths: find Pip's painted pixels in the first frame, take the square
-//! around them with a small even margin, resample it and wrap the PNGs in an ICO container.
+//! The app icon's pure helpers: resample the dedicated square artwork (`assets/icons/pip.png`)
+//! and wrap the PNGs in an ICO container.
 //!
 //! `build.rs` compiles this file too (as `mod icon`) to write `build/icon.ico` and the exe's
 //! resource; the app crate compiles it under `cfg(test)` so the helpers have tests. Keep it free
 //! of crate imports: the build script has none of the app's dependencies.
 
-/// One frame of a Petdex sheet, as in `t3pet_core::pet_model`.
-pub const FRAME_W: u32 = 192;
-pub const FRAME_H: u32 = 208;
 /// The sizes Windows asks an .ico for: taskbar, Alt+Tab, Explorer, shortcuts, large icons.
 pub const SIZES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
-/// A pixel this transparent or fainter is not painted (`icon-crop.js`).
-const ALPHA_MIN: u8 = 16;
-/// Of the icon's width, on every side: 5% keeps a little air, 95% is Pip.
-const MARGIN: f32 = 0.05;
+/// The smallest canvas the artwork may have: the largest entry is 256, so a smaller master would
+/// have to be upsampled.
+pub const MIN_CANVAS: u32 = 256;
 
-/// The painted pixels of a frame: `right` and `bottom` are exclusive.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Box {
-    pub left: u32,
-    pub top: u32,
-    pub right: u32,
-    pub bottom: u32,
-}
-
-/// The square to crop from the sheet, in source pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Square {
-    pub x: u32,
-    pub y: u32,
-    pub size: u32,
-}
-
-/// The box around the painted pixels of the frame at the image's top-left. The sheet is wider
-/// than one frame, so `stride` is the sheet's width. `None` when nothing in it is painted.
-pub fn painted_box(rgba: &[u8], stride: u32, w: u32, h: u32) -> Option<Box> {
-    let (mut left, mut right, mut top, mut bottom) = (w, 0, h, 0);
-    for y in 0..h {
-        for x in 0..w {
-            let at = ((y * stride + x) * 4 + 3) as usize;
-            if rgba.get(at).copied().unwrap_or(0) < ALPHA_MIN {
-                continue;
-            }
-            left = left.min(x);
-            right = right.max(x + 1);
-            top = top.min(y);
-            bottom = bottom.max(y + 1);
-        }
+/// Fails unless the artwork is a square, non-empty canvas at least [`MIN_CANVAS`] pixels wide.
+pub fn check_canvas(width: u32, height: u32) -> Result<(), String> {
+    if width == 0 || height == 0 {
+        return Err(format!("the icon artwork is empty ({width}x{height})"));
     }
-    (right > left && bottom > top).then_some(Box {
-        left,
-        top,
-        right,
-        bottom,
-    })
-}
-
-/// The square to crop: centred on the painted box, big enough that the box leaves [`MARGIN`] of
-/// the square's width on every side, and never larger than the frame.
-pub fn icon_square(painted: Option<Box>, w: u32, h: u32) -> Square {
-    let Some(painted) = painted else {
-        return Square {
-            x: 0,
-            y: 0,
-            size: w.min(h),
-        };
-    };
-    let bw = painted.right - painted.left;
-    let bh = painted.bottom - painted.top;
-    let size = ((bw.max(bh) as f32 / (1.0 - 2.0 * MARGIN)).ceil() as u32)
-        .max(1)
-        .min(w.min(h));
-    let cx = (painted.left + painted.right) as f32 / 2.0;
-    let cy = (painted.top + painted.bottom) as f32 / 2.0;
-    let x = (cx - size as f32 / 2.0).round().max(0.0) as u32;
-    let y = (cy - size as f32 / 2.0).round().max(0.0) as u32;
-    Square {
-        x: x.min(w - size),
-        y: y.min(h - size),
-        size,
+    if width != height {
+        return Err(format!(
+            "the icon artwork must be square, got {width}x{height}"
+        ));
     }
+    if width < MIN_CANVAS {
+        return Err(format!(
+            "the icon artwork is {width}x{height}, smaller than the {MIN_CANVAS}px master"
+        ));
+    }
+    Ok(())
 }
 
-/// A box-filter resample of `square` to `size` by `size` RGBA. At these sizes the pixel art is
-/// either near 1:1 or heavily downsampled, where a plain average reads fine.
-pub fn resize(square: &Square, rgba: &[u8], stride: u32, size: u32) -> Vec<u8> {
+/// A box-filter resample of the whole `width`×`width` RGBA canvas to `size`×`size`. The canvas is
+/// kept as drawn, transparent margins included: nothing is cropped or re-centred, so the icon
+/// keeps the same framing at every size.
+pub fn resize(rgba: &[u8], width: u32, size: u32) -> Vec<u8> {
     let mut out = vec![0u8; (size * size * 4) as usize];
-    let step = square.size as f32 / size as f32;
+    if width == 0 || size == 0 {
+        return out;
+    }
     for y in 0..size {
+        let y0 = (y as u64 * width as u64 / size as u64) as u32;
+        let y1 = (((y + 1) as u64 * width as u64 / size as u64) as u32)
+            .max(y0 + 1)
+            .min(width);
         for x in 0..size {
-            let x0 = square.x + (x as f32 * step) as u32;
-            let x1 = square.x + ((x + 1) as f32 * step) as u32;
-            let y0 = square.y + (y as f32 * step) as u32;
-            let y1 = square.y + ((y + 1) as f32 * step) as u32;
+            let x0 = (x as u64 * width as u64 / size as u64) as u32;
+            let x1 = (((x + 1) as u64 * width as u64 / size as u64) as u32)
+                .max(x0 + 1)
+                .min(width);
             let (mut r, mut g, mut b, mut a, mut n) = (0u32, 0u32, 0u32, 0u32, 0u32);
-            for sy in y0..(y0 + 1).max(y1) {
-                for sx in x0..(x0 + 1).max(x1) {
-                    let at = ((sy * stride + sx) * 4) as usize;
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    let at = ((sy * width + sx) * 4) as usize;
                     let Some(px) = rgba.get(at..at + 4) else {
                         continue;
                     };
@@ -109,10 +63,10 @@ pub fn resize(square: &Square, rgba: &[u8], stride: u32, size: u32) -> Vec<u8> {
             }
             let n = n.max(1);
             let at = ((y * size + x) * 4) as usize;
-            out[at] = (r / n) as u8;
-            out[at + 1] = (g / n) as u8;
-            out[at + 2] = (b / n) as u8;
-            out[at + 3] = (a / n) as u8;
+            out[at] = ((r + n / 2) / n) as u8;
+            out[at + 1] = ((g + n / 2) / n) as u8;
+            out[at + 2] = ((b + n / 2) / n) as u8;
+            out[at + 3] = ((a + n / 2) / n) as u8;
         }
     }
     out
@@ -149,18 +103,11 @@ pub fn ico(entries: &[(u32, Vec<u8>)]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
-    /// A 4x4 frame in a 8-wide sheet: a painted 2x2 square below and right of the origin.
-    fn sheet() -> Vec<u8> {
-        let stride = 8u32;
-        let mut rgba = vec![0u8; (stride * 4 * 4) as usize];
-        for y in 1..3 {
-            for x in 2..4 {
-                let at = ((y * stride + x) * 4) as usize;
-                rgba[at..at + 4].copy_from_slice(&[200, 100, 50, 255]);
-            }
-        }
-        rgba
+    /// A 2×2 canvas (stride 2): transparent top-left, painted elsewhere, so margins are visible.
+    fn canvas() -> Vec<u8> {
+        vec![0, 0, 0, 0, 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255]
     }
 
     #[test]
@@ -169,82 +116,47 @@ mod tests {
     }
 
     #[test]
-    fn the_painted_box_reads_the_first_frame_with_the_sheets_stride() {
-        let rgba = sheet();
-        assert_eq!(
-            painted_box(&rgba, 8, 4, 4),
-            Some(Box {
-                left: 2,
-                top: 1,
-                right: 4,
-                bottom: 3
-            })
-        );
-        // Nothing painted, and a faint pixel does not count.
-        assert_eq!(painted_box(&[0; 8 * 4 * 4], 8, 4, 4), None);
-        let mut faint = vec![0u8; 8 * 4 * 4];
-        faint[0] = 255;
-        faint[3] = ALPHA_MIN - 1;
-        assert_eq!(painted_box(&faint, 8, 4, 4), None);
+    fn the_canvas_check_rejects_empty_non_square_and_tiny_artwork() {
+        assert!(check_canvas(0, 0).unwrap_err().contains("empty"));
+        assert!(check_canvas(512, 0).unwrap_err().contains("empty"));
+        assert!(check_canvas(512, 256).unwrap_err().contains("square"));
+        assert!(check_canvas(256, 512).unwrap_err().contains("square"));
+        let tiny = check_canvas(128, 128).unwrap_err();
+        assert!(tiny.contains("smaller"), "{tiny}");
+        assert!(check_canvas(256, 256).is_ok());
+        assert!(check_canvas(512, 512).is_ok());
     }
 
     #[test]
-    fn the_square_centres_on_pip_with_a_small_even_margin_and_stays_in_the_frame() {
-        let painted = Some(Box {
-            left: 60,
-            top: 40,
-            right: 140,
-            bottom: 160,
-        });
-        let square = icon_square(painted, FRAME_W, FRAME_H);
-        // 120 tall / 0.9 = 133.3, rounded up.
-        assert_eq!(square.size, 134);
-        let (cx, cy) = ((60.0 + 140.0) / 2.0, (40.0 + 160.0) / 2.0);
-        assert!((square.x as f32 + square.size as f32 / 2.0 - cx).abs() <= 0.5);
-        assert!((square.y as f32 + square.size as f32 / 2.0 - cy).abs() <= 0.5);
-        // A frame painted edge to edge clamps to the frame's shorter side, centred vertically.
-        let full = icon_square(
-            Some(Box {
-                left: 0,
-                top: 0,
-                right: FRAME_W,
-                bottom: FRAME_H,
-            }),
-            FRAME_W,
-            FRAME_H,
-        );
-        assert_eq!((full.x, full.y, full.size), (0, 8, FRAME_W));
-        // Nothing painted falls back to the whole frame.
-        assert_eq!(
-            icon_square(None, FRAME_W, FRAME_H),
-            Square {
-                x: 0,
-                y: 0,
-                size: FRAME_W
-            }
-        );
+    fn resizing_averages_the_whole_canvas_into_a_square_of_the_size_asked_for() {
+        let rgba = canvas();
+        // 2 -> 1: the average of all four pixels, transparency included.
+        assert_eq!(resize(&rgba, 2, 1), vec![64, 64, 64, 191]);
+        // 2 -> 2 keeps the canvas exactly.
+        assert_eq!(resize(&rgba, 2, 2), rgba);
+        // 2 -> 4 replicates each pixel into a 2×2 block, so the transparent corner stays put.
+        let up = resize(&rgba, 2, 4);
+        assert_eq!(up.len(), 4 * 4 * 4);
+        assert_eq!(&up[0..4], &[0, 0, 0, 0]);
+        assert_eq!(&up[(3 * 4 + 3) * 4..], &[0, 0, 255, 255]);
+        assert_eq!(&up[3 * 4 * 4..3 * 4 * 4 + 4], &[0, 255, 0, 255]);
+        // Downsampling the upsampled canvas returns to the original.
+        assert_eq!(resize(&up, 4, 2), rgba);
     }
 
     #[test]
-    fn resizing_averages_the_crop_into_a_square_of_the_size_asked_for() {
-        let square = Square {
-            x: 2,
-            y: 1,
-            size: 2,
-        };
-        let rgba = sheet();
-        let px = resize(&square, &rgba, 8, 1);
-        assert_eq!(px, vec![200, 100, 50, 255]);
-        let px = resize(&square, &rgba, 8, 4);
-        assert_eq!(px.len(), 4 * 4 * 4);
-        assert_eq!(&px[0..4], &[200, 100, 50, 255]);
-        // Outside the painted crop the average is nothing at all.
-        let empty = Square {
-            x: 0,
-            y: 0,
-            size: 1,
-        };
-        assert_eq!(resize(&empty, &rgba, 8, 1), vec![0, 0, 0, 0]);
+    fn the_committed_artwork_is_a_512_square_rgba_canvas() {
+        let artwork = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/pip.png");
+        let bytes = std::fs::read(&artwork).expect("the dedicated Pip icon is part of the repo");
+        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+        let width = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
+        let height = u32::from_be_bytes(bytes[20..24].try_into().unwrap());
+        assert_eq!((width, height), (512, 512));
+        // 8-bit RGBA (colour type 6), not interlaced: the canvas the icon is resampled from.
+        assert_eq!(bytes[24], 8);
+        assert_eq!(bytes[25], 6);
+        assert_eq!(bytes[28], 0);
+        check_canvas(width, height).unwrap();
     }
 
     #[test]
@@ -265,5 +177,31 @@ mod tests {
             &[0, 0, 0, 0, 1, 0, 32, 0, 2, 0, 0, 0, 41, 0, 0, 0]
         );
         assert_eq!(&bytes[38..], &[1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn the_ico_directory_lists_every_size_at_increasing_offsets() {
+        let entries: Vec<(u32, Vec<u8>)> = SIZES
+            .iter()
+            .map(|&size| (size, vec![size as u8; 4]))
+            .collect();
+        let bytes = ico(&entries);
+        assert_eq!(&bytes[0..6], &[0, 0, 1, 0, 7, 0]);
+        let mut expected = 6 + SIZES.len() * 16;
+        for (index, size) in SIZES.iter().enumerate() {
+            let entry = &bytes[6 + index * 16..6 + (index + 1) * 16];
+            let side = if *size >= 256 { 0 } else { *size as u8 };
+            assert_eq!(entry[0], side);
+            assert_eq!(entry[1], side);
+            assert_eq!(u16::from_le_bytes([entry[4], entry[5]]), 1);
+            assert_eq!(u16::from_le_bytes([entry[6], entry[7]]), 32);
+            assert_eq!(u32::from_le_bytes(entry[8..12].try_into().unwrap()), 4);
+            assert_eq!(
+                u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize,
+                expected
+            );
+            expected += 4;
+        }
+        assert_eq!(bytes.len(), expected);
     }
 }

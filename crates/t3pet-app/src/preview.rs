@@ -231,7 +231,7 @@ impl Mode {
         if self.is_preview() {
             APP_NAME
         } else {
-            "t3-pet"
+            "T3 Pet"
         }
     }
 
@@ -837,7 +837,7 @@ mod tests {
         let production = Mode::Production;
         assert!(!production.is_preview());
         assert_eq!(production.app_id(), "dev.t3.pet");
-        assert_eq!(production.app_name(), "t3-pet");
+        assert_eq!(production.app_name(), "T3 Pet");
         assert_eq!(production.settings_name(), "T3 Pet settings");
         assert_eq!(production.instance_names(), InstanceNames::production());
         assert!(production.data_dir().ends_with("t3-pet"));
