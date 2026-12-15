@@ -13,14 +13,14 @@ use t3pet_core::{DisplayMode, DisplayRect};
 /// The name prefixes for the single-instance lock; portable, so previews and tests agree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstanceNames {
-    /// The lock name; macOS will map it to a lock file in the user data directory.
+    /// The lock name; macOS maps it to a lock file in the user data directory.
     pub mutex: String,
-    /// The wake name; macOS will map it to a distributed notification or named pipe.
+    /// The wake name; macOS maps it to a Unix-domain socket in the per-user temporary directory.
     pub wake: String,
 }
 
 impl InstanceNames {
-    /// The production names; macOS will scope them to the current user, as the Windows SID does.
+    /// The production names; macOS scopes them through the per-user data and temporary directories.
     pub fn production() -> Self {
         Self {
             mutex: "dev.t3.pet.single-instance".to_owned(),
@@ -47,7 +47,7 @@ impl InstanceNames {
 }
 
 /// FNV-1a, 64-bit: the same stable digest the Windows names use.
-fn fnv1a(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in bytes {
         hash ^= u64::from(*byte);
@@ -57,10 +57,13 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 }
 
 /// The single-instance guard once a real lock exists; today it holds nothing and locks nothing.
+/// macOS has the real version in `single_instance_macos`; this is the Linux and other stub.
+#[cfg(not(target_os = "macos"))]
 pub struct SingleInstance;
 
+#[cfg(not(target_os = "macos"))]
 impl SingleInstance {
-    /// Always `Some`: macOS will take a lock file with `flock` in the user data directory.
+    /// Always `Some`: Linux will take a lock file in the user data directory.
     pub fn acquire(_on_second_instance: impl Fn() + Send + 'static) -> Option<Self> {
         Some(Self)
     }
@@ -68,6 +71,7 @@ impl SingleInstance {
     /// Always `Some`: a preview will take its own lock file named by [`InstanceNames`].
     pub fn acquire_with(
         _names: &InstanceNames,
+        _data_dir: &Path,
         _on_second_instance: impl Fn() + Send + 'static,
     ) -> Option<Self> {
         Some(Self)

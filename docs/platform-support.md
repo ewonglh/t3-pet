@@ -1,6 +1,6 @@
 # macOS and Linux support
 
-Status: researched, not started; research date 12/12/2026, issue #235.
+Status: macOS groundwork and single-instance written, not yet run on a Mac; Linux not started. Research date 12/12/2026, issue #235.
 
 ## Where we are
 
@@ -77,7 +77,7 @@ A footnote marked unverified is prior knowledge, not a tested result.
 | Foreground window rect | `crates/t3pet-platform/src/win32.rs:51`, `crates/t3pet-app/src/pet.rs:41` | medium, hard on Wayland |
 | Global hotkeys | `crates/t3pet-app/src/main.rs:434`, `:558` | easy-medium, registration unverified |
 | Tray icon and menu | `crates/t3pet-platform/src/tray.rs:12`, `crates/t3pet-app/src/main.rs:520` | medium, backend unverified |
-| Single instance | `crates/t3pet-platform/src/single_instance.rs:165` | easy |
+| Single instance | `crates/t3pet-platform/src/single_instance.rs:165`, `crates/t3pet-platform/src/single_instance_macos.rs` | macOS lock file and Unix socket written, not yet run on a Mac; X11/Wayland easy |
 | Launch at login | `crates/t3pet-app/src/settings_window.rs:359` | easy-medium |
 | App data folder | `crates/t3pet-app/src/main.rs:593`, `crates/t3pet-app/src/preview.rs:328` | easy |
 | Paired-token cipher (DPAPI) | `crates/t3pet-platform/src/win32.rs:464`, `crates/t3pet-app/src/main.rs:349` | easy-medium |
@@ -88,7 +88,7 @@ A footnote marked unverified is prior knowledge, not a tested result.
 ## Smallest steps to a Mac build
 
 1. Add a `macos-latest` job that runs `cargo build -p t3pet-app` and `cargo test -p t3pet-core -p t3pet-ui -p t3pet-status`, so the breakage list is measured rather than inferred.
-2. Give `t3pet-platform` a macOS face: stub the names imported at `crates/t3pet-app/src/main.rs:51-54` and `crates/t3pet-app/src/pet.rs:22-23` (cursor `None`, monitors empty, tray `Err`, single instance `Some`), in one new file.
+2. Give `t3pet-platform` a macOS face: stub the names imported at `crates/t3pet-app/src/main.rs:51-54` and `crates/t3pet-app/src/pet.rs:22-23` (cursor `None`, monitors empty, tray `Err`; single instance has its own macOS lock in `single_instance_macos.rs`), in one new file.
 3. Drop the three non-platform Windows references: the subsystem attribute at `crates/t3pet-app/src/main.rs:25`, and `NativeDisplayId::Windows` at `:430` and `crates/t3pet-app/src/pet.rs:497`. `crates/t3pet-app/src/update.rs:135` already compiles away.
 4. Make `data_dir()` (`crates/t3pet-app/src/main.rs:593`) per OS, and let the preview harness run without `APPDATA` and `LOCALAPPDATA` (`crates/t3pet-app/src/preview.rs:328`).
 5. Use a pass-through `Cipher` on macOS instead of `DpapiCipher` (`crates/t3pet-app/src/main.rs:349`), then test on a real Mac: `--snap` first, then the overlay at a fixed `Rect` placement.

@@ -164,13 +164,15 @@ impl SingleInstance {
     /// none.
     pub fn acquire(on_second_instance: impl Fn() + Send + 'static) -> Option<Self> {
         let names = InstanceNames::production();
-        Self::acquire_with(&names, on_second_instance)
+        Self::acquire_with(&names, Path::new(""), on_second_instance)
     }
 
     /// [`Self::acquire`] under an explicit namespace: a preview passes its own names, so it never
-    /// touches the production mutex or wake event.
+    /// touches the production mutex or wake event. `data_dir` is the app's data directory, where
+    /// macOS keeps its lock file; the named Windows objects need no directory, so it is ignored.
     pub fn acquire_with(
         names: &InstanceNames,
+        _data_dir: &Path,
         on_second_instance: impl Fn() + Send + 'static,
     ) -> Option<Self> {
         Self::acquire_named(&names.mutex, &names.wake, on_second_instance)
@@ -397,15 +399,15 @@ mod tests {
             .unwrap();
 
         // The preview takes its own lock while production holds its: both run.
-        let held = SingleInstance::acquire_with(&preview, || {});
+        let held = SingleInstance::acquire_with(&preview, Path::new(""), || {});
         assert!(held.is_some());
         // A second launch of the same preview finds it, not production.
-        assert!(SingleInstance::acquire_with(&preview, || {}).is_none());
+        assert!(SingleInstance::acquire_with(&preview, Path::new(""), || {}).is_none());
         let woken = heard.recv_timeout(Duration::from_millis(300));
         assert!(woken.is_err(), "a preview launch must not wake production");
 
         drop(held);
-        assert!(SingleInstance::acquire_with(&preview, || {}).is_some());
+        assert!(SingleInstance::acquire_with(&preview, Path::new(""), || {}).is_some());
         drop(production);
     }
 }
