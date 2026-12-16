@@ -13,9 +13,12 @@ use std::time::Duration;
 
 use dispatch2::DispatchQueue;
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSScreen, NSWorkspace};
+use objc2_app_kit::{NSScreen, NSWorkspace, NSWorkspaceOpenConfiguration};
+use objc2_core_foundation::{CFDictionary, CFNumber, CFString, CFType, CGRect};
 use objc2_core_graphics::{
     CGDisplayBounds, CGEvent, CGEventSource, CGEventSourceStateID, CGMouseButton,
+    CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption,
+    kCGNullWindowID, kCGWindowBounds, kCGWindowLayer, kCGWindowOwnerPID,
 };
 use objc2_foundation::{NSString, NSURL, NSUserDefaults};
 use t3pet_core::DisplayRect;
@@ -103,6 +106,65 @@ pub fn mouse_buttons_down() -> bool {
     down(CGMouseButton::Left) || down(CGMouseButton::Right) || down(CGMouseButton::Center)
 }
 
+/// The box of the window in front, in physical pixels, for "follow the active window".
+///
+/// AppKit names the frontmost application on the main thread; Core Graphics then lists the
+/// on-screen windows front to back, and the first standard-layer window owned by that
+/// application is the one the user sees. Windows with empty bounds are skipped.
+pub fn foreground_rect() -> Option<DisplayRect> {
+    let pid = on_main_thread(|_| {
+        NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .map(|application| i64::from(application.processIdentifier()))
+    })??;
+    let windows = CGWindowListCopyWindowInfo(
+        CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
+        kCGNullWindowID,
+    )?;
+    let screens = cached_screen_snapshot().map(|snapshot| snapshot.screens);
+    // SAFETY: Core Graphics defines these window dictionary keys for the life of the process.
+    let (owner_key, layer_key, bounds_key) =
+        unsafe { (kCGWindowOwnerPID, kCGWindowLayer, kCGWindowBounds) };
+    for index in 0..windows.count() {
+        // SAFETY: `index` is within the copied list, which is immutable while `windows` is held.
+        let entry = unsafe { windows.value_at_index(index) };
+        // SAFETY: Core Graphics documents every window-list entry as a CFDictionary.
+        let Some(dict) = (unsafe { entry.cast::<CFType>().as_ref() })
+            .and_then(CFType::downcast_ref::<CFDictionary>)
+        else {
+            continue;
+        };
+        if dict_i64(dict, owner_key) != Some(pid) || dict_i64(dict, layer_key) != Some(0) {
+            continue;
+        }
+        let Some(bounds) =
+            dict_value(dict, bounds_key).and_then(CFType::downcast_ref::<CFDictionary>)
+        else {
+            continue;
+        };
+        let mut rect = CGRect::ZERO;
+        // SAFETY: `bounds` is the window's own bounds dictionary and `rect` is a live local.
+        if !unsafe { CGRectMakeWithDictionaryRepresentation(Some(bounds), &mut rect) } {
+            continue;
+        }
+        let bounds = [
+            rect.origin.x,
+            rect.origin.y,
+            rect.size.width,
+            rect.size.height,
+        ];
+        let centre = (bounds[0] + bounds[2] / 2.0, bounds[1] + bounds[3] / 2.0);
+        let scale = screens
+            .as_deref()
+            .map_or(1.0, |screens| screen_scale_at(centre, screens));
+        let Some(foreground) = window_bounds_to_physical(bounds, scale) else {
+            continue;
+        };
+        return Some(foreground);
+    }
+    None
+}
+
 /// Whether apps are drawn dark: `AppleInterfaceStyle` is `Dark` while dark mode is on.
 pub fn system_uses_dark_theme() -> bool {
     on_main_thread(|_| {
@@ -137,6 +199,32 @@ pub fn open_url(url: &str) -> Result<(), String> {
         } else {
             Err(format!("NSWorkspace could not open {url}"))
         }
+    })
+    .unwrap_or_else(|| Err("the main thread is unavailable".to_owned()))
+}
+
+/// Starts the app registered for `<scheme>://` with no arguments, so a running copy reveals
+/// itself instead of navigating (the tray's "Open T3 Code", matching `openApp()`).
+pub fn open_protocol_app(scheme: &str) -> Result<(), String> {
+    let scheme = normalize_scheme(scheme)
+        .ok_or_else(|| format!("not a valid URL scheme: {}", scheme.trim()))?;
+    let url = format!("{scheme}://");
+    on_main_thread(move |_| {
+        let Some(ns_url) = NSURL::URLWithString(&NSString::from_str(&url)) else {
+            return Err(format!("not a valid URL: {url}"));
+        };
+        let workspace = NSWorkspace::sharedWorkspace();
+        let Some(app_url) = workspace.URLForApplicationToOpenURL(&ns_url) else {
+            return Err(format!("no program is registered for {scheme}://"));
+        };
+        let configuration = NSWorkspaceOpenConfiguration::configuration();
+        configuration.setActivates(true);
+        workspace.openApplicationAtURL_configuration_completionHandler(
+            &app_url,
+            &configuration,
+            None,
+        );
+        Ok(())
     })
     .unwrap_or_else(|| Err("the main thread is unavailable".to_owned()))
 }
@@ -321,6 +409,60 @@ fn cursor_point_to_physical(point: (f64, f64), scale: f64) -> (i32, i32) {
     )
 }
 
+/// Reads one entry of a Core Graphics window dictionary as a borrowed Core Foundation value.
+fn dict_value<'a>(dict: &'a CFDictionary, key: &CFString) -> Option<&'a CFType> {
+    let key: *const CFString = key;
+    // SAFETY: the copied window list and its dictionaries are immutable while borrowed, and
+    // `key` is a valid CFString.
+    let value = unsafe { dict.value(key.cast()) };
+    if value.is_null() {
+        return None;
+    }
+    // SAFETY: Core Graphics window dictionaries hold only Core Foundation objects, and the value
+    // stays alive as long as the dictionary.
+    Some(unsafe { &*value.cast::<CFType>() })
+}
+
+/// Reads an integer entry of a Core Graphics window dictionary.
+fn dict_i64(dict: &CFDictionary, key: &CFString) -> Option<i64> {
+    dict_value(dict, key)?
+        .downcast_ref::<CFNumber>()
+        .and_then(CFNumber::as_i64)
+}
+
+/// Converts Core Graphics window bounds in top-down global points to top-down physical pixels.
+///
+/// Returns `None` unless every coordinate is finite and the window has a positive size.
+fn window_bounds_to_physical(bounds: [f64; 4], scale: f64) -> Option<DisplayRect> {
+    let [x, y, width, height] = bounds;
+    if ![x, y, width, height].into_iter().all(f64::is_finite) || width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let scale = valid_scale(scale);
+    let px = (x * scale).round() as i32;
+    let py = (y * scale).round() as i32;
+    let pw = (width * scale).round().max(1.0) as u32;
+    let ph = (height * scale).round().max(1.0) as u32;
+    Some(DisplayRect::new(
+        0, px as f32, py as f32, pw as f32, ph as f32,
+    ))
+}
+
+/// A bare URL scheme after trimming whitespace and the trailing `://` or `/` URL punctuation.
+///
+/// Returns `None` for an empty string or anything that is not an RFC 3986 scheme name, so a
+/// stray path or argument can never reach Launch Services.
+fn normalize_scheme(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let trimmed = trimmed.strip_suffix("://").unwrap_or(trimmed);
+    let scheme = trimmed.strip_suffix('/').unwrap_or(trimmed);
+    let mut chars = scheme.chars();
+    let first = chars.next()?;
+    let valid = first.is_ascii_alphabetic()
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    valid.then(|| scheme.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -472,5 +614,56 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn window_bounds_convert_to_top_down_physical_pixels() {
+        assert_eq!(
+            window_bounds_to_physical([100.0, 50.0, 800.0, 600.0], 2.0),
+            Some(DisplayRect::new(0, 200.0, 100.0, 1600.0, 1200.0))
+        );
+        // A window on a screen left of the primary keeps its negative origin.
+        assert_eq!(
+            window_bounds_to_physical([-1500.0, 30.0, 400.0, 300.0], 1.0),
+            Some(DisplayRect::new(0, -1500.0, 30.0, 400.0, 300.0))
+        );
+        // A window smaller than one pixel still covers a positive pixel.
+        assert_eq!(
+            window_bounds_to_physical([10.0, 20.0, 0.25, 0.25], 1.0),
+            Some(DisplayRect::new(0, 10.0, 20.0, 1.0, 1.0))
+        );
+        // Empty and non-finite bounds cannot name a window.
+        assert_eq!(window_bounds_to_physical([0.0, 0.0, 0.0, 100.0], 1.0), None);
+        assert_eq!(
+            window_bounds_to_physical([0.0, 0.0, 100.0, -1.0], 1.0),
+            None
+        );
+        assert_eq!(
+            window_bounds_to_physical([f64::NAN, 0.0, 100.0, 40.0], 1.0),
+            None
+        );
+        // Invalid scales fall back to 1:1.
+        assert_eq!(
+            window_bounds_to_physical([16.0, 32.0, 80.0, 60.0], 0.0),
+            Some(DisplayRect::new(0, 16.0, 32.0, 80.0, 60.0))
+        );
+    }
+
+    #[test]
+    fn schemes_are_trimmed_and_must_be_bare_names() {
+        assert_eq!(normalize_scheme("t3code").as_deref(), Some("t3code"));
+        assert_eq!(normalize_scheme("  t3code:// ").as_deref(), Some("t3code"));
+        assert_eq!(normalize_scheme("t3code/").as_deref(), Some("t3code"));
+        assert_eq!(
+            normalize_scheme("t3-code.v2+x").as_deref(),
+            Some("t3-code.v2+x")
+        );
+        assert_eq!(normalize_scheme(""), None);
+        assert_eq!(normalize_scheme("   "), None);
+        assert_eq!(normalize_scheme("t3 code"), None);
+        assert_eq!(normalize_scheme("t3/code"), None);
+        assert_eq!(normalize_scheme("t3\\code"), None);
+        assert_eq!(normalize_scheme("t3code:thread"), None);
+        assert_eq!(normalize_scheme("://"), None);
     }
 }
