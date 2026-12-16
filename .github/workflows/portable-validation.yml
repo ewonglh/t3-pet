@@ -49,5 +49,7 @@ jobs:
         run: cargo check --locked -p t3pet-core -p t3pet-status -p t3pet-petdex -p t3pet-ui -p t3pet-platform
       - name: Test portable crates
         run: cargo test --locked -p t3pet-core -p t3pet-status -p t3pet-petdex -p t3pet-ui
+      - name: Test the platform crate
+        run: cargo test --locked -p t3pet-platform
       - name: Check the app crate
         run: cargo check --locked -p t3pet-app
