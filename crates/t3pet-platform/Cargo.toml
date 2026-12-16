@@ -17,5 +17,15 @@ tray-icon = { workspace = true }
 muda = { workspace = true }
 image = { workspace = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# CoreGraphics and AppKit as wrapped by objc2: display bounds and pointer location, the screen
+# work areas, the appearance defaults and the workspace URL hand-off. `dispatch2` hops AppKit
+# reads from the cursor thread onto the main queue.
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSScreen", "NSWorkspace", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGDirectDisplay", "CGEvent", "CGEventSource", "CGEventTypes"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSGeometry", "NSObject", "NSString", "NSURL", "NSUserDefaults"] }
+dispatch2 = { version = "0.3.1", default-features = false, features = ["std"] }
+
 [lints]
 workspace = true

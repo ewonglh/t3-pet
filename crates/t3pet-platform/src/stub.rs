@@ -154,6 +154,7 @@ pub fn tray_icon_from_sheet(_sheet: &[u8]) -> Result<Icon, String> {
 }
 
 /// Where the pointer is; macOS will read `CGEvent` location through Core Graphics.
+#[cfg(not(target_os = "macos"))]
 pub fn cursor_pos() -> Option<(i32, i32)> {
     None
 }
@@ -164,6 +165,7 @@ pub fn foreground_rect() -> Option<DisplayRect> {
 }
 
 /// One display, in the same shape the Windows version reports.
+#[cfg(not(target_os = "macos"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MonitorInfo {
     /// The display handle; macOS will use a `CGDirectDisplayID`.
@@ -177,11 +179,13 @@ pub struct MonitorInfo {
 }
 
 /// Every connected display; macOS will enumerate `CGDirectDisplayID`s through Core Graphics.
+#[cfg(not(target_os = "macos"))]
 pub fn monitors() -> Vec<MonitorInfo> {
     Vec::new()
 }
 
 /// Whether any mouse button is held; macOS will read `NSEvent.pressedMouseButtons` from AppKit.
+#[cfg(not(target_os = "macos"))]
 pub fn mouse_buttons_down() -> bool {
     false
 }
@@ -198,6 +202,7 @@ pub fn reassert_topmost() -> usize {
 const OPEN_NOT_SUPPORTED: &str = "opening links is not supported on this platform yet";
 
 /// Opens a URL; macOS will hand it to `NSWorkspace.open` from AppKit.
+#[cfg(not(target_os = "macos"))]
 pub fn open_url(_url: &str) -> Result<(), String> {
     Err(OPEN_NOT_SUPPORTED.to_owned())
 }
@@ -208,11 +213,13 @@ pub fn open_protocol_app(_scheme: &str) -> Result<(), String> {
 }
 
 /// Whether apps are drawn dark; macOS will read the `AppleInterfaceStyle` default from Foundation.
+#[cfg(not(target_os = "macos"))]
 pub fn system_uses_dark_theme() -> bool {
     false
 }
 
 /// Whether the system asks for reduced motion; macOS will read it from `NSWorkspace` in AppKit.
+#[cfg(not(target_os = "macos"))]
 pub fn system_reduced_motion() -> bool {
     false
 }

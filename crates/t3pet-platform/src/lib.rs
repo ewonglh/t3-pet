@@ -2,11 +2,13 @@
 //! hand-offs to T3 Code and the shell.
 //!
 //! Windows has the real implementation, and macOS has its own single-instance lock. Every other
-//! name off Windows compiles from `stub`, which answers honestly rather than pretending, so the
-//! app crate can build while the macOS and Linux versions are written.
+//! name compiles from `stub`, which answers honestly rather than pretending, so the app crate can
+//! build while the rest of the macOS and the Linux versions are written.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+#[cfg(target_os = "macos")]
+pub mod macos;
 #[cfg(windows)]
 pub mod single_instance;
 #[cfg(target_os = "macos")]
@@ -34,12 +36,24 @@ pub use win32::{
     set_app_user_model_id, system_reduced_motion, system_uses_dark_theme, unprotect_data,
 };
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_os = "macos")))]
 pub use stub::{
     DpapiCipher, Icon, InstanceNames, MonitorInfo, TrayCommand, TrayHandle, TrayState, cursor_pos,
     foreground_rect, lend_foreground, monitors, mouse_buttons_down, open_protocol_app, open_url,
     protect_data, reassert_topmost, set_app_user_model_id, system_reduced_motion,
     system_uses_dark_theme, tray_icon_from_sheet, unprotect_data,
+};
+
+#[cfg(target_os = "macos")]
+pub use macos::{
+    MonitorInfo, cursor_pos, monitors, mouse_buttons_down, open_url, system_reduced_motion,
+    system_uses_dark_theme,
+};
+#[cfg(target_os = "macos")]
+pub use stub::{
+    DpapiCipher, Icon, InstanceNames, TrayCommand, TrayHandle, TrayState, foreground_rect,
+    lend_foreground, open_protocol_app, protect_data, reassert_topmost, set_app_user_model_id,
+    tray_icon_from_sheet, unprotect_data,
 };
 
 /// A NUL-terminated UTF-16 copy of `text`, the form every Win32 `W` call takes.

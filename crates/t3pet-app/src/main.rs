@@ -253,6 +253,19 @@ fn windowed() {
     run_windowed(mode);
 }
 
+/// The Rune display handle naming a platform monitor: a `CGDirectDisplayID` on macOS, an
+/// `HMONITOR` everywhere else.
+pub(crate) fn native_display_id(id: isize) -> NativeDisplayId {
+    #[cfg(target_os = "macos")]
+    {
+        NativeDisplayId::MacOS(id as u32)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        NativeDisplayId::Windows(id)
+    }
+}
+
 fn run_windowed(mode: preview::Mode) {
     if let Some(profile) = mode.profile() {
         // One line naming the accepted profile, so a failed Windows check can be read off the
@@ -427,7 +440,7 @@ fn run_windowed(mode: preview::Mode) {
                 width: first_width,
                 height: first_height,
             }),
-            display: DisplayTarget::Native(NativeDisplayId::Windows(monitor_id)),
+            display: DisplayTarget::Native(native_display_id(monitor_id)),
             level: OverlayLevel::AboveOverlays,
             input: OverlayInput::Regions,
             // OnDemand lets the reply bar take the keys when it opens, and never merely on show.

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{Sender, SyncSender};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rune::{AppHandle, DisplayTarget, NativeDisplayId, OverlayHandle, OverlayPlacement};
+use rune::{AppHandle, DisplayTarget, OverlayHandle, OverlayPlacement};
 use t3pet_core::cards::{self, CardStore, DeckCard, LiveCard, LiveState};
 use t3pet_core::pet_model::{self, ListedPet};
 use t3pet_core::physics::{self, ChangeReason, DisplayRect, RectF, ViewportSizer};
@@ -494,7 +494,7 @@ impl Pet {
         self.last_placement = Some(rect);
         let (x, y, width, height) = rect;
         if display_changed {
-            overlay.set_display(DisplayTarget::Native(NativeDisplayId::Windows(m.id)));
+            overlay.set_display(DisplayTarget::Native(crate::native_display_id(m.id)));
         }
         // A fixed-size overlay takes the `Rect`'s width and height as its content size on every
         // placement. Queue it with the renderer origin above; visible resize and DPI behaviour
