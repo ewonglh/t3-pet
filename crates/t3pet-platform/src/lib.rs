@@ -47,7 +47,7 @@ pub use stub::{
 #[cfg(target_os = "macos")]
 pub use macos::{
     MonitorInfo, cursor_pos, foreground_rect, monitors, mouse_buttons_down, open_protocol_app,
-    open_url, system_reduced_motion, system_uses_dark_theme,
+    open_url, system_reduced_motion, system_uses_dark_theme, tray_icon_rgba,
 };
 #[cfg(target_os = "macos")]
 pub use stub::{

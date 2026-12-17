@@ -29,6 +29,7 @@ mod live_service;
 mod pet;
 mod preview;
 mod settings_window;
+mod tray;
 mod update;
 
 #[cfg(test)]
@@ -49,8 +50,8 @@ use t3pet_core::cards::{CAP, CardStore};
 use t3pet_core::pet_model::list_pets;
 use t3pet_core::settings::{self, ResolvedTheme};
 use t3pet_platform::{
-    DpapiCipher, SingleInstance, TrayHandle, cursor_pos, monitors, set_app_user_model_id,
-    system_uses_dark_theme, tray_icon_from_sheet,
+    DpapiCipher, SingleInstance, cursor_pos, monitors, set_app_user_model_id,
+    system_uses_dark_theme,
 };
 use t3pet_status::{HttpExchanger, LiveConfig, PairingStore, default_state_db, pair_with};
 use t3pet_ui::overlay::{self, OverlayEvent, OverlayViewState, compute_overlay_box};
@@ -531,8 +532,7 @@ fn run_windowed(mode: preview::Mode) {
     }
 
     let (tray_tx, tray_rx) = mpsc::channel();
-    let tray = tray_icon_from_sheet(PIP_SHEET)
-        .and_then(|icon| TrayHandle::spawn(icon, initial_tray.clone(), tray_tx))
+    let tray = crate::tray::AppTray::spawn(PIP_SHEET, initial_tray.clone(), tray_tx)
         .map_err(|error| eprintln!("t3-pet: tray unavailable: {error}"))
         .ok();
 

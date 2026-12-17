@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use rune::AppHandle;
 use rune::OverlayHandle;
-use t3pet_platform::{MonitorInfo, TrayCommand, TrayHandle, TrayState, cursor_pos, monitors};
+use t3pet_platform::{MonitorInfo, TrayCommand, TrayState, cursor_pos, monitors};
 use t3pet_status::{CommandKind, CommandOutcome, FollowUp, Pairing, StatusEvent};
 use t3pet_ui::settings::ConnectionView;
 
@@ -79,7 +79,7 @@ pub fn spawn_tray_relay(rx: Receiver<TrayCommand>, tx: Sender<BackendIn>) -> Joi
 /// Owns the tray and the status sources, and feeds both into the overlay and the settings window.
 pub fn spawn_backend(
     overlay: OverlayHandle<Pet>,
-    mut tray: Option<TrayHandle>,
+    mut tray: Option<crate::tray::AppTray>,
     initial: TrayState,
     mut service: LiveService,
     rx: Receiver<BackendIn>,
