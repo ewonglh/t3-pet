@@ -3,7 +3,7 @@ name: Portable validation
 # Checks that the shared crates compile and pass tests on macOS and Linux. Windows stays covered
 # by native-validation.yml. The app crate is checked too, so the macOS and Linux builds keep compiling.
 # On macOS the release app is also assembled into an ad-hoc signed .app bundle and zipped; on Linux
-# the release binary is packaged into an unsigned preview tarball (no artifact upload).
+# the release binary is packaged into an unsigned preview tarball and .deb (no artifact upload).
 on:
   pull_request:
     paths:
@@ -13,6 +13,7 @@ on:
       - 'crates/**'
       - 'scripts/release/make-macos-app.sh'
       - 'scripts/release/make-linux-tarball.sh'
+      - 'scripts/release/make-linux-deb.sh'
       - '.github/workflows/portable-validation.yml'
   push:
     branches:
@@ -69,6 +70,17 @@ jobs:
           test -f dist/t3pet-app-linux-*.tar.gz
           tar -tzf dist/t3pet-app-linux-*.tar.gz | grep -qE '^t3pet-app-linux-[^/]+/t3pet-app$'
           tar -tzf dist/t3pet-app-linux-*.tar.gz | grep -qE '^t3pet-app-linux-[^/]+/LICENSE$'
+      - name: Assemble the Linux preview .deb
+        if: runner.os == 'Linux'
+        run: bash scripts/release/make-linux-deb.sh
+      - name: Verify the Linux preview .deb
+        if: runner.os == 'Linux'
+        run: |
+          test -f dist/t3-pet_*.deb
+          dpkg-deb -I dist/t3-pet_*.deb | grep -q 'Package: t3-pet'
+          dpkg-deb -c dist/t3-pet_*.deb | grep -q 'usr/bin/t3pet-app'
+          dpkg-deb -c dist/t3-pet_*.deb | grep -q 'usr/share/applications/t3-pet.desktop'
+          dpkg-deb -c dist/t3-pet_*.deb | grep -q 'apps/t3-pet.png'
       - name: Build the app bundle (macOS)
         if: runner.os == 'macOS'
         run: cargo build --locked --release -p t3pet-app
