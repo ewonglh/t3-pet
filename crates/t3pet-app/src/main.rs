@@ -24,6 +24,7 @@
 // console window behind it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod appearance;
 mod backend;
 mod cipher;
 mod live_service;
@@ -50,9 +51,7 @@ use t3pet_core::Keymap;
 use t3pet_core::cards::{CAP, CardStore};
 use t3pet_core::pet_model::list_pets;
 use t3pet_core::settings::{self, ResolvedTheme};
-use t3pet_platform::{
-    SingleInstance, cursor_pos, monitors, set_app_user_model_id, system_uses_dark_theme,
-};
+use t3pet_platform::{SingleInstance, cursor_pos, monitors, set_app_user_model_id};
 use t3pet_status::{HttpExchanger, LiveConfig, PairingStore, default_state_db, pair_with};
 use t3pet_ui::overlay::{self, OverlayEvent, OverlayViewState, compute_overlay_box};
 use t3pet_ui::settings::{SETTINGS_SIZE, SettingsEvent, SettingsUi};
@@ -278,6 +277,7 @@ fn run_windowed(mode: preview::Mode) {
         eprintln!("t3-pet: preview profile accepted: {}", profile.describe());
     }
     set_app_user_model_id(mode.app_id());
+    appearance::start();
     rune::set_app_id(mode.app_id());
 
     let data_dir = mode.data_dir();
@@ -476,7 +476,7 @@ fn run_windowed(mode: preview::Mode) {
     let init_backend = backend_tx.clone();
     let init_base_url = base_url.clone();
     let init_mode = mode.clone();
-    let system_dark = system_uses_dark_theme();
+    let system_dark = appearance::system_dark();
     // A preview never checks, downloads or installs, whatever the installed-path rule says: the
     // launcher copies the exe inside its own profile, and a path check alone would decide that
     // differently one day.
