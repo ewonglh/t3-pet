@@ -1,6 +1,6 @@
 # macOS and Linux support
 
-Status: macOS platform layer, menu-bar tray, protocol launch, preview-profile guard, single-instance lock and Keychain pairing cipher are implemented in code but not yet run on a Mac. The portable CI workflow now builds, ad-hoc signs and zips a real `.app` bundle on `macos-latest`. Signing/notarisation, self-update and Linux remain. Research date 12/12/2026, issue #235.
+Status: macOS platform layer, menu-bar tray, protocol launch, preview-profile guard, single-instance lock and Keychain pairing cipher are implemented in code but not yet run on a Mac. The portable CI workflow builds, ad-hoc signs and zips a real `.app` bundle on `macos-latest`. Linux has the Unix single-instance lock/socket, X11 monitors, pointer and mouse buttons, EWMH `foreground_rect`, `xdg-open` URL and protocol launch, Rune Tray (StatusNotifierItem over D-Bus), Secret Service pairing cipher with async unpair, and the preview-profile guard implemented in code but not yet run on a real Linux desktop; theme/reduced motion, `lend_foreground`, `reassert_topmost` and `set_app_user_model_id` are still stubs, X11 scale is fixed at 1.0, and Wayland is not implemented beyond X11/XWayland. On `ubuntu-latest` CI builds the release binary and an unsigned preview tarball (`dist/t3pet-app-linux-<arch>.tar.gz`) and checks the archive; nothing is uploaded or signed. Signing/notarisation, self-update, `.deb`/AppImage packaging and real-desktop validation remain. Research date 12/12/2026, issue #235.
 
 ## Where we are
 
@@ -68,22 +68,22 @@ A footnote marked unverified is prior knowledge, not a tested result.
 
 | Capability | Where (file:line) | Difficulty |
 |---|---|---|
-| Topmost, with a 2 s re-raise | `crates/t3pet-platform/src/win32.rs:185`, `:205`, `crates/t3pet-app/src/backend.rs:218`, `crates/t3pet-app/src/main.rs:431` | macOS medium (`reassert_topmost` is still the stub), X11 easy, Wayland hard |
+| Topmost, with a 2 s re-raise | `crates/t3pet-platform/src/win32.rs:185`, `:205`, `crates/t3pet-app/src/backend.rs:218`, `crates/t3pet-app/src/main.rs:431` | macOS medium (`reassert_topmost` is still the stub), X11 easy (`reassert_topmost` is still the stub on Linux), Wayland hard |
 | Click-through regions | `crates/t3pet-app/src/main.rs:432`, `crates/t3pet-ui/src/overlay.rs:541` | easy-medium, app side unchanged |
 | Transparent background | `crates/t3pet-app/src/main.rs:423` | easy on all three |
-| Cursor position | `crates/t3pet-platform/src/win32.rs:42`, `crates/t3pet-platform/src/macos.rs:98`, `crates/t3pet-app/src/backend.rs:223` | macOS written, not yet run on a Mac; X11 easy, Wayland impossible |
-| Global mouse-button state | `crates/t3pet-platform/src/win32.rs:160`, `crates/t3pet-platform/src/macos.rs:109`, `crates/t3pet-app/src/backend.rs:228` | macOS written, not yet run on a Mac (permission unverified); X11 easy, Wayland hard |
-| Monitor list and work areas | `crates/t3pet-platform/src/win32.rs:67`, `crates/t3pet-platform/src/macos.rs:83`, `crates/t3pet-app/src/pet.rs:497` | macOS written, not yet run on a Mac; medium |
-| Foreground window rect | `crates/t3pet-platform/src/win32.rs:51`, `crates/t3pet-platform/src/macos.rs:120`, `crates/t3pet-app/src/pet.rs:41` | macOS written, not yet run on a Mac; hard on Wayland |
+| Cursor position | `crates/t3pet-platform/src/win32.rs:42`, `crates/t3pet-platform/src/macos.rs:98`, `crates/t3pet-platform/src/linux.rs:152`, `crates/t3pet-app/src/backend.rs:223` | macOS and X11 written, not yet run on a desktop; Wayland impossible |
+| Global mouse-button state | `crates/t3pet-platform/src/win32.rs:160`, `crates/t3pet-platform/src/macos.rs:109`, `crates/t3pet-platform/src/linux.rs:167`, `crates/t3pet-app/src/backend.rs:228` | macOS written, not yet run on a Mac (permission unverified); X11 written, not yet run on a desktop; Wayland hard |
+| Monitor list and work areas | `crates/t3pet-platform/src/win32.rs:67`, `crates/t3pet-platform/src/macos.rs:83`, `crates/t3pet-platform/src/linux.rs:142`, `crates/t3pet-app/src/pet.rs:497` | macOS and X11 written, not yet run on a desktop; X11 scale is 1.0; medium |
+| Foreground window rect | `crates/t3pet-platform/src/win32.rs:51`, `crates/t3pet-platform/src/macos.rs:120`, `crates/t3pet-platform/src/linux.rs:182`, `crates/t3pet-app/src/pet.rs:41` | macOS and X11 written (EWMH active window with frame extents), not yet run on a desktop; hard on Wayland |
 | Global hotkeys | `crates/t3pet-app/src/main.rs:434`, `:558` | easy-medium, registration unverified |
-| Tray icon and menu | `crates/t3pet-platform/src/tray.rs:12` (Windows), `crates/t3pet-app/src/tray.rs:46` (macOS, Rune Tray), `crates/t3pet-app/src/main.rs:535` | macOS written via Rune Tray, not yet run on a Mac (`tray-icon`/`muda` unused there); medium |
-| Single instance | `crates/t3pet-platform/src/single_instance.rs:165`, `crates/t3pet-platform/src/single_instance_unix.rs` | macOS lock file and Unix socket written, not yet run on a Mac; X11/Wayland easy |
+| Tray icon and menu | `crates/t3pet-platform/src/tray.rs:12` (Windows), `crates/t3pet-app/src/tray.rs:46` (macOS and Linux, Rune Tray), `crates/t3pet-app/src/main.rs:535` | macOS and Linux written via Rune Tray (StatusNotifierItem over D-Bus on Linux), not yet run on a real desktop (`tray-icon`/`muda` unused there); medium |
+| Single instance | `crates/t3pet-platform/src/single_instance.rs:165`, `crates/t3pet-platform/src/single_instance_unix.rs` | macOS and Linux lock file and Unix socket written, not yet run on a real desktop |
 | Launch at login | `crates/t3pet-app/src/settings_window.rs:359` | easy-medium |
-| App data folder | `crates/t3pet-app/src/main.rs:608` (Windows), `:617` (macOS), `crates/t3pet-app/src/preview.rs:334` | macOS written (`HOME`-derived), not yet run on a Mac; easy |
-| Paired-token cipher (DPAPI) | `crates/t3pet-platform/src/win32.rs:464`, `crates/t3pet-platform/src/macos.rs:600`, `crates/t3pet-app/src/main.rs:363` | macOS Keychain-backed cipher with forget-on-unpair written, not yet run on a Mac; easy-medium |
-| Theme and reduced motion | `crates/t3pet-platform/src/win32.rs:433`, `:444`, `crates/t3pet-platform/src/macos.rs:175`, `:187` | macOS written, not yet run on a Mac; easy |
+| App data folder | `crates/t3pet-app/src/main.rs:612` (Windows), `:622` (macOS), `:633` (Linux), `crates/t3pet-app/src/preview.rs` | macOS (`HOME`-derived) and Linux (`$XDG_CONFIG_HOME/t3-pet` or `~/.config/t3-pet`) written, not yet run on a desktop; the preview harness accepts `HOME` on macOS and Linux |
+| Paired-token cipher (DPAPI) | `crates/t3pet-platform/src/win32.rs:464`, `crates/t3pet-platform/src/macos.rs:600`, `crates/t3pet-app/src/cipher.rs` (Linux), `crates/t3pet-app/src/main.rs:363` | macOS Keychain-backed cipher with forget-on-unpair written, not yet run on a Mac; Linux Secret Service cipher via Rune credentials with async forget-on-unpair written, not yet run on a desktop; easy-medium |
+| Theme and reduced motion | `crates/t3pet-platform/src/win32.rs:433`, `:444`, `crates/t3pet-platform/src/macos.rs:175`, `:187` | macOS written, not yet run on a Mac; still the stub on Linux; easy |
 | Self-update install dir | `crates/t3pet-app/src/update.rs:55` | medium on macOS, not started |
-| Icon, subsystem, app id | `crates/t3pet-app/build.rs:18`, `crates/t3pet-app/src/main.rs:25`, `:262`, `scripts/release/make-macos-app.sh` | trivial; macOS bundle Info.plist and ad-hoc signing come from the script, `set_app_user_model_id` stays a no-op |
+| Icon, subsystem, app id | `crates/t3pet-app/build.rs:18`, `crates/t3pet-app/src/main.rs:25`, `:262`, `scripts/release/make-macos-app.sh`, `scripts/release/make-linux-tarball.sh` | trivial; macOS bundle Info.plist and ad-hoc signing come from the macOS script, the Linux preview tarball comes from the Linux script, `set_app_user_model_id` stays a no-op on macOS and Linux |
 
 ## Smallest steps to a Mac build
 
@@ -95,6 +95,13 @@ A footnote marked unverified is prior knowledge, not a tested result.
 
 Steps 1 to 4 are in the tree and compile on CI; none has been run on a Mac yet. Step 5 is what remains.
 
+## Smallest steps to a Linux preview
+
+1. Done in code: `crates/t3pet-platform/src/linux.rs` implements X11 monitors and work areas (scale fixed at 1.0), `cursor_pos`, `mouse_buttons_down`, EWMH `foreground_rect`, and `open_url`/`open_protocol_app` via `xdg-open`; `crates/t3pet-platform/src/single_instance_unix.rs` implements the lock file and Unix socket; `crates/t3pet-app/src/tray.rs` (with `crates/t3pet-platform/src/tray_icon.rs`) uses Rune Tray, a StatusNotifierItem over D-Bus; `crates/t3pet-app/src/cipher.rs` keeps the pairing token in the Secret Service via Rune credentials and forgets it asynchronously on unpair; `data_dir()` is `$XDG_CONFIG_HOME/t3-pet` or `~/.config/t3-pet` and the preview harness accepts `HOME` (`crates/t3pet-app/src/preview.rs`). None has been run on a real Linux desktop.
+2. Still stubs on Linux: `system_uses_dark_theme` and `system_reduced_motion`, `lend_foreground`, `reassert_topmost` and `set_app_user_model_id` (from `crates/t3pet-platform/src/stub.rs`). Wayland is not implemented beyond X11/XWayland.
+3. Done: on `ubuntu-latest`, `portable-validation.yml` runs `cargo build --locked --release -p t3pet-app`, `bash scripts/release/make-linux-tarball.sh`, then checks that `dist/t3pet-app-linux-*.tar.gz` exists and contains the binary and `LICENSE`. No artifact is uploaded.
+4. Remaining: run the preview tarball on a real X11 desktop (`--snap` first, then the overlay), decide Wayland, then theme/motion and `.deb`/AppImage packaging.
+
 ## Cost and packaging
 
 - Apple Developer Program: 99 USD/year. Signing needs a Developer ID Application certificate, an App Store Connect API key, hardened runtime and entitlements, and a Mac, so a macOS CI runner. `cargo-packager`'s own signing options are unverified.
@@ -102,6 +109,7 @@ Steps 1 to 4 are in the tree and compile on CI; none has been run on a Mac yet. 
 - Flatpak is not a `cargo-packager` target. Its sandbox also restricts autostart (Background portal) and global hotkeys (portal only).
 - `cargo-packager` offers `.app`, `.dmg`, AppImage, `.deb`, pacman and NSIS. The repo ships NSIS only today (`crates/t3pet-app/Cargo.toml:45`).
 - The preview `.app` bundle is assembled by `scripts/release/make-macos-app.sh`, not `cargo-packager`: it copies the release binary into `dist/t3-pet.app/Contents/MacOS/t3pet-app`, writes `Info.plist` (`LSUIElement`, no Dock icon, minimum macOS 11.0) and `PkgInfo`, ad-hoc signs with `codesign --sign -`, verifies, and zips with `ditto` as `dist/t3pet-app-macos.zip`. No icon yet (no `.icns` asset on this branch). Signing and notarisation with a Developer ID are still to do.
+- The Linux preview tarball is assembled by `scripts/release/make-linux-tarball.sh`, not `cargo-packager`: it copies the release binary to `dist/t3pet-app-linux-<arch>/t3pet-app`, copies `LICENSE`, adds a short `README-linux-preview.txt`, and writes `dist/t3pet-app-linux-<arch>.tar.gz`. It is an unsigned preview; there is no `.deb` or AppImage yet. On `ubuntu-latest`, portable-validation builds and checks the archive and uploads nothing.
 - `self_update` has GitHub, GitLab, Gitea, Gitee and S3 backends, and verifies `.zip` and `.tar.gz` with zipsign. On macOS, replace the whole bundle: swapping files inside `Contents/MacOS` leaves stale resources and breaks the signature.
 - `rune bundle` is planned, not shipped (#6141). Do not depend on it.
 
@@ -126,14 +134,15 @@ T3 Code and the pet:
 - `cargo-packager`'s macOS signing configuration.
 
 Linux dependencies:
-- Whether GTK and libappindicator are needed for the tray.
-- Whether the xkbcommon, Wayland, X11, XCB and Vulkan headers are needed at build time, given only `libssl-dev` showed evidence.
+- Whether the tray (Rune Tray / StatusNotifierItem) needs GTK, libappindicator or a StatusNotifier host at runtime, and which.
+- Whether the Wayland, X11, XCB and Vulkan headers are needed at build time; CI installs `libssl-dev`, `pkg-config` and `libxkbcommon-dev`.
 
 Platform behaviour:
 - Whether the macOS panel floats above a fullscreen app, which depends on `collectionBehavior`.
 - Whether focusing another app from the pet is refused without Accessibility on macOS.
 - Whether macOS needs no privacy permission at all for this feature set. This is unverified as a general OS statement.
 - Whether some X11 window managers restack override-redirect windows oddly.
+- Whether the Linux X11 implementation works end to end on a real desktop: monitor work areas, cursor and mouse-button reads, EWMH foreground rect, `xdg-open` launch, Rune Tray icon and Secret Service pairing.
 - X11 URL scheme handling and focusing another app. There is no permission model, but it is untested.
 - Wayland feasibility overall. The judgement comes from the protocol surface, not from running anything.
 - Whether `Layer::Overlay` floats above fullscreen apps on KDE and GNOME.

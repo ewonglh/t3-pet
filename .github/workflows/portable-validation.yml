@@ -2,7 +2,8 @@ name: Portable validation
 
 # Checks that the shared crates compile and pass tests on macOS and Linux. Windows stays covered
 # by native-validation.yml. The app crate is checked too, so the macOS and Linux builds keep compiling.
-# On macOS the release app is also assembled into a real ad-hoc signed .app bundle and zipped.
+# On macOS the release app is also assembled into an ad-hoc signed .app bundle and zipped; on Linux
+# the release binary is packaged into an unsigned preview tarball (no artifact upload).
 on:
   pull_request:
     paths:
@@ -11,6 +12,7 @@ on:
       - 'rust-toolchain.toml'
       - 'crates/**'
       - 'scripts/release/make-macos-app.sh'
+      - 'scripts/release/make-linux-tarball.sh'
       - '.github/workflows/portable-validation.yml'
   push:
     branches:
@@ -55,6 +57,18 @@ jobs:
         run: cargo test --locked -p t3pet-platform
       - name: Check the app crate
         run: cargo check --locked -p t3pet-app
+      - name: Build the Linux release binary
+        if: runner.os == 'Linux'
+        run: cargo build --locked --release -p t3pet-app
+      - name: Assemble the Linux preview tarball
+        if: runner.os == 'Linux'
+        run: bash scripts/release/make-linux-tarball.sh
+      - name: Verify the Linux preview tarball
+        if: runner.os == 'Linux'
+        run: |
+          test -f dist/t3pet-app-linux-*.tar.gz
+          tar -tzf dist/t3pet-app-linux-*.tar.gz | grep -qE '^t3pet-app-linux-[^/]+/t3pet-app$'
+          tar -tzf dist/t3pet-app-linux-*.tar.gz | grep -qE '^t3pet-app-linux-[^/]+/LICENSE$'
       - name: Build the app bundle (macOS)
         if: runner.os == 'macOS'
         run: cargo build --locked --release -p t3pet-app
