@@ -1,9 +1,9 @@
 //! Platform glue: the cursor the pet tracks, the notification-area icon and menu, and the
 //! hand-offs to T3 Code and the shell.
 //!
-//! Windows has the real implementation, and macOS has its own single-instance lock. Every other
-//! name compiles from `stub`, which answers honestly rather than pretending, so the app crate can
-//! build while the rest of the macOS and the Linux versions are written.
+//! Windows has the real implementation, and macOS and Linux share the Unix single-instance lock.
+//! Every other name compiles from `stub`, which answers honestly rather than pretending, so the
+//! app crate can build while the rest of the macOS and the Linux versions are written.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -11,8 +11,8 @@
 pub mod macos;
 #[cfg(windows)]
 pub mod single_instance;
-#[cfg(target_os = "macos")]
-pub mod single_instance_macos;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub mod single_instance_unix;
 #[cfg(windows)]
 pub mod tray;
 #[cfg(windows)]
@@ -23,9 +23,9 @@ mod stub;
 
 #[cfg(windows)]
 pub use single_instance::{InstanceNames, SingleInstance};
-#[cfg(target_os = "macos")]
-pub use single_instance_macos::SingleInstance;
-#[cfg(all(not(windows), not(target_os = "macos")))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use single_instance_unix::SingleInstance;
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub use stub::SingleInstance;
 #[cfg(windows)]
 pub use tray::{TrayCommand, TrayHandle, TrayState, tray_icon_from_sheet};

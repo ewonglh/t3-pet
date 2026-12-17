@@ -15,14 +15,16 @@ use t3pet_core::shell::{TrayAction, TrayItem};
 /// The name prefixes for the single-instance lock; portable, so previews and tests agree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstanceNames {
-    /// The lock name; macOS maps it to a lock file in the user data directory.
+    /// The lock name; macOS and Linux map it to a lock file in the user data directory.
     pub mutex: String,
-    /// The wake name; macOS maps it to a Unix-domain socket in the per-user temporary directory.
+    /// The wake name; macOS and Linux map it to a Unix-domain socket in the per-user runtime or
+    /// temporary directory.
     pub wake: String,
 }
 
 impl InstanceNames {
-    /// The production names; macOS scopes them through the per-user data and temporary directories.
+    /// The production names; macOS and Linux scope them through the per-user data and runtime or
+    /// temporary directories.
     pub fn production() -> Self {
         Self {
             mutex: "dev.t3.pet.single-instance".to_owned(),
@@ -59,13 +61,14 @@ pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
 }
 
 /// The single-instance guard once a real lock exists; today it holds nothing and locks nothing.
-/// macOS has the real version in `single_instance_macos`; this is the Linux and other stub.
-#[cfg(not(target_os = "macos"))]
+/// Windows, macOS and Linux have the real versions in `single_instance` and
+/// `single_instance_unix`; this is the stub for everything else.
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub struct SingleInstance;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 impl SingleInstance {
-    /// Always `Some`: Linux will take a lock file in the user data directory.
+    /// Always `Some`: a real guard will take a lock file in the user data directory.
     pub fn acquire(_on_second_instance: impl Fn() + Send + 'static) -> Option<Self> {
         Some(Self)
     }

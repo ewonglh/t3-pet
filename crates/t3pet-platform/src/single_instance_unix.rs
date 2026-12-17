@@ -1,8 +1,10 @@
-//! macOS single-instance: a lock file in the app's data directory decides who runs, and a Unix
-//! domain socket in the per-user temporary directory lets a later launch ask the copy already
-//! running to come forward.
+//! Unix (macOS and Linux) single-instance: a lock file in the app's data directory decides who
+//! runs, and a Unix domain socket in the per-user runtime or temporary directory lets a later
+//! launch ask the copy already running to come forward.
 
+use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions, TryLockError};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -24,6 +26,10 @@ const WAKE_RETRY_PAUSE: Duration = Duration::from_millis(20);
 /// How long the watcher waits between polls of its non-blocking listener; the stop flag is
 /// checked at least this often, and `Drop` unparks it sooner.
 const WATCH_POLL: Duration = Duration::from_millis(50);
+
+/// The longest wake-socket path (in bytes) this code will pick; macOS's `sun_path` holds 104
+/// bytes including the trailing NUL and Linux's 108, so this stays well inside both.
+const SUN_PATH_BUDGET: usize = 95;
 
 /// The first copy's claim on the app: nothing else runs while it is alive.
 pub struct SingleInstance {
@@ -52,7 +58,7 @@ impl SingleInstance {
         data_dir: &Path,
         on_second_instance: impl Fn() + Send + 'static,
     ) -> Option<Self> {
-        let socket_path = wake_socket_path(names);
+        let socket_path = wake_socket_path(names, data_dir);
         let lock = open_lock(&lock_path(names, data_dir))?;
         match lock.try_lock() {
             Ok(()) => {}
@@ -105,10 +111,60 @@ fn lock_path(names: &InstanceNames, data_dir: &Path) -> PathBuf {
     data_dir.join(format!("{}.lock", names.mutex))
 }
 
-/// The wake socket for `names`: a short hashed name in the per-user temporary directory, so it
-/// stays inside macOS's 104-byte `sun_path` limit even when the data directory is long.
-fn wake_socket_path(names: &InstanceNames) -> PathBuf {
-    std::env::temp_dir().join(format!("t3pet-{:016x}.sock", fnv1a(names.wake.as_bytes())))
+/// Whether the wake socket at `path` fits inside the `sun_path` budget.
+fn socket_path_fits(path: &Path) -> bool {
+    path.as_os_str().len() <= SUN_PATH_BUDGET
+}
+
+/// The wake socket's file name: both the wake name and the data directory are hashed into a
+/// short name, so production, previews and profiles with different data directories get
+/// distinct sockets even in a shared temporary directory.
+fn wake_socket_file_name(names: &InstanceNames, data_dir: &Path) -> String {
+    format!(
+        "t3pet-{:016x}-{:016x}.sock",
+        fnv1a(names.wake.as_bytes()),
+        fnv1a(data_dir.as_os_str().as_bytes())
+    )
+}
+
+/// Picks the wake socket path: the per-user runtime directory when it is given and the path
+/// fits `sun_path`, otherwise the temporary directory. When even the temporary directory's path
+/// does not fit, it is returned anyway and the bind is left to fail gracefully.
+fn choose_wake_socket_path(
+    runtime_dir: Option<&Path>,
+    temp_dir: &Path,
+    file_name: &str,
+) -> PathBuf {
+    if let Some(runtime) = runtime_dir {
+        let candidate = runtime.join(file_name);
+        if socket_path_fits(&candidate) {
+            return candidate;
+        }
+    }
+    temp_dir.join(file_name)
+}
+
+/// `XDG_RUNTIME_DIR` when it holds an absolute path: the per-user runtime directory Linux sets.
+/// macOS leaves it unset.
+fn runtime_dir_from(value: Option<&OsStr>) -> Option<PathBuf> {
+    let path = PathBuf::from(value?);
+    path.is_absolute().then_some(path)
+}
+
+/// The per-user runtime directory, when set to an absolute path.
+fn runtime_dir() -> Option<PathBuf> {
+    runtime_dir_from(std::env::var_os("XDG_RUNTIME_DIR").as_deref())
+}
+
+/// The wake socket for `names` and `data_dir`: a short hashed name in the per-user runtime
+/// directory (or the temporary directory), so it stays inside the `sun_path` limit even when
+/// the data directory is long.
+fn wake_socket_path(names: &InstanceNames, data_dir: &Path) -> PathBuf {
+    choose_wake_socket_path(
+        runtime_dir().as_deref(),
+        &std::env::temp_dir(),
+        &wake_socket_file_name(names, data_dir),
+    )
 }
 
 /// Opens, creating if needed, the file the lock is taken on. `None` when it cannot be opened,
@@ -241,7 +297,7 @@ mod tests {
     fn dropping_the_owner_stops_the_watcher_and_removes_the_socket() {
         let dir = unique_dir("drop");
         let names = unique_names("drop");
-        let socket = wake_socket_path(&names);
+        let socket = wake_socket_path(&names, &dir);
         let (woken, heard) = mpsc::channel();
         let first = SingleInstance::acquire_with(&names, &dir, move || {
             let _ = woken.send(());
@@ -316,7 +372,7 @@ mod tests {
     fn a_stale_socket_file_is_replaced() {
         let dir = unique_dir("stale");
         let names = unique_names("stale");
-        let socket = wake_socket_path(&names);
+        let socket = wake_socket_path(&names, &dir);
         fs::write(&socket, b"left behind by a copy that is gone").unwrap();
 
         let (woken, heard) = mpsc::channel();
@@ -342,7 +398,7 @@ mod tests {
     fn a_failed_wake_socket_still_holds_the_lock() {
         let dir = unique_dir("no-socket");
         let names = unique_names("no-socket");
-        let socket = wake_socket_path(&names);
+        let socket = wake_socket_path(&names, &dir);
         // A directory where the socket should go: the stale unlink cannot remove it and the
         // bind fails.
         fs::create_dir_all(&socket).unwrap();
@@ -357,5 +413,77 @@ mod tests {
         drop(first);
         let _ = fs::remove_dir_all(&socket);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn socket_file_names_differ_for_distinct_wake_names_and_data_directories() {
+        let names_a = unique_names("path-a");
+        let names_b = unique_names("path-b");
+        let dir_a = Path::new("/home/alice/.local/share/t3pet");
+        let dir_b = Path::new("/home/bob/.local/share/t3pet");
+
+        let name = wake_socket_file_name(&names_a, dir_a);
+        assert_eq!(
+            name,
+            wake_socket_file_name(&names_a, dir_a),
+            "the same names and data directory map to the same socket"
+        );
+        assert_ne!(
+            name,
+            wake_socket_file_name(&names_b, dir_a),
+            "a different wake name gets its own socket"
+        );
+        assert_ne!(
+            name,
+            wake_socket_file_name(&names_a, dir_b),
+            "a different data directory gets its own socket"
+        );
+        assert_eq!(name.len(), 44, "the hashed name is always short");
+        assert!(name.starts_with("t3pet-") && name.ends_with(".sock"));
+        assert_ne!(
+            wake_socket_path(&names_a, dir_a),
+            wake_socket_path(&names_a, dir_b),
+            "different data directories map to different socket paths"
+        );
+    }
+
+    #[test]
+    fn wake_socket_prefers_a_runtime_dir_that_fits_and_falls_back_when_too_long() {
+        let temp = Path::new("/tmp");
+        let file = "t3pet-0123456789abcdef-0123456789abcdef.sock";
+        let runtime = Path::new("/run/user/1000");
+
+        assert_eq!(
+            choose_wake_socket_path(Some(runtime), temp, file),
+            runtime.join(file)
+        );
+        assert_eq!(choose_wake_socket_path(None, temp, file), temp.join(file));
+
+        // A deeply nested runtime directory pushes the path past the sun_path budget, so the
+        // temporary directory is used instead.
+        let long_runtime = PathBuf::from(format!("/run/user/1000/{}", "x".repeat(SUN_PATH_BUDGET)));
+        assert_eq!(
+            choose_wake_socket_path(Some(&long_runtime), temp, file),
+            temp.join(file)
+        );
+
+        // When even the temporary directory cannot fit, the path comes back anyway and the
+        // bind is left to fail gracefully.
+        let long_temp = PathBuf::from(format!("/tmp/{}", "y".repeat(SUN_PATH_BUDGET)));
+        assert_eq!(
+            choose_wake_socket_path(Some(&long_runtime), &long_temp, file),
+            long_temp.join(file)
+        );
+    }
+
+    #[test]
+    fn xdg_runtime_dir_must_be_an_absolute_path() {
+        assert_eq!(runtime_dir_from(None), None);
+        assert_eq!(runtime_dir_from(Some(OsStr::new(""))), None);
+        assert_eq!(runtime_dir_from(Some(OsStr::new("run/user/1000"))), None);
+        assert_eq!(
+            runtime_dir_from(Some(OsStr::new("/run/user/1000"))),
+            Some(PathBuf::from("/run/user/1000"))
+        );
     }
 }

@@ -77,7 +77,7 @@ A footnote marked unverified is prior knowledge, not a tested result.
 | Foreground window rect | `crates/t3pet-platform/src/win32.rs:51`, `crates/t3pet-platform/src/macos.rs:120`, `crates/t3pet-app/src/pet.rs:41` | macOS written, not yet run on a Mac; hard on Wayland |
 | Global hotkeys | `crates/t3pet-app/src/main.rs:434`, `:558` | easy-medium, registration unverified |
 | Tray icon and menu | `crates/t3pet-platform/src/tray.rs:12` (Windows), `crates/t3pet-app/src/tray.rs:46` (macOS, Rune Tray), `crates/t3pet-app/src/main.rs:535` | macOS written via Rune Tray, not yet run on a Mac (`tray-icon`/`muda` unused there); medium |
-| Single instance | `crates/t3pet-platform/src/single_instance.rs:165`, `crates/t3pet-platform/src/single_instance_macos.rs` | macOS lock file and Unix socket written, not yet run on a Mac; X11/Wayland easy |
+| Single instance | `crates/t3pet-platform/src/single_instance.rs:165`, `crates/t3pet-platform/src/single_instance_unix.rs` | macOS lock file and Unix socket written, not yet run on a Mac; X11/Wayland easy |
 | Launch at login | `crates/t3pet-app/src/settings_window.rs:359` | easy-medium |
 | App data folder | `crates/t3pet-app/src/main.rs:608` (Windows), `:617` (macOS), `crates/t3pet-app/src/preview.rs:334` | macOS written (`HOME`-derived), not yet run on a Mac; easy |
 | Paired-token cipher (DPAPI) | `crates/t3pet-platform/src/win32.rs:464`, `crates/t3pet-platform/src/macos.rs:600`, `crates/t3pet-app/src/main.rs:363` | macOS Keychain-backed cipher with forget-on-unpair written, not yet run on a Mac; easy-medium |
