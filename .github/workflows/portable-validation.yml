@@ -2,6 +2,7 @@ name: Portable validation
 
 # Checks that the shared crates compile and pass tests on macOS and Linux. Windows stays covered
 # by native-validation.yml. The app crate is checked too, so the macOS and Linux builds keep compiling.
+# On macOS the release app is also assembled into a real ad-hoc signed .app bundle and zipped.
 on:
   pull_request:
     paths:
@@ -9,6 +10,7 @@ on:
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
       - 'crates/**'
+      - 'scripts/release/make-macos-app.sh'
       - '.github/workflows/portable-validation.yml'
   push:
     branches:
@@ -53,3 +55,14 @@ jobs:
         run: cargo test --locked -p t3pet-platform
       - name: Check the app crate
         run: cargo check --locked -p t3pet-app
+      - name: Build the app bundle (macOS)
+        if: runner.os == 'macOS'
+        run: cargo build --locked --release -p t3pet-app
+      - name: Assemble and ad-hoc sign the app bundle (macOS)
+        if: runner.os == 'macOS'
+        run: bash scripts/release/make-macos-app.sh
+      - name: Verify the app bundle and archive (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          test -x dist/t3-pet.app/Contents/MacOS/t3pet-app
+          test -f dist/t3pet-app-macos.zip
