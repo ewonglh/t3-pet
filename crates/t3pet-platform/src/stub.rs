@@ -159,7 +159,7 @@ pub fn tray_icon_from_sheet(_sheet: &[u8]) -> Result<Icon, String> {
 }
 
 /// Where the pointer is; macOS will read `CGEvent` location through Core Graphics.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn cursor_pos() -> Option<(i32, i32)> {
     None
 }
@@ -171,7 +171,7 @@ pub fn foreground_rect() -> Option<DisplayRect> {
 }
 
 /// One display, in the same shape the Windows version reports.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MonitorInfo {
     /// The display handle; macOS will use a `CGDirectDisplayID`.
@@ -185,13 +185,13 @@ pub struct MonitorInfo {
 }
 
 /// Every connected display; macOS will enumerate `CGDirectDisplayID`s through Core Graphics.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn monitors() -> Vec<MonitorInfo> {
     Vec::new()
 }
 
 /// Whether any mouse button is held; macOS will read `NSEvent.pressedMouseButtons` from AppKit.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn mouse_buttons_down() -> bool {
     false
 }

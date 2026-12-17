@@ -254,14 +254,18 @@ fn windowed() {
     run_windowed(mode);
 }
 
-/// The Rune display handle naming a platform monitor: a `CGDirectDisplayID` on macOS, an
-/// `HMONITOR` everywhere else.
+/// The Rune display handle naming a platform monitor: a `CGDirectDisplayID` on macOS, a RandR
+/// CRTC id on Linux X11, and an `HMONITOR` everywhere else.
 pub(crate) fn native_display_id(id: isize) -> NativeDisplayId {
     #[cfg(target_os = "macos")]
     {
         NativeDisplayId::MacOS(id as u32)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        NativeDisplayId::X11Crtc(id as u32)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         NativeDisplayId::Windows(id)
     }

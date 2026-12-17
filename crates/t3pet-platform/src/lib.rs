@@ -7,6 +7,8 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+#[cfg(target_os = "linux")]
+pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
 #[cfg(windows)]
@@ -36,12 +38,22 @@ pub use win32::{
     set_app_user_model_id, system_reduced_motion, system_uses_dark_theme, unprotect_data,
 };
 
-#[cfg(all(not(windows), not(target_os = "macos")))]
+#[cfg(all(not(windows), not(target_os = "macos"), not(target_os = "linux")))]
 pub use stub::{
     DpapiCipher, Icon, InstanceNames, MonitorInfo, TrayCommand, TrayHandle, TrayState, cursor_pos,
     foreground_rect, lend_foreground, monitors, mouse_buttons_down, open_protocol_app, open_url,
     protect_data, reassert_topmost, set_app_user_model_id, system_reduced_motion,
     system_uses_dark_theme, tray_icon_from_sheet, unprotect_data,
+};
+
+#[cfg(target_os = "linux")]
+pub use linux::{MonitorInfo, cursor_pos, monitors, mouse_buttons_down};
+#[cfg(target_os = "linux")]
+pub use stub::{
+    DpapiCipher, Icon, InstanceNames, TrayCommand, TrayHandle, TrayState, foreground_rect,
+    lend_foreground, open_protocol_app, open_url, protect_data, reassert_topmost,
+    set_app_user_model_id, system_reduced_motion, system_uses_dark_theme, tray_icon_from_sheet,
+    unprotect_data,
 };
 
 #[cfg(target_os = "macos")]
