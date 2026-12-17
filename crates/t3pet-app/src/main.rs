@@ -25,6 +25,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod backend;
+mod cipher;
 mod live_service;
 mod pet;
 mod preview;
@@ -50,8 +51,7 @@ use t3pet_core::cards::{CAP, CardStore};
 use t3pet_core::pet_model::list_pets;
 use t3pet_core::settings::{self, ResolvedTheme};
 use t3pet_platform::{
-    DpapiCipher, SingleInstance, cursor_pos, monitors, set_app_user_model_id,
-    system_uses_dark_theme,
+    SingleInstance, cursor_pos, monitors, set_app_user_model_id, system_uses_dark_theme,
 };
 use t3pet_status::{HttpExchanger, LiveConfig, PairingStore, default_state_db, pair_with};
 use t3pet_ui::overlay::{self, OverlayEvent, OverlayViewState, compute_overlay_box};
@@ -364,7 +364,7 @@ fn run_windowed(mode: preview::Mode) {
             // A test run's token wins and is never saved; do not read a stored pairing either.
             None
         } else {
-            PairingStore::in_dir(&data_dir, DpapiCipher, &base_url).load()
+            PairingStore::in_dir(&data_dir, crate::cipher::pairing_cipher(), &base_url).load()
         };
         LiveService::new(
             default_state_db(),
