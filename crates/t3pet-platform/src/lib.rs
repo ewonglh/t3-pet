@@ -17,6 +17,8 @@ pub mod single_instance;
 pub mod single_instance_unix;
 #[cfg(windows)]
 pub mod tray;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub mod tray_icon;
 #[cfg(windows)]
 pub mod win32;
 
@@ -31,6 +33,8 @@ pub use single_instance_unix::SingleInstance;
 pub use stub::SingleInstance;
 #[cfg(windows)]
 pub use tray::{TrayCommand, TrayHandle, TrayState, tray_icon_from_sheet};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use tray_icon::tray_icon_rgba;
 #[cfg(windows)]
 pub use win32::{
     DpapiCipher, MonitorInfo, cursor_pos, foreground_rect, lend_foreground, monitors,
@@ -62,7 +66,7 @@ pub use stub::{
 pub use macos::{
     DpapiCipher, MonitorInfo, cursor_pos, foreground_rect, monitors, mouse_buttons_down,
     open_protocol_app, open_url, protect_data, system_reduced_motion, system_uses_dark_theme,
-    tray_icon_rgba, unprotect_data,
+    unprotect_data,
 };
 #[cfg(target_os = "macos")]
 pub use stub::{

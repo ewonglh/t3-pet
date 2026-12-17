@@ -23,6 +23,9 @@ image = { workspace = true }
 # lock through Rune's `x11` feature; the pure-Rust connection needs only the `randr` protocol
 # feature (no `allow-unsafe-code`, no `dl-libxcb`).
 x11rb = { version = "0.13.2", features = ["randr"] }
+# The tray icon crop in `tray_icon.rs`, shared with macOS; already in the lock through the
+# Windows target.
+image = { workspace = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 # CoreGraphics and AppKit as wrapped by objc2: display bounds, pointer location and the window
 # list, the screen work areas, the appearance defaults and the workspace URL hand-off. The
