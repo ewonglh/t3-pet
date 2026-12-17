@@ -32,6 +32,19 @@ What to cut on Wayland:
 - Global hotkeys: portal only, with a consent dialog per binding. Fall back to clicking the tray icon.
 - Flatpak: do not ship in v1. Inside it, updates go through the sandbox.
 
+## Wayland decision
+
+Recorded 17/12/2026: the first Linux preview ships for X11 and XWayland only. Native Wayland is
+deferred because the missing capabilities are protocol limits, not code to write: the pointer
+position is hidden, global click-through needs `zwlr_layer_shell_v1`, hotkeys need the portal with
+a consent dialog, and a background app cannot raise another app without an activation token. GNOME
+and KDE Wayland sessions already reach the X11 path through XWayland.
+
+If native Wayland is taken up later it starts from the reduced scope listed under Recommendation
+above (no cursor following, whole-surface click-through except under `zwlr_layer_shell_v1`, portal
+hotkeys, no Flatpak in v1) and needs a real compositor to validate it. Revisit after the X11
+preview has been run on a real desktop.
+
 ## What each platform can do
 
 A footnote marked unverified is prior knowledge, not a tested result.
@@ -100,7 +113,7 @@ Steps 1 to 4 are in the tree and compile on CI; none has been run on a Mac yet. 
 1. Done in code: `crates/t3pet-platform/src/linux.rs` implements X11 monitors and work areas (scale fixed at 1.0), `cursor_pos`, `mouse_buttons_down`, EWMH `foreground_rect`, `reassert_topmost` (restacks own override-redirect overlay windows above viewable foreign windows), and `open_url`/`open_protocol_app` via `xdg-open`; `crates/t3pet-platform/src/single_instance_unix.rs` implements the lock file and Unix socket; `crates/t3pet-app/src/tray.rs` (with `crates/t3pet-platform/src/tray_icon.rs`) uses Rune Tray, a StatusNotifierItem over D-Bus; `crates/t3pet-app/src/cipher.rs` keeps the pairing token in the Secret Service via Rune credentials and forgets it asynchronously on unpair; `crates/t3pet-app/src/appearance.rs` follows dark theme and reduced motion through the XDG Settings portal via Rune's `desktop_setting` (no portal answer means light and no reduced motion); `data_dir()` is `$XDG_CONFIG_HOME/t3-pet` or `~/.config/t3-pet` and the preview harness accepts `HOME` (`crates/t3pet-app/src/preview.rs`). None has been run on a real Linux desktop.
 2. Still stubs on Linux: only the Windows-only no-ops `lend_foreground` and `set_app_user_model_id` (from `crates/t3pet-platform/src/stub.rs`). Wayland is not implemented beyond X11/XWayland.
 3. Done: on `ubuntu-latest`, `portable-validation.yml` runs `cargo build --locked --release -p t3pet-app`, `bash scripts/release/make-linux-tarball.sh`, then checks that `dist/t3pet-app-linux-*.tar.gz` exists and contains the binary and `LICENSE`. No artifact is uploaded.
-4. Remaining: run the preview tarball on a real X11 desktop (`--snap` first, then the overlay), decide Wayland, then `.deb`/AppImage packaging.
+4. Remaining: run the preview tarball on a real X11 desktop (`--snap` first, then the overlay), then `.deb`/AppImage packaging. Wayland: see the decision above.
 
 ## Cost and packaging
 
