@@ -6,10 +6,10 @@
 //! retries once; with no reachable X server (a pure Wayland session, say) the queries answer
 //! empty, `None` and `false` honestly.
 //!
-//! This slice covers displays, the pointer, mouse buttons, the EWMH foreground window and the
-//! `xdg-open` hand-offs. The tray, previews, the theme and motion settings, the cipher,
-//! `lend_foreground`, `reassert_topmost` and `set_app_user_model_id` stay on `stub` until their
-//! own slices land.
+//! This slice covers displays, the pointer, mouse buttons, the EWMH foreground window, the
+//! `xdg-open` hand-offs and `reassert_topmost`. The tray, previews, the theme and motion
+//! settings, the cipher, `lend_foreground` and `set_app_user_model_id` stay on `stub` until
+//! their own slices land.
 
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
@@ -208,6 +208,116 @@ fn window_from_property(value: &[u8]) -> Option<xproto::Window> {
     let bytes: [u8; 4] = value.get(..4)?.try_into().ok()?;
     let window = u32::from_ne_bytes(bytes);
     (window != 0).then_some(window)
+}
+
+/// One child of the root window as the topmost scan sees it; lists run bottom-to-top.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StackEntry {
+    window: u32,
+    ours: bool,
+    overlay: bool,
+    viewable: bool,
+}
+
+/// Raises this process's override-redirect overlay windows whenever a viewable foreign window
+/// sits above them, and reports how many windows were restacked.
+///
+/// Rune's overlay windows on X11 are mapped override-redirect windows, and winit tags every window
+/// it creates with `_NET_WM_PID`. A window manager or a later-mapped full-screen window can put
+/// another app's window in front of them, so every child of the root window is read bottom-to-top
+/// and our overlays are restacked `ABOVE` in their existing order when a viewable foreign window
+/// sits above the topmost one. Our managed windows (the Settings window) and foreign windows are
+/// never touched. A protocol error on one child (a window closing mid-scan, say) skips that child;
+/// a connection-level failure propagates so `with_x11` retries once.
+pub fn reassert_topmost() -> usize {
+    with_x11(|x11| -> Result<usize, ReplyError> {
+        let entries = stack_entries(x11)?;
+        let targets = windows_to_raise(&entries);
+        if targets.is_empty() {
+            return Ok(0);
+        }
+        for &window in &targets {
+            x11.connection.configure_window(
+                window,
+                &xproto::ConfigureWindowAux::new().stack_mode(xproto::StackMode::ABOVE),
+            )?;
+        }
+        x11.connection.flush()?;
+        Ok(targets.len())
+    })
+    .unwrap_or(0)
+}
+
+/// Every child of the root window in bottom-to-top stacking order, with its own-window facts.
+fn stack_entries(x11: &X11) -> Result<Vec<StackEntry>, ReplyError> {
+    let children = x11.connection.query_tree(x11.root)?.reply()?.children;
+    let pid_atom = x11
+        .connection
+        .intern_atom(false, b"_NET_WM_PID")?
+        .reply()?
+        .atom;
+    let own_pid = std::process::id();
+    let mut entries = Vec::with_capacity(children.len());
+    for child in children {
+        match stack_entry(x11, child, pid_atom, own_pid) {
+            Ok(entry) => entries.push(entry),
+            Err(error @ ReplyError::ConnectionError(_)) => return Err(error),
+            // A window that vanished mid-scan is no longer part of the stack.
+            Err(_) => {}
+        }
+    }
+    Ok(entries)
+}
+
+/// Reads one root child's `_NET_WM_PID` and window attributes into a [`StackEntry`].
+fn stack_entry(
+    x11: &X11,
+    window: xproto::Window,
+    pid_atom: xproto::Atom,
+    own_pid: u32,
+) -> Result<StackEntry, ReplyError> {
+    let pid = x11
+        .connection
+        .get_property(false, window, pid_atom, xproto::AtomEnum::CARDINAL, 0, 1)?
+        .reply()?;
+    let ours = pid_from_property(&pid.value) == Some(own_pid);
+    let attrs = x11.connection.get_window_attributes(window)?.reply()?;
+    let viewable = attrs.map_state == xproto::MapState::VIEWABLE;
+    Ok(StackEntry {
+        window,
+        ours,
+        overlay: attrs.override_redirect && viewable,
+        viewable,
+    })
+}
+
+/// The process id stored by a `_NET_WM_PID` property; 0 is unset and names no process.
+fn pid_from_property(value: &[u8]) -> Option<u32> {
+    let bytes: [u8; 4] = value.get(..4)?.try_into().ok()?;
+    let pid = u32::from_ne_bytes(bytes);
+    (pid != 0).then_some(pid)
+}
+
+/// The own overlay windows to restack, bottom-to-top, when a viewable foreign window sits above
+/// the topmost own overlay; empty when the overlays are already on top or there are none.
+fn windows_to_raise(entries: &[StackEntry]) -> Vec<u32> {
+    let Some(topmost_overlay) = entries
+        .iter()
+        .rposition(|entry| entry.ours && entry.overlay)
+    else {
+        return Vec::new();
+    };
+    let foreign_above = entries[topmost_overlay + 1..]
+        .iter()
+        .any(|entry| !entry.ours && entry.viewable);
+    if !foreign_above {
+        return Vec::new();
+    }
+    entries
+        .iter()
+        .filter(|entry| entry.ours && entry.overlay)
+        .map(|entry| entry.window)
+        .collect()
 }
 
 /// The client window's box in root pixels, grown by its `_NET_FRAME_EXTENTS` decorations.
@@ -644,6 +754,89 @@ mod tests {
                 | xproto::KeyButMask::CONTROL
                 | xproto::KeyButMask::MOD4
         ));
+    }
+
+    fn entry(window: u32, ours: bool, overlay: bool, viewable: bool) -> StackEntry {
+        StackEntry {
+            window,
+            ours,
+            overlay,
+            viewable,
+        }
+    }
+
+    #[test]
+    fn reassert_topmost_raises_own_overlays_only_for_a_viewable_foreign_window_above() {
+        // No own overlay on screen: nothing to raise.
+        assert!(
+            windows_to_raise(&[entry(1, false, false, true), entry(2, false, false, true),])
+                .is_empty()
+        );
+        // Own overlay already the topmost window.
+        assert!(
+            windows_to_raise(&[entry(1, false, false, true), entry(2, true, true, true),])
+                .is_empty()
+        );
+        // A viewable foreign window above an own overlay: every own overlay goes bottom-to-top,
+        // even with several own overlays and foreign windows on both sides of the topmost one.
+        assert_eq!(
+            windows_to_raise(&[
+                entry(1, true, true, true),
+                entry(2, false, false, true),
+                entry(3, true, false, true),
+                entry(4, true, true, true),
+                entry(5, false, true, true),
+                entry(6, false, false, false),
+            ]),
+            vec![1, 4]
+        );
+        // A foreign window that is not viewable above does not matter.
+        assert!(
+            windows_to_raise(&[entry(1, true, true, true), entry(2, false, true, false),])
+                .is_empty()
+        );
+        // Own non-overlay window (Settings) above own overlays is not foreign.
+        assert!(
+            windows_to_raise(&[entry(1, true, true, true), entry(2, true, false, true),])
+                .is_empty()
+        );
+        assert!(
+            windows_to_raise(&[
+                entry(1, true, true, true),
+                entry(2, true, false, true),
+                entry(3, false, false, false),
+            ])
+            .is_empty()
+        );
+        // Foreign viewable windows below the topmost own overlay do not matter.
+        assert!(
+            windows_to_raise(&[
+                entry(1, false, false, true),
+                entry(2, true, true, true),
+                entry(3, false, false, true),
+                entry(4, true, true, true),
+            ])
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn net_wm_pid_property_names_only_a_nonzero_process() {
+        assert_eq!(pid_from_property(&4242u32.to_ne_bytes()), Some(4242));
+        // An unset pid (0) names no process, and wrong lengths carry no pid.
+        assert_eq!(pid_from_property(&0u32.to_ne_bytes()), None);
+        assert_eq!(pid_from_property(&[]), None);
+        assert_eq!(pid_from_property(&[1, 2, 3]), None);
+    }
+
+    #[test]
+    #[ignore = "needs an X11 display"]
+    fn live_x11_reassert_topmost_does_not_panic() {
+        assert!(
+            std::env::var_os("DISPLAY").is_some(),
+            "the live X11 test needs DISPLAY pointing at an X server"
+        );
+        let _ = reassert_topmost();
     }
 
     #[test]

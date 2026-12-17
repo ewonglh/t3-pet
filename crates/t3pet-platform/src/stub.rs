@@ -199,7 +199,9 @@ pub fn mouse_buttons_down() -> bool {
 /// Lets the next app take focus; macOS will activate it with `NSRunningApplication` from AppKit.
 pub fn lend_foreground(_hwnd: isize) {}
 
-/// Re-raises the overlay above other windows; macOS will set `NSWindow.level` from AppKit.
+/// Re-raises the overlay above other windows; macOS will set `NSWindow.level` from AppKit, and
+/// Linux restacks its X11 overlay windows in `linux.rs`.
+#[cfg(not(target_os = "linux"))]
 pub fn reassert_topmost() -> usize {
     0
 }
