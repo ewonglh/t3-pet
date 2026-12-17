@@ -47,13 +47,15 @@ pub use stub::{
 };
 
 #[cfg(target_os = "linux")]
-pub use linux::{MonitorInfo, cursor_pos, monitors, mouse_buttons_down};
+pub use linux::{
+    MonitorInfo, cursor_pos, foreground_rect, monitors, mouse_buttons_down, open_protocol_app,
+    open_url,
+};
 #[cfg(target_os = "linux")]
 pub use stub::{
-    DpapiCipher, Icon, InstanceNames, TrayCommand, TrayHandle, TrayState, foreground_rect,
-    lend_foreground, open_protocol_app, open_url, protect_data, reassert_topmost,
-    set_app_user_model_id, system_reduced_motion, system_uses_dark_theme, tray_icon_from_sheet,
-    unprotect_data,
+    DpapiCipher, Icon, InstanceNames, TrayCommand, TrayHandle, TrayState, lend_foreground,
+    protect_data, reassert_topmost, set_app_user_model_id, system_reduced_motion,
+    system_uses_dark_theme, tray_icon_from_sheet, unprotect_data,
 };
 
 #[cfg(target_os = "macos")]

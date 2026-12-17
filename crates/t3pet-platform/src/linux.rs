@@ -6,10 +6,12 @@
 //! retries once; with no reachable X server (a pure Wayland session, say) the queries answer
 //! empty, `None` and `false` honestly.
 //!
-//! This is the first X11 slice. The tray, previews, foreground tracking, opening links, the theme
-//! and motion settings, the cipher and `lend_foreground` / `reassert_topmost` stay on `stub`
-//! until their own slices land.
+//! This slice covers displays, the pointer, mouse buttons, the EWMH foreground window and the
+//! `xdg-open` hand-offs. The tray, previews, the theme and motion settings, the cipher,
+//! `lend_foreground`, `reassert_topmost` and `set_app_user_model_id` stay on `stub` until their
+//! own slices land.
 
+use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 
 use t3pet_core::DisplayRect;
@@ -168,6 +170,131 @@ pub fn mouse_buttons_down() -> bool {
         Ok(pointer.same_screen && buttons_down(pointer.mask))
     })
     .unwrap_or(false)
+}
+
+/// The box of the window in front, in X11 root-window pixels, for "follow the active window".
+///
+/// Windows are read through EWMH: the root window's `_NET_ACTIVE_WINDOW` names the focused client
+/// window, that window's origin is translated to root coordinates and its `_NET_FRAME_EXTENTS`
+/// add the window manager's decorations when they are published. Without an EWMH window manager
+/// (a bare X session, or WSLg's XWayland, where `_NET_ACTIVE_WINDOW` is absent or zero) this
+/// answers `None`.
+pub fn foreground_rect() -> Option<DisplayRect> {
+    with_x11(|x11| {
+        let Some(window) = active_window(x11)? else {
+            return Ok(None);
+        };
+        Ok(window_rect(x11, window)?.map(|rect| rect.to_display_rect(0)))
+    })
+    .flatten()
+}
+
+/// `_NET_ACTIVE_WINDOW` on the root window, or `None` before a window manager publishes one.
+fn active_window(x11: &X11) -> Result<Option<xproto::Window>, ReplyError> {
+    let atom = x11
+        .connection
+        .intern_atom(false, b"_NET_ACTIVE_WINDOW")?
+        .reply()?
+        .atom;
+    let reply = x11
+        .connection
+        .get_property(false, x11.root, atom, xproto::AtomEnum::WINDOW, 0, 1)?
+        .reply()?;
+    Ok(window_from_property(&reply.value))
+}
+
+/// The 32-bit window id stored by a `_NET_ACTIVE_WINDOW` property; window 0 means "none".
+fn window_from_property(value: &[u8]) -> Option<xproto::Window> {
+    let bytes: [u8; 4] = value.get(..4)?.try_into().ok()?;
+    let window = u32::from_ne_bytes(bytes);
+    (window != 0).then_some(window)
+}
+
+/// The client window's box in root pixels, grown by its `_NET_FRAME_EXTENTS` decorations.
+fn window_rect(x11: &X11, window: xproto::Window) -> Result<Option<PixelRect>, ReplyError> {
+    let geometry = x11.connection.get_geometry(window)?.reply()?;
+    let origin = x11
+        .connection
+        .translate_coordinates(window, x11.root, 0, 0)?
+        .reply()?;
+    if !origin.same_screen {
+        return Ok(None);
+    }
+    let extents = frame_extents(x11, window)?;
+    Ok(framed_rect(
+        i32::from(origin.dst_x),
+        i32::from(origin.dst_y),
+        u32::from(geometry.width),
+        u32::from(geometry.height),
+        extents,
+    ))
+}
+
+/// The window manager's decorations around `window` from `_NET_FRAME_EXTENTS`, or no frame.
+fn frame_extents(x11: &X11, window: xproto::Window) -> Result<FrameExtents, ReplyError> {
+    let atom = x11
+        .connection
+        .intern_atom(false, b"_NET_FRAME_EXTENTS")?
+        .reply()?
+        .atom;
+    let reply = x11
+        .connection
+        .get_property(false, window, atom, xproto::AtomEnum::CARDINAL, 0, 4)?
+        .reply()?;
+    Ok(frame_extents_from_property(&reply.value))
+}
+
+/// The frame around a window manager's client window: left, right, top and bottom in pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct FrameExtents {
+    left: u32,
+    right: u32,
+    top: u32,
+    bottom: u32,
+}
+
+/// `_NET_FRAME_EXTENTS` is `CARDINAL[4]/32`: left, right, top, bottom. A missing or truncated
+/// value means the window manager publishes no frame, so the client geometry is the whole box.
+fn frame_extents_from_property(value: &[u8]) -> FrameExtents {
+    let Some(value) = value.get(..16) else {
+        return FrameExtents::default();
+    };
+    let word = |offset: usize| -> u32 {
+        let bytes: [u8; 4] = (&value[offset..offset + 4]).try_into().unwrap_or([0; 4]);
+        u32::from_ne_bytes(bytes)
+    };
+    FrameExtents {
+        left: word(0),
+        right: word(4),
+        top: word(8),
+        bottom: word(12),
+    }
+}
+
+/// Places `width` by `height` at root position `(x, y)` inside the frame `extents`, or `None`
+/// when the result has no area or no longer fits the rectangle's coordinate types.
+fn framed_rect(
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    extents: FrameExtents,
+) -> Option<PixelRect> {
+    let left = i64::from(extents.left);
+    let right = i64::from(extents.right);
+    let top = i64::from(extents.top);
+    let bottom = i64::from(extents.bottom);
+    let width = i64::from(width) + left + right;
+    let height = i64::from(height) + top + bottom;
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    Some(PixelRect {
+        x: i32::try_from(i64::from(x) - left).ok()?,
+        y: i32::try_from(i64::from(y) - top).ok()?,
+        width: u32::try_from(width).ok()?,
+        height: u32::try_from(height).ok()?,
+    })
 }
 
 /// One active monitor's raw geometry: its RandR CRTC id and its box in root pixels.
@@ -338,6 +465,61 @@ fn buttons_down(mask: xproto::KeyButMask) -> bool {
     u16::from(mask) & primary != 0
 }
 
+/// Opens a URL with the desktop's default handler through `xdg-open`.
+///
+/// `xdg-open` is spawned with the URL as its only argument and no shell in between, then left to
+/// finish on its own. Whether the desktop has a handler is only reported by the child, so a spawn
+/// that succeeds answers `Ok(())`.
+pub fn open_url(url: &str) -> Result<(), String> {
+    // A blank target is not a link; `xdg-open` would open something unrelated.
+    if url.trim().is_empty() {
+        return Err("no URL to open".to_owned());
+    }
+    spawn_xdg_open(url)
+}
+
+/// Hands `<scheme>://` to `xdg-open`, which passes it to the handler registered for the scheme.
+///
+/// Unlike Windows, the scheme URL is passed rather than starting the registered program with no
+/// arguments: the handler decides whether `t3code://` reveals a running copy or navigates. As
+/// with [`open_url`], only a failed spawn is an error; `xdg-open` reporting an unregistered scheme
+/// happens in the detached child and is not seen here.
+pub fn open_protocol_app(scheme: &str) -> Result<(), String> {
+    let scheme = normalize_scheme(scheme)
+        .ok_or_else(|| format!("not a valid URL scheme: {}", scheme.trim()))?;
+    spawn_xdg_open(&format!("{scheme}://"))
+}
+
+/// Spawns `xdg-open` with one argument and no inherited streams, without waiting for it.
+fn spawn_xdg_open(target: &str) -> Result<(), String> {
+    let mut child = Command::new("xdg-open")
+        .arg(target)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|err| format!("could not start xdg-open: {err}"))?;
+    // Dropping a Child on Unix does not reap it; wait on a detached thread so link clicks do not
+    // leave zombies behind in this long-lived app.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// A bare RFC 3986 scheme from `raw`: trimmed, with a trailing `://` or `/` dropped, starting
+/// with an ASCII letter and continuing with ASCII letters, digits, `+`, `-` or `.`.
+fn normalize_scheme(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let trimmed = trimmed.strip_suffix("://").unwrap_or(trimmed);
+    let scheme = trimmed.strip_suffix('/').unwrap_or(trimmed);
+    let mut chars = scheme.chars();
+    let first = chars.next()?;
+    let valid = first.is_ascii_alphabetic()
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    valid.then(|| scheme.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -495,5 +677,146 @@ mod tests {
         assert!(inside, "the pointer ({x}, {y}) should sit inside a monitor");
         // The button state is sampled on the same connection; a live desktop need not hold one.
         let _ = mouse_buttons_down();
+        // No EWMH window manager (WSLg's XWayland, say) legitimately answers `None`.
+        let _ = foreground_rect();
+    }
+
+    fn extents_bytes(left: u32, right: u32, top: u32, bottom: u32) -> Vec<u8> {
+        [left, right, top, bottom]
+            .into_iter()
+            .flat_map(u32::to_ne_bytes)
+            .collect()
+    }
+
+    #[test]
+    fn frame_extents_read_the_four_cardinal_words() {
+        let bytes = extents_bytes(1, 2, 30, 4);
+        assert_eq!(
+            frame_extents_from_property(&bytes),
+            FrameExtents {
+                left: 1,
+                right: 2,
+                top: 30,
+                bottom: 4,
+            }
+        );
+        // Missing or truncated properties mean the window manager publishes no frame.
+        assert_eq!(frame_extents_from_property(&[]), FrameExtents::default());
+        assert_eq!(
+            frame_extents_from_property(&bytes[..12]),
+            FrameExtents::default()
+        );
+        let mut long = bytes.clone();
+        long.extend_from_slice(&7u32.to_ne_bytes());
+        assert_eq!(
+            frame_extents_from_property(&long),
+            FrameExtents {
+                left: 1,
+                right: 2,
+                top: 30,
+                bottom: 4,
+            }
+        );
+    }
+
+    #[test]
+    fn framed_rect_adds_the_frame_to_the_client_box() {
+        let extents = FrameExtents {
+            left: 1,
+            right: 1,
+            top: 32,
+            bottom: 2,
+        };
+        assert_eq!(
+            framed_rect(100, 50, 800, 600, extents),
+            Some(rect(99, 18, 802, 634))
+        );
+        // Without published extents the client geometry is the whole box.
+        assert_eq!(
+            framed_rect(-10, 20, 400, 300, FrameExtents::default()),
+            Some(rect(-10, 20, 400, 300))
+        );
+        // Zero-sized boxes and boxes whose frame no longer fits are rejected.
+        assert_eq!(framed_rect(0, 0, 0, 0, FrameExtents::default()), None);
+        assert_eq!(framed_rect(0, 0, 0, 100, FrameExtents::default()), None);
+        assert_eq!(framed_rect(0, 0, 100, 0, FrameExtents::default()), None);
+        let wide = FrameExtents {
+            left: 1,
+            right: 0,
+            top: 0,
+            bottom: 0,
+        };
+        assert_eq!(framed_rect(0, 0, u32::MAX, 100, wide), None);
+        assert_eq!(
+            framed_rect(
+                0,
+                0,
+                100,
+                100,
+                FrameExtents {
+                    left: u32::MAX,
+                    right: 1,
+                    top: 0,
+                    bottom: 0,
+                }
+            ),
+            None
+        );
+        assert_eq!(
+            framed_rect(
+                0,
+                0,
+                100,
+                100,
+                FrameExtents {
+                    left: 0,
+                    right: 0,
+                    top: u32::MAX,
+                    bottom: 0,
+                }
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn active_window_property_is_a_nonzero_window_id() {
+        assert_eq!(
+            window_from_property(&0x1234_5678u32.to_ne_bytes()),
+            Some(0x1234_5678)
+        );
+        assert_eq!(window_from_property(&0u32.to_ne_bytes()), None);
+        assert_eq!(window_from_property(&[]), None);
+        assert_eq!(window_from_property(&[1, 2, 3]), None);
+    }
+
+    #[test]
+    fn schemes_are_trimmed_and_must_be_bare_names() {
+        assert_eq!(normalize_scheme("t3code").as_deref(), Some("t3code"));
+        assert_eq!(normalize_scheme("  t3code:// ").as_deref(), Some("t3code"));
+        assert_eq!(normalize_scheme("t3code/").as_deref(), Some("t3code"));
+        assert_eq!(
+            normalize_scheme("t3-code.v2+x").as_deref(),
+            Some("t3-code.v2+x")
+        );
+        assert_eq!(normalize_scheme(""), None);
+        assert_eq!(normalize_scheme("   "), None);
+        assert_eq!(normalize_scheme("t3 code"), None);
+        assert_eq!(normalize_scheme("t3/code"), None);
+        assert_eq!(normalize_scheme("t3\\code"), None);
+        assert_eq!(normalize_scheme("t3code:thread"), None);
+        assert_eq!(normalize_scheme("https://example.com"), None);
+        assert_eq!(normalize_scheme("://"), None);
+        assert_eq!(normalize_scheme("9code"), None);
+    }
+
+    #[test]
+    fn blank_or_invalid_hand_offs_fail_before_spawning() {
+        assert_eq!(open_url("").unwrap_err(), "no URL to open");
+        assert_eq!(open_url("   ").unwrap_err(), "no URL to open");
+        assert_eq!(
+            open_protocol_app("t3 code").unwrap_err(),
+            "not a valid URL scheme: t3 code"
+        );
     }
 }

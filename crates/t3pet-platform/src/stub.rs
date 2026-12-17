@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::mpsc::Sender;
 
 use t3pet_core::DisplayMode;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 use t3pet_core::DisplayRect;
 use t3pet_core::shell::{TrayAction, TrayItem};
 
@@ -165,7 +165,7 @@ pub fn cursor_pos() -> Option<(i32, i32)> {
 }
 
 /// The box of the front window; macOS uses `CGWindowListCopyWindowInfo` from Core Graphics.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn foreground_rect() -> Option<DisplayRect> {
     None
 }
@@ -205,17 +205,18 @@ pub fn reassert_topmost() -> usize {
 }
 
 /// The text an open attempt fails with until the platform hand-off exists.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 const OPEN_NOT_SUPPORTED: &str = "opening links is not supported on this platform yet";
 
-/// Opens a URL; macOS will hand it to `NSWorkspace.open` from AppKit.
-#[cfg(not(target_os = "macos"))]
+/// Opens a URL; macOS and Linux hand it to the shell, and this answers for the rest.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn open_url(_url: &str) -> Result<(), String> {
     Err(OPEN_NOT_SUPPORTED.to_owned())
 }
 
-/// Starts the app registered for a scheme; macOS asks Launch Services through AppKit.
-#[cfg(not(target_os = "macos"))]
+/// Starts the app registered for a scheme; macOS and Linux ask the shell, and this answers for
+/// the rest.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn open_protocol_app(_scheme: &str) -> Result<(), String> {
     Err(OPEN_NOT_SUPPORTED.to_owned())
 }
