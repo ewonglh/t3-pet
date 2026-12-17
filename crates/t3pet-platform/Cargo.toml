@@ -28,6 +28,10 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGDirectDisplay", "CGEvent", "CGEventSource", "CGEventTypes", "CGGeometry", "CGWindow"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSGeometry", "NSObject", "NSString", "NSURL", "NSUserDefaults"] }
 dispatch2 = { version = "0.3.1", default-features = false, features = ["std"] }
+# Security.framework's Keychain generic-password API, which keeps the pairing token out of
+# `t3-token.bin`. Default features are off; `OSX_10_15` is the only feature used. The crate is
+# already in the lock through native-tls.
+security-framework = { version = "3.7.0", default-features = false, features = ["OSX_10_15"] }
 image = { workspace = true }
 
 [lints]

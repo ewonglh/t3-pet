@@ -96,7 +96,13 @@ impl<C: Cipher> TokenStore<C> {
     }
 
     /// Removes the saved token; true when no file is left.
+    ///
+    /// The cipher first forgets whatever it keeps outside the file (the macOS Keychain item).
+    /// When that fails the file is left in place and this returns false, so the user can retry.
     pub fn remove(&self) -> bool {
+        if self.cipher.forget().is_err() {
+            return false;
+        }
         match fs::remove_file(&self.file) {
             Ok(()) => true,
             Err(error) => error.kind() == std::io::ErrorKind::NotFound,
@@ -106,6 +112,9 @@ impl<C: Cipher> TokenStore<C> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
     use super::*;
 
     /// A stand-in for DPAPI: reversible, and detectable if the file is not what was written.
@@ -130,6 +139,37 @@ mod tests {
 
         fn decrypt(&self, _sealed: &[u8]) -> Result<Vec<u8>, String> {
             Err("not mine".to_owned())
+        }
+    }
+
+    /// Shared record of what a [`Forgetful`] cipher was asked to forget, and whether it could.
+    #[derive(Default)]
+    struct ForgetState {
+        fails: Cell<bool>,
+        calls: Cell<u32>,
+    }
+
+    /// A stand-in for the macOS Keychain cipher: the file holds a sealed value, and the cipher
+    /// also keeps state that `forget` must remove.
+    #[derive(Clone)]
+    struct Forgetful(Rc<ForgetState>);
+
+    impl Cipher for Forgetful {
+        fn encrypt(&self, plain: &[u8]) -> Result<Vec<u8>, String> {
+            Flip.encrypt(plain)
+        }
+
+        fn decrypt(&self, sealed: &[u8]) -> Result<Vec<u8>, String> {
+            Flip.decrypt(sealed)
+        }
+
+        fn forget(&self) -> Result<(), String> {
+            self.0.calls.set(self.0.calls.get() + 1);
+            if self.0.fails.get() {
+                Err("the Keychain item could not be removed".to_owned())
+            } else {
+                Ok(())
+            }
         }
     }
 
@@ -244,6 +284,41 @@ mod tests {
         let broken = TokenStore::in_dir(&dir, Broken);
         assert!(!broken.write("new"));
         assert_eq!(good.read(), "kept");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn removing_a_token_forgets_the_cipher_and_deletes_the_file() {
+        let dir = temp_dir("forget");
+        let state = Rc::new(ForgetState::default());
+        let store = TokenStore::in_dir(&dir, Forgetful(Rc::clone(&state)));
+        assert!(store.write("a-token"));
+        assert!(store.remove());
+        assert_eq!(state.calls.get(), 1, "removal asks the cipher to forget");
+        assert!(!store.file().exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_cipher_that_cannot_forget_keeps_the_file_for_a_retry() {
+        let dir = temp_dir("forget-fails");
+        let state = Rc::new(ForgetState::default());
+        state.fails.set(true);
+        let store = TokenStore::in_dir(&dir, Forgetful(Rc::clone(&state)));
+        assert!(store.write("a-token"));
+        assert!(!store.remove(), "a failed forget is reported as a failure");
+        assert_eq!(state.calls.get(), 1);
+        assert!(
+            store.file().is_file(),
+            "the file stays until the cipher has forgotten the secret"
+        );
+        assert_eq!(store.read(), "a-token");
+        state.fails.set(false);
+        assert!(
+            store.remove(),
+            "a retry succeeds once the cipher can forget"
+        );
+        assert!(!store.file().exists());
         let _ = fs::remove_dir_all(dir);
     }
 }

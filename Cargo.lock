@@ -4739,6 +4739,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
+ "security-framework",
  "t3pet-core",
  "tray-icon",
  "windows-sys 0.61.2",

@@ -46,13 +46,14 @@ pub use stub::{
 
 #[cfg(target_os = "macos")]
 pub use macos::{
-    MonitorInfo, cursor_pos, foreground_rect, monitors, mouse_buttons_down, open_protocol_app,
-    open_url, system_reduced_motion, system_uses_dark_theme, tray_icon_rgba,
+    DpapiCipher, MonitorInfo, cursor_pos, foreground_rect, monitors, mouse_buttons_down,
+    open_protocol_app, open_url, protect_data, system_reduced_motion, system_uses_dark_theme,
+    tray_icon_rgba, unprotect_data,
 };
 #[cfg(target_os = "macos")]
 pub use stub::{
-    DpapiCipher, Icon, InstanceNames, TrayCommand, TrayHandle, TrayState, lend_foreground,
-    protect_data, reassert_topmost, set_app_user_model_id, tray_icon_from_sheet, unprotect_data,
+    Icon, InstanceNames, TrayCommand, TrayHandle, TrayState, lend_foreground, reassert_topmost,
+    set_app_user_model_id, tray_icon_from_sheet,
 };
 
 /// A NUL-terminated UTF-16 copy of `text`, the form every Win32 `W` call takes.

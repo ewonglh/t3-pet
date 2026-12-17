@@ -232,30 +232,36 @@ pub fn system_reduced_motion() -> bool {
 /// Names the process in the shell; macOS will set the bundle identity, which needs a real bundle.
 pub fn set_app_user_model_id(_id: &str) {}
 
-/// The text a secure-storage attempt fails with until the Keychain version exists.
+/// The text a secure-storage attempt fails with on platforms with no secure store yet.
+#[cfg(not(target_os = "macos"))]
 const NO_SECURE_STORAGE: &str = "no secure storage on this platform yet";
 
-/// Seals bytes for this user; macOS will use the Keychain through the Security framework.
+/// Seals bytes for this user; Linux has no secure store yet.
+#[cfg(not(target_os = "macos"))]
 pub fn protect_data(_plain: &[u8]) -> Result<Vec<u8>, String> {
     Err(NO_SECURE_STORAGE.to_owned())
 }
 
-/// Opens sealed bytes; macOS will use the Keychain through the Security framework.
+/// Opens sealed bytes; Linux has no secure store yet.
+#[cfg(not(target_os = "macos"))]
 pub fn unprotect_data(_sealed: &[u8]) -> Result<Vec<u8>, String> {
     Err(NO_SECURE_STORAGE.to_owned())
 }
 
-/// The token store cipher; macOS will seal through the Keychain, not a pass-through.
+/// The token store cipher; Linux has no secure store yet, so it refuses rather than passing the
+/// token through.
+#[cfg(not(target_os = "macos"))]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DpapiCipher;
 
+#[cfg(not(target_os = "macos"))]
 impl t3pet_core::Cipher for DpapiCipher {
-    /// Always fails: macOS will encrypt with the Keychain through the Security framework.
+    /// Always fails: Linux has no secure store yet.
     fn encrypt(&self, _plain: &[u8]) -> Result<Vec<u8>, String> {
         Err(NO_SECURE_STORAGE.to_owned())
     }
 
-    /// Always fails: macOS will decrypt with the Keychain through the Security framework.
+    /// Always fails: Linux has no secure store yet.
     fn decrypt(&self, _sealed: &[u8]) -> Result<Vec<u8>, String> {
         Err(NO_SECURE_STORAGE.to_owned())
     }

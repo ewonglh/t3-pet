@@ -1,4 +1,4 @@
-//! macOS platform glue: displays, pointer, appearance and opening links.
+//! macOS platform glue: displays, pointer, appearance, opening links and the Keychain.
 //!
 //! CoreGraphics answers the pointer and mouse-button queries from any thread; AppKit and
 //! Foundation answer the screen layout, the appearance defaults and the URL hand-off. AppKit is
@@ -22,6 +22,11 @@ use objc2_core_graphics::{
     kCGNullWindowID, kCGWindowBounds, kCGWindowLayer, kCGWindowOwnerPID,
 };
 use objc2_foundation::{NSString, NSURL, NSUserDefaults};
+use security_framework::base::Error;
+use security_framework::passwords::{
+    PasswordOptions, delete_generic_password_options, generic_password,
+    set_generic_password_options,
+};
 use t3pet_core::DisplayRect;
 
 /// One display, in the same shape the Windows version reports.
@@ -546,6 +551,99 @@ fn icon_square(rgba: &[u8], width: u32, height: u32) -> (u32, u32, u32) {
     (x as u32, y as u32, size)
 }
 
+/// The Keychain service the pairing token is filed under: this app's bundle identifier.
+const KEYCHAIN_SERVICE: &str = "dev.t3.pet";
+/// The Keychain account the pairing token is filed under.
+const KEYCHAIN_ACCOUNT: &str = "pairing-token";
+/// What [`protect_data`] writes to `t3-token.bin`. The token itself lives in the Keychain, so
+/// the file holds only this marker; any other bytes are foreign and are left untouched.
+const KEYCHAIN_MARKER: &[u8] = b"t3pet-keychain-v1";
+/// `errSecItemNotFound` from the Security framework: no item matches the query.
+const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
+
+/// The generic-password query naming one Keychain item. The item stays local to this Mac
+/// (`kSecAttrSynchronizable = false`) and is never synced to the iCloud Keychain.
+fn keychain_options(service: &str, account: &str) -> PasswordOptions {
+    let mut options = PasswordOptions::new_generic_password(service, account);
+    options.set_access_synchronized(Some(false));
+    options
+}
+
+/// Saves bytes in the login Keychain under `service`/`account`, replacing any existing item.
+fn keychain_save(service: &str, account: &str, plain: &[u8]) -> Result<(), Error> {
+    set_generic_password_options(plain, keychain_options(service, account))
+}
+
+/// Reads the bytes saved under `service`/`account`. A missing item fails with
+/// `errSecItemNotFound`.
+fn keychain_load(service: &str, account: &str) -> Result<Vec<u8>, Error> {
+    generic_password(keychain_options(service, account))
+}
+
+/// Deletes the item under `service`/`account`; a missing item is not an error.
+fn keychain_delete(service: &str, account: &str) -> Result<(), Error> {
+    match delete_generic_password_options(keychain_options(service, account)) {
+        Err(error) if error.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(()),
+        other => other,
+    }
+}
+
+/// Whether `sealed` is the exact marker [`protect_data`] writes.
+fn is_keychain_marker(sealed: &[u8]) -> bool {
+    sealed == KEYCHAIN_MARKER
+}
+
+/// Saves `plain` in this user's login Keychain and returns the marker the token file holds.
+///
+/// The pairing token never reaches the disk in plaintext: `t3-token.bin` gets only the marker,
+/// and the Keychain encrypts the item at rest for this account.
+pub fn protect_data(plain: &[u8]) -> Result<Vec<u8>, String> {
+    keychain_save(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, plain)
+        .map_err(|error| format!("could not save the pairing token in the Keychain: {error}"))?;
+    Ok(KEYCHAIN_MARKER.to_vec())
+}
+
+/// Opens a marker written by [`protect_data`] by reading the Keychain item.
+///
+/// Only the exact marker is accepted: a token file from another reader or format (for example a
+/// DPAPI blob) is rejected, so it stays untouched while the app treats the token as absent.
+pub fn unprotect_data(sealed: &[u8]) -> Result<Vec<u8>, String> {
+    if !is_keychain_marker(sealed) {
+        return Err("the saved token file is not a macOS Keychain marker".to_owned());
+    }
+    keychain_load(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
+        .map_err(|error| format!("could not read the pairing token from the Keychain: {error}"))
+}
+
+/// Removes this app's pairing-token item from the login Keychain; a missing item is already
+/// forgotten.
+fn forget_keychain_item() -> Result<(), String> {
+    keychain_delete(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
+        .map_err(|error| format!("could not remove the pairing token from the Keychain: {error}"))
+}
+
+/// The token store cipher. Named `DpapiCipher` because the app imports that name on every
+/// platform; on macOS it is Keychain-backed, not DPAPI.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DpapiCipher;
+
+impl t3pet_core::Cipher for DpapiCipher {
+    /// Saves the token in the Keychain and returns the marker that goes to the token file.
+    fn encrypt(&self, plain: &[u8]) -> Result<Vec<u8>, String> {
+        protect_data(plain)
+    }
+
+    /// Reads the token from the Keychain when the token file holds the marker.
+    fn decrypt(&self, sealed: &[u8]) -> Result<Vec<u8>, String> {
+        unprotect_data(sealed)
+    }
+
+    /// Deletes the Keychain item; a missing item counts as already forgotten.
+    fn forget(&self) -> Result<(), String> {
+        forget_keychain_item()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -794,5 +892,46 @@ mod tests {
         assert_eq!(size, 12);
         assert!(x <= 90 && x + size >= 100);
         assert!(y <= 100 && y + size >= 110);
+    }
+
+    #[test]
+    fn only_the_exact_keychain_marker_is_accepted() {
+        assert!(is_keychain_marker(KEYCHAIN_MARKER));
+        assert!(!is_keychain_marker(b""));
+        assert!(!is_keychain_marker(b"not a DPAPI blob"));
+        assert!(!is_keychain_marker(b"t3pet-keychain-v2"));
+        assert!(!is_keychain_marker(b"t3pet-keychain-v1 "));
+        assert!(!is_keychain_marker(b"t3pet-keychain-v10"));
+    }
+
+    #[test]
+    fn unprotect_rejects_foreign_bytes_without_touching_the_keychain() {
+        // Anything that is not the marker is refused before the Keychain is consulted, so a stale
+        // DPAPI file reads as no token and is preserved.
+        assert!(unprotect_data(b"").is_err());
+        assert!(unprotect_data(b"not a DPAPI blob").is_err());
+        assert!(unprotect_data(b"t3pet-keychain-v10").is_err());
+    }
+
+    #[test]
+    #[ignore = "needs an unlocked macOS Keychain"]
+    fn a_keychain_item_round_trips_and_is_removed() {
+        // Unique names so the real pairing-token item is never touched.
+        let service = format!("dev.t3.pet.test.{}", std::process::id());
+        let account = "token-round-trip";
+        let _ = keychain_delete(&service, account);
+        keychain_save(&service, account, b"a-secret-value").expect("saving to the Keychain");
+        let loaded = keychain_load(&service, account);
+        // Clean up before asserting so a failed check leaves nothing behind.
+        keychain_delete(&service, account).expect("deleting the Keychain item");
+        assert_eq!(
+            loaded.expect("reading the Keychain item"),
+            b"a-secret-value"
+        );
+        assert!(
+            keychain_load(&service, account).is_err(),
+            "the item is gone"
+        );
+        keychain_delete(&service, account).expect("deleting a missing item is not an error");
     }
 }
