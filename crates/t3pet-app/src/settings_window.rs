@@ -11,7 +11,7 @@ use t3pet_core::settings::{self, Settings};
 use t3pet_core::shell::UpdateState;
 use t3pet_petdex::catalogue::{self as petdex, CataloguePet};
 use t3pet_petdex::thumbnails::{self, Thumbnail};
-use t3pet_platform::{DpapiCipher, open_url};
+use t3pet_platform::open_url;
 use t3pet_status::{HttpExchanger, Pairing, PairingError, PairingStore, pair_with};
 use t3pet_ui::settings::{
     self as ui, ConnectionStatus, ConnectionView, PetSource, PetTab, PetTile, SEARCH_KEY,
@@ -19,6 +19,7 @@ use t3pet_ui::settings::{
 };
 
 use crate::backend::BackendIn;
+use crate::cipher::pairing_cipher;
 use crate::pet::Pet;
 use crate::preview::{self, Mode};
 use crate::update;
@@ -135,7 +136,7 @@ impl SettingsWindow {
         let backend = self.backend.clone();
         let me = self.me.clone();
         let spawned = rune::task::spawn("t3pet pair", move || {
-            let store = PairingStore::in_dir(&dir, DpapiCipher, &base);
+            let store = PairingStore::in_dir(&dir, pairing_cipher(), &base);
             let result = pair_with(&HttpExchanger, &base, &raw).and_then(|pairing| {
                 if store.save(&pairing) {
                     Ok(pairing)
@@ -179,14 +180,31 @@ impl SettingsWindow {
             self.ui.connection.message = Some(preview::PAIRING_OFF.to_owned());
             return;
         }
-        let via_env = self.ui.connection.via_env;
-        if !via_env {
-            let store = PairingStore::in_dir(self.data_dir(), DpapiCipher, &self.base_url);
+        if self.ui.connection.via_env {
+            let _ = self.backend.send(BackendIn::Unpair);
+            self.ui.apply(&SettingsEvent::Unpair);
+            return;
+        }
+        // The Secret Service can block or prompt, so forget the stored token off the UI thread
+        // just like `pair` saves it.
+        let dir = self.data_dir();
+        let base = self.base_url.clone();
+        let backend = self.backend.clone();
+        let me = self.me.clone();
+        let spawned = rune::task::spawn("t3pet unpair", move || {
+            let store = PairingStore::in_dir(&dir, pairing_cipher(), &base);
             if !store.remove() {
                 eprintln!("t3-pet: could not remove the saved pairing");
             }
+            let _ = backend.send(BackendIn::Unpair);
+            me.update(move |window, _| window.finish_unpair());
+        });
+        if spawned.is_err() {
+            self.ui.connection.message = Some("Could not start unpairing.".to_owned());
         }
-        let _ = self.backend.send(BackendIn::Unpair);
+    }
+
+    fn finish_unpair(&mut self) {
         self.ui.apply(&SettingsEvent::Unpair);
     }
 

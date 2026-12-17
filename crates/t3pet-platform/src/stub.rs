@@ -8,21 +8,23 @@ use std::path::Path;
 use std::sync::mpsc::Sender;
 
 use t3pet_core::DisplayMode;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 use t3pet_core::DisplayRect;
 use t3pet_core::shell::{TrayAction, TrayItem};
 
 /// The name prefixes for the single-instance lock; portable, so previews and tests agree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstanceNames {
-    /// The lock name; macOS maps it to a lock file in the user data directory.
+    /// The lock name; macOS and Linux map it to a lock file in the user data directory.
     pub mutex: String,
-    /// The wake name; macOS maps it to a Unix-domain socket in the per-user temporary directory.
+    /// The wake name; macOS and Linux map it to a Unix-domain socket in the per-user runtime or
+    /// temporary directory.
     pub wake: String,
 }
 
 impl InstanceNames {
-    /// The production names; macOS scopes them through the per-user data and temporary directories.
+    /// The production names; macOS and Linux scope them through the per-user data and runtime or
+    /// temporary directories.
     pub fn production() -> Self {
         Self {
             mutex: "dev.t3.pet.single-instance".to_owned(),
@@ -59,13 +61,14 @@ pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
 }
 
 /// The single-instance guard once a real lock exists; today it holds nothing and locks nothing.
-/// macOS has the real version in `single_instance_macos`; this is the Linux and other stub.
-#[cfg(not(target_os = "macos"))]
+/// Windows, macOS and Linux have the real versions in `single_instance` and
+/// `single_instance_unix`; this is the stub for everything else.
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub struct SingleInstance;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 impl SingleInstance {
-    /// Always `Some`: Linux will take a lock file in the user data directory.
+    /// Always `Some`: a real guard will take a lock file in the user data directory.
     pub fn acquire(_on_second_instance: impl Fn() + Send + 'static) -> Option<Self> {
         Some(Self)
     }
@@ -156,19 +159,19 @@ pub fn tray_icon_from_sheet(_sheet: &[u8]) -> Result<Icon, String> {
 }
 
 /// Where the pointer is; macOS will read `CGEvent` location through Core Graphics.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn cursor_pos() -> Option<(i32, i32)> {
     None
 }
 
 /// The box of the front window; macOS uses `CGWindowListCopyWindowInfo` from Core Graphics.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn foreground_rect() -> Option<DisplayRect> {
     None
 }
 
 /// One display, in the same shape the Windows version reports.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MonitorInfo {
     /// The display handle; macOS will use a `CGDirectDisplayID`.
@@ -182,13 +185,13 @@ pub struct MonitorInfo {
 }
 
 /// Every connected display; macOS will enumerate `CGDirectDisplayID`s through Core Graphics.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn monitors() -> Vec<MonitorInfo> {
     Vec::new()
 }
 
 /// Whether any mouse button is held; macOS will read `NSEvent.pressedMouseButtons` from AppKit.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn mouse_buttons_down() -> bool {
     false
 }
@@ -196,23 +199,26 @@ pub fn mouse_buttons_down() -> bool {
 /// Lets the next app take focus; macOS will activate it with `NSRunningApplication` from AppKit.
 pub fn lend_foreground(_hwnd: isize) {}
 
-/// Re-raises the overlay above other windows; macOS will set `NSWindow.level` from AppKit.
+/// Re-raises the overlay above other windows; macOS will set `NSWindow.level` from AppKit, and
+/// Linux restacks its X11 overlay windows in `linux.rs`.
+#[cfg(not(target_os = "linux"))]
 pub fn reassert_topmost() -> usize {
     0
 }
 
 /// The text an open attempt fails with until the platform hand-off exists.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 const OPEN_NOT_SUPPORTED: &str = "opening links is not supported on this platform yet";
 
-/// Opens a URL; macOS will hand it to `NSWorkspace.open` from AppKit.
-#[cfg(not(target_os = "macos"))]
+/// Opens a URL; macOS and Linux hand it to the shell, and this answers for the rest.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn open_url(_url: &str) -> Result<(), String> {
     Err(OPEN_NOT_SUPPORTED.to_owned())
 }
 
-/// Starts the app registered for a scheme; macOS asks Launch Services through AppKit.
-#[cfg(not(target_os = "macos"))]
+/// Starts the app registered for a scheme; macOS and Linux ask the shell, and this answers for
+/// the rest.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn open_protocol_app(_scheme: &str) -> Result<(), String> {
     Err(OPEN_NOT_SUPPORTED.to_owned())
 }
