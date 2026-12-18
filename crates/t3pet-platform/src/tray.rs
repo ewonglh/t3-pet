@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::thread::{self, JoinHandle};
 
-use image::RgbaImage;
 use t3pet_core::shell::{TrayAction, TrayItem};
 use t3pet_core::{DisplayMode, PetState};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
@@ -20,13 +19,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 const TOOLTIP_CHARS: usize = 120;
 const HEADER_CHARS: usize = 60;
 
-/// The frame the tray icon is cut from: frame (0, 0) of a Petdex sheet, which is the idle row.
-const FRAME_W: u32 = 192;
-const FRAME_H: u32 = 208;
-/// A pixel this faint is not painted, as in `src/shared/icon-crop.js`.
-const ALPHA_MIN: u8 = 16;
-/// The air left around the character, as a fraction of the icon's width.
-const MARGIN: f32 = 0.05;
 /// The tray icon's size in physical pixels (32 covers the 2x representation of a 16 pt icon).
 const ICON_PX: u32 = 32;
 
@@ -432,83 +424,61 @@ fn clip(text: &str, max: usize) -> String {
     clipped
 }
 
-/// The tray icon for a pet sheet: frame (0, 0), cropped to the painted pixels with a small margin
-/// and scaled to 32×32, the same crop `scripts/make-ico.mjs` makes for the app icon.
-pub fn tray_icon_from_sheet(sheet: &[u8]) -> Result<Icon, String> {
-    let sheet = image::load_from_memory(sheet)
-        .map_err(|err| format!("could not read the pet sheet: {err}"))?
-        .to_rgba8();
-    let (rgba, width, height) = icon_rgba(&sheet);
+/// The tray icon from the dedicated square artwork (`assets/icons/pip.png`): the whole canvas is
+/// resampled as drawn to 32×32, transparent margins included. It is the same artwork for every
+/// pet and never reads the animation sheet.
+pub fn tray_icon_from_png(png: &[u8]) -> Result<Icon, String> {
+    let (rgba, width, height) = icon_rgba(png)?;
     Icon::from_rgba(rgba, width, height).map_err(|err| format!("could not build the icon: {err}"))
 }
 
-/// The 32×32 RGBA icon from the sheet's first frame, kept separate from `Icon` so it can be
-/// checked without a desktop.
-fn icon_rgba(sheet: &RgbaImage) -> (Vec<u8>, u32, u32) {
-    let frame = image::imageops::crop_imm(
-        sheet,
-        0,
-        0,
-        FRAME_W.min(sheet.width()),
-        FRAME_H.min(sheet.height()),
-    )
-    .to_image();
-    let (x, y, size) = icon_square(frame.as_raw(), frame.width(), frame.height());
-    let square = image::imageops::crop_imm(&frame, x, y, size, size).to_image();
+/// The 32×32 RGBA tray icon from a square artwork PNG, kept separate from `Icon` so it can be
+/// checked without a desktop. Empty, corrupt and non-square inputs are rejected.
+fn icon_rgba(png: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
+    if png.is_empty() {
+        return Err("the icon artwork is empty".to_owned());
+    }
+    let image = image::load_from_memory(png)
+        .map_err(|err| format!("could not read the icon artwork: {err}"))?
+        .to_rgba8();
+    let (width, height) = (image.width(), image.height());
+    if width == 0 || height == 0 {
+        return Err(format!("the icon artwork is empty ({width}x{height})"));
+    }
+    if width != height {
+        return Err(format!(
+            "the icon artwork must be square, got {width}x{height}"
+        ));
+    }
     let icon = image::imageops::resize(
-        &square,
+        &image,
         ICON_PX,
         ICON_PX,
         image::imageops::FilterType::Lanczos3,
     );
-    (icon.into_raw(), ICON_PX, ICON_PX)
-}
-
-/// The square to cut: centred on the painted pixels, big enough that they leave `MARGIN` on every
-/// side, and never larger than the frame.
-fn icon_square(rgba: &[u8], width: u32, height: u32) -> (u32, u32, u32) {
-    let mut left = width;
-    let mut right = 0;
-    let mut top = height;
-    let mut bottom = 0;
-    for y in 0..height {
-        for x in 0..width {
-            let alpha = rgba[((y * width + x) * 4 + 3) as usize];
-            if alpha < ALPHA_MIN {
-                continue;
-            }
-            left = left.min(x);
-            right = right.max(x + 1);
-            top = top.min(y);
-            bottom = bottom.max(y + 1);
-        }
-    }
-    if right <= left || bottom <= top {
-        // Nothing painted: the whole frame, so the icon is still something.
-        let size = width.min(height);
-        return (0, 0, size);
-    }
-    let painted = (right - left).max(bottom - top) as f32;
-    let size = (painted / (1.0 - 2.0 * MARGIN))
-        .ceil()
-        .max(1.0)
-        .min(width.min(height) as f32) as u32;
-    let centre_x = (left + right) as f32 / 2.0;
-    let centre_y = (top + bottom) as f32 / 2.0;
-    let x = (centre_x - size as f32 / 2.0)
-        .round()
-        .clamp(0.0, (width - size) as f32);
-    let y = (centre_y - size as f32 / 2.0)
-        .round()
-        .clamp(0.0, (height - size) as f32);
-    (x as u32, y as u32, size)
+    Ok((icon.into_raw(), ICON_PX, ICON_PX))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::Rgba;
+    use image::{Rgba, RgbaImage};
     use std::path::Path;
+
+    /// A pixel this opaque counts as painted artwork.
+    const ALPHA_MIN: u8 = 16;
+
+    fn png(width: u32, height: u32, fill: [u8; 4]) -> Vec<u8> {
+        let image = RgbaImage::from_pixel(width, height, Rgba(fill));
+        let mut bytes = Vec::new();
+        image
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .expect("a test PNG encodes");
+        bytes
+    }
 
     fn head_of(length: usize) -> String {
         std::iter::repeat_n('a', length).collect()
@@ -699,44 +669,62 @@ mod tests {
     }
 
     #[test]
-    fn a_pet_sheet_becomes_a_32_pixel_square_icon() {
-        let sheet =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/pets/pip/spritesheet.png");
-        let bytes = std::fs::read(&sheet).expect("Pip's spritesheet is part of the repo");
-        let sheet = image::load_from_memory(&bytes).unwrap().to_rgba8();
-        let (rgba, width, height) = icon_rgba(&sheet);
+    fn the_dedicated_artwork_becomes_a_32_pixel_tray_icon_with_alpha() {
+        let artwork = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/pip.png");
+        let bytes = std::fs::read(&artwork).expect("the dedicated Pip icon is part of the repo");
+        let decoded = image::load_from_memory(&bytes).unwrap().to_rgba8();
+        assert_eq!((decoded.width(), decoded.height()), (512, 512));
+        let (rgba, width, height) = icon_rgba(&bytes).expect("the artwork decodes");
         assert_eq!((width, height), (ICON_PX, ICON_PX));
         assert_eq!(rgba.len(), (ICON_PX * ICON_PX * 4) as usize);
-        // Pip is drawn: some pixel in the icon is painted. Alpha is every fourth byte.
-        assert!(
-            rgba.iter()
-                .skip(3)
-                .step_by(4)
-                .any(|alpha| *alpha >= ALPHA_MIN)
-        );
-    }
-
-    #[test]
-    fn a_blank_frame_falls_back_to_the_whole_frame() {
-        let blank = RgbaImage::from_pixel(FRAME_W, FRAME_H, Rgba([0, 0, 0, 0]));
+        let alpha = |px: u32| rgba[(px * 4 + 3) as usize];
+        // Pip's face is solid somewhere, and the transparent canvas around it is kept.
+        assert!((0..ICON_PX * ICON_PX).any(|px| alpha(px) >= 248));
+        assert_eq!(alpha(0), 0, "the top-left corner stays transparent");
         assert_eq!(
-            icon_square(blank.as_raw(), FRAME_W, FRAME_H),
-            (0, 0, FRAME_W.min(FRAME_H))
+            alpha(ICON_PX * ICON_PX - 1),
+            0,
+            "the bottom-right corner stays transparent"
         );
     }
 
     #[test]
-    fn a_small_painted_subject_is_centred_with_a_margin() {
-        let mut frame = RgbaImage::from_pixel(FRAME_W, FRAME_H, Rgba([0, 0, 0, 0]));
-        for y in 100..110 {
-            for x in 90..100 {
-                frame.put_pixel(x, y, Rgba([255, 0, 0, 255]));
-            }
-        }
-        let (x, y, size) = icon_square(frame.as_raw(), FRAME_W, FRAME_H);
-        // 10 painted pixels need 10 / 0.9 = 12, and the square is centred on them.
-        assert_eq!(size, 12);
-        assert!(x <= 90 && x + size >= 100);
-        assert!(y <= 100 && y + size >= 110);
+    fn a_square_icon_keeps_its_canvas_instead_of_cropping_to_a_subject() {
+        // A 32×32 canvas with one painted corner pixel: no crop or re-centring may move it.
+        let mut image = RgbaImage::from_pixel(ICON_PX, ICON_PX, Rgba([0, 0, 0, 0]));
+        image.put_pixel(0, 0, Rgba([255, 128, 0, 255]));
+        let mut bytes = Vec::new();
+        image
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let (rgba, width, height) = icon_rgba(&bytes).unwrap();
+        assert_eq!((width, height), (ICON_PX, ICON_PX));
+        assert_eq!(&rgba[0..4], &[255, 128, 0, 255]);
+        assert_eq!(rgba[rgba.len() - 1], 0);
+    }
+
+    #[test]
+    fn a_small_square_icon_is_scaled_up_to_32_pixels() {
+        let (rgba, width, height) = icon_rgba(&png(8, 8, [255, 128, 0, 255])).unwrap();
+        assert_eq!((width, height), (ICON_PX, ICON_PX));
+        assert_eq!(rgba.len(), (ICON_PX * ICON_PX * 4) as usize);
+        assert!(rgba.iter().skip(3).step_by(4).all(|&a| a >= ALPHA_MIN));
+    }
+
+    #[test]
+    fn non_square_corrupt_and_empty_icons_are_rejected() {
+        let wide = png(8, 4, [255, 128, 0, 255]);
+        let error = icon_rgba(&wide).unwrap_err();
+        assert!(error.contains("square"), "{error}");
+        assert!(tray_icon_from_png(&wide).is_err());
+        let tall = png(4, 8, [255, 128, 0, 255]);
+        assert!(icon_rgba(&tall).unwrap_err().contains("square"));
+        let corrupt = tray_icon_from_png(b"not a png").unwrap_err();
+        assert!(corrupt.contains("could not read"), "{corrupt}");
+        let empty = tray_icon_from_png(&[]).unwrap_err();
+        assert!(empty.contains("empty"), "{empty}");
     }
 }

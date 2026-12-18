@@ -12,10 +12,10 @@ pub mod tray;
 pub mod win32;
 
 pub use single_instance::{InstanceNames, SingleInstance};
-pub use tray::{TrayCommand, TrayHandle, TrayState, tray_icon_from_sheet};
+pub use tray::{TrayCommand, TrayHandle, TrayState, tray_icon_from_png};
 pub use win32::{
-    DpapiCipher, MonitorInfo, cursor_pos, foreground_rect, lend_foreground, monitors,
-    mouse_buttons_down, open_protocol_app, open_url, protect_data, reassert_topmost,
+    DpapiCipher, MonitorInfo, clear_overlay_taskbar, cursor_pos, foreground_rect, lend_foreground,
+    monitors, mouse_buttons_down, open_protocol_app, open_url, protect_data, reassert_topmost,
     set_app_user_model_id, system_reduced_motion, system_uses_dark_theme, unprotect_data,
 };
 

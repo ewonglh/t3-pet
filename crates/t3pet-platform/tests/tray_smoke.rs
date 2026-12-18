@@ -3,16 +3,16 @@
 // checks the thread joins on drop. Needs a desktop, like the monitor test.
 use std::sync::mpsc;
 use t3pet_core::DisplayMode;
-use t3pet_platform::{TrayHandle, TrayState, tray_icon_from_sheet};
+use t3pet_platform::{TrayHandle, TrayState, tray_icon_from_png};
 
 #[test]
 fn the_tray_icon_comes_up_goes_away_and_joins_its_thread() {
     let bytes = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../assets/pets/pip/spritesheet.png"
+        "/../../assets/icons/pip.png"
     ))
     .unwrap();
-    let icon = tray_icon_from_sheet(&bytes).unwrap();
+    let icon = tray_icon_from_png(&bytes).unwrap();
     let (tx, rx) = mpsc::channel();
     let handle = TrayHandle::spawn(
         icon,
