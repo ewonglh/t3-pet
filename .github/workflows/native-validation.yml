@@ -7,6 +7,7 @@ on:
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
       - 'crates/**'
+      - 'assets/icons/**'
       - 'scripts/snap-scenes.ps1'
       - 'scripts/native-preview/**'
       - 'docs/native-preview.md'

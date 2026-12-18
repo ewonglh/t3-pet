@@ -20,20 +20,21 @@ mod stub;
 #[cfg(windows)]
 pub use single_instance::{InstanceNames, SingleInstance};
 #[cfg(windows)]
-pub use tray::{TrayCommand, TrayHandle, TrayState, tray_icon_from_sheet};
+pub use tray::{TrayCommand, TrayHandle, TrayState, tray_icon_from_png};
 #[cfg(windows)]
 pub use win32::{
-    DpapiCipher, MonitorInfo, cursor_pos, foreground_rect, lend_foreground, monitors,
-    mouse_buttons_down, open_protocol_app, open_url, protect_data, reassert_topmost,
+    DpapiCipher, MonitorInfo, clear_overlay_taskbar, cursor_pos, foreground_rect, lend_foreground,
+    monitors, mouse_buttons_down, open_protocol_app, open_url, protect_data, reassert_topmost,
     set_app_user_model_id, system_reduced_motion, system_uses_dark_theme, unprotect_data,
 };
 
 #[cfg(not(windows))]
 pub use stub::{
     DpapiCipher, Icon, InstanceNames, MonitorInfo, SingleInstance, TrayCommand, TrayHandle,
-    TrayState, cursor_pos, foreground_rect, lend_foreground, monitors, mouse_buttons_down,
-    open_protocol_app, open_url, protect_data, reassert_topmost, set_app_user_model_id,
-    system_reduced_motion, system_uses_dark_theme, tray_icon_from_sheet, unprotect_data,
+    TrayState, clear_overlay_taskbar, cursor_pos, foreground_rect, lend_foreground, monitors,
+    mouse_buttons_down, open_protocol_app, open_url, protect_data, reassert_topmost,
+    set_app_user_model_id, system_reduced_motion, system_uses_dark_theme, tray_icon_from_png,
+    unprotect_data,
 };
 
 /// A NUL-terminated UTF-16 copy of `text`, the form every Win32 `W` call takes.
