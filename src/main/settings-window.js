@@ -11,6 +11,7 @@
 const path = require('node:path');
 const { BrowserWindow, ipcMain, shell } = require('electron');
 const { MIN_W, MIN_H } = require('./settings');
+const { lockNavigation } = require('./lock-navigation');
 const petdexShared = require('../shared/petdex');
 const updateState = require('../shared/update-state');
 
@@ -90,6 +91,7 @@ function createSettingsWindow(hooks) {
         spellcheck: false,
       },
     });
+    lockNavigation(win.webContents);
     win.loadFile(path.join(__dirname, '..', 'settings', 'index.html'));
     win.once('ready-to-show', () => {
       if (!win || win.isDestroyed()) return;
