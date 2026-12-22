@@ -5,6 +5,7 @@
 // menu and the demo hotkeys.
 'use strict';
 const path = require('node:path');
+const { randomUUID } = require('node:crypto');
 const { app, BrowserWindow, screen, ipcMain, Tray, Menu, globalShortcut, shell, nativeTheme, safeStorage, net } = require('electron');
 const { spawn } = require('node:child_process');
 const { DEFAULT_KEYS, DEFAULT_TEST_KEYS, build: buildKeymap, withDefaults, label: keyLabel } = require('./shared/keymap');
@@ -24,6 +25,7 @@ const { createMenuActions } = require('./main/menu');
 const { createPetdex } = require('./main/petdex');
 const { foregroundRect, stopForegroundHelper } = require('./main/foreground-window');
 const { createUpdater } = require('./main/updater');
+const { lockNavigation } = require('./main/lock-navigation');
 const updateState = require('./shared/update-state');
 const displayFollow = require('./shared/display-follow');
 const carry = require('./shared/carry');
@@ -107,6 +109,7 @@ function createWindow() {
   win.setAlwaysOnTop(true, 'screen-saver');
   win.setIgnoreMouseEvents(true, { forward: true });
   if (process.platform === 'darwin') win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  lockNavigation(win.webContents);
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   // The window is not shown until the renderer's first box is applied (applyBox), so there is no
   // empty window and no full-screen flash at start-up (#189).
@@ -259,13 +262,14 @@ function effectiveStatus() {
 }
 
 // The renderer never gets thread ids. Where it has to tell threads apart (a live card turning into
-// that thread's completed card), it gets a token that only this process can map back.
+// that thread's completed card), it gets a token that only this process can map back. The token is
+// random, so it cannot be guessed (#239).
 const threadTokens = new Map();
 const tokenThreads = new Map(); // token -> threadId, for #25's Stop and follow-up
 function tokenFor(threadId) {
   if (!threadId) return null;
   if (!threadTokens.has(threadId)) {
-    const token = `t${threadTokens.size + 1}`;
+    const token = randomUUID();
     threadTokens.set(threadId, token);
     tokenThreads.set(token, threadId);
   }
@@ -1168,7 +1172,8 @@ ipcMain.on('clickable', (e, on) => {
 ipcMain.on('keys-active', (e, on) => {
   if (win && e.sender === win.webContents) setKeysActive(on);
 });
-ipcMain.on('asleep', (_e, v) => {
+ipcMain.on('asleep', (e, v) => {
+  if (!win || e.sender !== win.webContents) return;
   asleep = !!v;
   if (!asleep && cursorTimer) { clearTimeout(cursorTimer); pollCursor(); }
 });
