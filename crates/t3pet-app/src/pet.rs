@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{Sender, SyncSender};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rune::{AppHandle, DisplayTarget, NativeDisplayId, OverlayHandle, OverlayPlacement};
+use rune::{AppHandle, DisplayTarget, OverlayHandle, OverlayPlacement};
 use t3pet_core::cards::{self, CardStore, DeckCard, LiveCard, LiveState};
 use t3pet_core::pet_model::{self, ListedPet};
 use t3pet_core::physics::{self, ChangeReason, DisplayRect, RectF, ViewportSizer};
@@ -20,7 +20,7 @@ use t3pet_core::thread_link::build_thread_link;
 use t3pet_core::{Mode, PetSimulation, PetState, Point};
 use t3pet_platform::{
     MonitorInfo, TrayCommand, TrayState, foreground_rect, lend_foreground, open_protocol_app,
-    open_url, system_reduced_motion,
+    open_url,
 };
 use t3pet_status::{
     CommandKind, CommandOutcome, FollowUp, SourceMode, StatusEvent, read_environment_id,
@@ -30,6 +30,7 @@ use t3pet_ui::settings::{SettingsSnapshot, update_event};
 use t3pet_ui::sprite::LoadedSprite;
 
 use crate::Host;
+use crate::appearance;
 use crate::backend::{BackendIn, KeyMsg};
 use crate::preview;
 use crate::settings_window::{self, SettingsWindow};
@@ -162,6 +163,8 @@ pub struct Pet {
     /// holds the content stays put (see [`physics::viewport_window_from`]).
     last_window: Option<RectF>,
     announced_test: bool,
+    /// The appearance version the theme was last resolved for.
+    appearance_version: u64,
     quit: bool,
     /// A preview's last simulated command, for the tray's source line. Always `None` in
     /// production.
@@ -198,9 +201,10 @@ impl Pet {
         vs.sim.set_idle_delay(settings.idle_delay_ms);
         vs.sim.set_gravity(settings.gravity, now as f64);
         vs.sim.set_paused(motion_paused(&settings));
+        let appearance_version = appearance::version();
         vs.theme = t3pet_ui::tokens::ThemeTokens::for_theme(t3pet_core::settings::resolve_theme(
             settings.theme,
-            t3pet_platform::system_uses_dark_theme(),
+            appearance::system_dark(),
         ));
 
         let work = monitors
@@ -263,6 +267,7 @@ impl Pet {
             last_placement: None,
             last_window: None,
             announced_test: false,
+            appearance_version,
             quit: false,
             preview_note: None,
         };
@@ -404,7 +409,14 @@ impl Pet {
 
     fn prepare(&mut self) {
         self.vs.now_ms = now_ms();
-        self.vs.reduced_motion = self.settings.reduce_motion || system_reduced_motion();
+        self.vs.reduced_motion = self.settings.reduce_motion || appearance::system_reduced_motion();
+        let appearance_version = appearance::version();
+        if appearance_version != self.appearance_version {
+            self.appearance_version = appearance_version;
+            self.vs.theme = t3pet_ui::tokens::ThemeTokens::for_theme(
+                t3pet_core::settings::resolve_theme(self.settings.theme, appearance::system_dark()),
+            );
+        }
         self.vs.view = shell::shell_view(self.vs.shell, self.vs.sim.held);
         self.vs.can_command = self.can_command;
         self.vs.rest_dot = shell::rest_dot(
@@ -529,7 +541,7 @@ impl Pet {
         self.last_placement = Some(rect);
         let (x, y, width, height) = rect;
         if display_changed {
-            overlay.set_display(DisplayTarget::Native(NativeDisplayId::Windows(m.id)));
+            overlay.set_display(DisplayTarget::Native(crate::native_display_id(m.id)));
         }
         // A fixed-size overlay takes the `Rect`'s width and height as its content size on every
         // placement. Queue it with the renderer origin above; visible resize and DPI behaviour
@@ -1034,7 +1046,7 @@ impl Pet {
             pet_name: self.pet_name.clone(),
             fps_key: settings::fps_key_for((!self.pet_builtin).then_some(self.pet_name.as_str())),
             fps_default: self.fps_defaults.first().copied().unwrap_or(8.0).round() as u32,
-            system_dark: t3pet_platform::system_uses_dark_theme(),
+            system_dark: appearance::system_dark(),
         }
     }
 
@@ -1062,11 +1074,9 @@ impl Pet {
             self.sync_key_maps();
         }
         if self.settings.theme != old.theme {
-            self.vs.theme =
-                t3pet_ui::tokens::ThemeTokens::for_theme(t3pet_core::settings::resolve_theme(
-                    self.settings.theme,
-                    t3pet_platform::system_uses_dark_theme(),
-                ));
+            self.vs.theme = t3pet_ui::tokens::ThemeTokens::for_theme(
+                t3pet_core::settings::resolve_theme(self.settings.theme, appearance::system_dark()),
+            );
         }
         if self.settings.pet_scale != old.pet_scale {
             self.vs.sim.set_scale(self.settings.pet_scale.value());
