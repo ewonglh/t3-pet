@@ -50,8 +50,8 @@ use t3pet_core::cards::{CAP, CardStore};
 use t3pet_core::pet_model::list_pets;
 use t3pet_core::settings::{self, ResolvedTheme};
 use t3pet_platform::{
-    DpapiCipher, SingleInstance, cursor_pos, monitors, set_app_user_model_id,
-    system_uses_dark_theme,
+    DpapiCipher, SingleInstance, clear_overlay_taskbar, cursor_pos, monitors,
+    set_app_user_model_id, system_uses_dark_theme,
 };
 use t3pet_status::{HttpExchanger, LiveConfig, PairingStore, default_state_db, pair_with};
 use t3pet_ui::overlay::{self, OverlayEvent, OverlayViewState, compute_overlay_box};
@@ -60,7 +60,9 @@ use t3pet_ui::settings::{SETTINGS_SIZE, SettingsEvent, SettingsUi};
 use backend::{BackendIn, KeyMsg};
 use live_service::LiveService;
 use pet::{Pet, apply_fps, load_chosen};
-use settings_window::{PIP_SHEET, SettingsWindow};
+use settings_window::SettingsWindow;
+
+const APP_ICON: &[u8] = include_bytes!("../../../assets/icons/pip.png");
 
 /// The sans and mono families both windows draw in, as `AppSpec::families` takes them. The Electron
 /// app's `--font-sans` resolves to Segoe UI on Windows, so the native app asks for it first and
@@ -434,20 +436,28 @@ fn run_windowed(mode: preview::Mode) {
     });
     let monitor_id = displays[display].id;
     let overlay = app.overlay(
-        OverlaySpec::new(app_name, (first_width, first_height), pet_view).options(OverlayOptions {
-            placement: Some(OverlayPlacement::Rect {
-                x: first_x,
-                y: first_y,
-                width: first_width,
-                height: first_height,
+        OverlaySpec::new(app_name, (first_width, first_height), pet_view)
+            .options(OverlayOptions {
+                placement: Some(OverlayPlacement::Rect {
+                    x: first_x,
+                    y: first_y,
+                    width: first_width,
+                    height: first_height,
+                }),
+                display: DisplayTarget::Native(native_display_id(monitor_id)),
+                level: OverlayLevel::AboveOverlays,
+                input: OverlayInput::Regions,
+                // OnDemand lets the reply bar take the keys when it opens, and never merely on show.
+                keys: KeyPolicy::OnDemand,
+                ..Default::default()
+            })
+            // winit marks every unowned window `WS_EX_APPWINDOW` at creation, and Windows puts a
+            // taskbar button on the overlay for it even though Rune also sets `WS_EX_TOOLWINDOW`.
+            // Clear the taskbar bit as soon as the native window exists; the cursor thread's
+            // periodic `reassert_topmost` keeps it clear after later style passes.
+            .on_created(|_| {
+                clear_overlay_taskbar();
             }),
-            display: DisplayTarget::Native(native_display_id(monitor_id)),
-            level: OverlayLevel::AboveOverlays,
-            input: OverlayInput::Regions,
-            // OnDemand lets the reply bar take the keys when it opens, and never merely on show.
-            keys: KeyPolicy::OnDemand,
-            ..Default::default()
-        }),
         pet,
     );
 
@@ -532,7 +542,7 @@ fn run_windowed(mode: preview::Mode) {
     }
 
     let (tray_tx, tray_rx) = mpsc::channel();
-    let tray = crate::tray::AppTray::spawn(PIP_SHEET, initial_tray.clone(), tray_tx)
+    let tray = crate::tray::AppTray::spawn(APP_ICON, initial_tray.clone(), tray_tx)
         .map_err(|error| eprintln!("t3-pet: tray unavailable: {error}"))
         .ok();
 
@@ -652,7 +662,7 @@ mod tests {
         let mode = preview::Mode::Production;
         assert_eq!(mode.data_dir(), super::data_dir());
         assert_eq!(mode.app_id(), "dev.t3.pet");
-        assert_eq!(mode.app_name(), "t3-pet");
+        assert_eq!(mode.app_name(), "T3 Pet");
         assert_eq!(mode.settings_name(), "T3 Pet settings");
         let names = mode.instance_names();
         // Since #241 the names carry the user's SID, so only the prefix is fixed.

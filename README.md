@@ -1,4 +1,4 @@
-# t3-pet
+# T3 Pet
 
 [![Latest release](https://img.shields.io/github/v/release/ewonglh/t3-pet?label=release&color=346bf1)](https://github.com/ewonglh/t3-pet/releases)
 [![Windows](https://img.shields.io/badge/platform-Windows-0078d6)](#install)
@@ -84,7 +84,7 @@ t3-pet never writes to T3 Code's own data.
 
 ## Uninstall
 
-1. Settings → Apps → Installed apps → t3-pet.
+1. Settings → Apps → Installed apps → T3 Pet.
 2. Optional: delete `%APPDATA%\t3-pet` to remove your settings too.
 
 ## Build from source

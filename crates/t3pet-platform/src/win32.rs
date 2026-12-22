@@ -33,9 +33,10 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, EnumWindows, GWL_EXSTYLE, GetCursorPos,
     GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HWND_TOPMOST,
-    IsIconic, IsWindowVisible, SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetForegroundWindow, SetWindowPos,
-    SystemParametersInfoW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    IsIconic, IsWindowVisible, SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPos, SystemParametersInfoW, WS_EX_APPWINDOW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 /// Where the pointer is, in desktop pixels. `None` when Windows will not say (a locked desktop).
@@ -190,13 +191,102 @@ fn is_overlay_window(same_process: bool, visible: bool, ex_style: u32) -> bool {
     same_process && visible && ex_style & OVERLAY_EX_STYLE == OVERLAY_EX_STYLE
 }
 
+/// The extended styles that keep an overlay off the taskbar and out of Alt+Tab: a tool window with
+/// no `WS_EX_APPWINDOW`.
+///
+/// winit gives every unowned window `WS_EX_APPWINDOW` at creation (`WindowFlags::ON_TASKBAR`), and
+/// Rune's overlay styling adds `WS_EX_TOOLWINDOW` without clearing it. Windows lets
+/// `WS_EX_APPWINDOW` win, so the overlay shows a taskbar button until that bit is cleared.
+fn without_taskbar_button(ex_style: u32) -> u32 {
+    (ex_style | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW
+}
+
+/// Whether an enumerated window is in the overlay's taskbar policy: this process's tool windows
+/// (the overlay in any key state; `KeyPolicy::OnDemand` never sets `WS_EX_NOACTIVATE`) and its
+/// topmost windows (the overlay right after winit creates it, before Rune layers
+/// `WS_EX_TOOLWINDOW` on). The Settings window is ordinary and not topmost, so it never matches.
+fn is_overlay_taskbar_window(same_process: bool, ex_style: u32) -> bool {
+    same_process && ex_style & (WS_EX_TOOLWINDOW | WS_EX_TOPMOST) != 0
+}
+
+/// Clears `WS_EX_APPWINDOW` from `hwnd` when present (keeping `WS_EX_TOOLWINDOW`) and flushes the
+/// frame so the shell re-reads the style and drops the taskbar button. Returns whether it changed.
+fn clear_taskbar_button(hwnd: HWND) -> bool {
+    // SAFETY: `hwnd` is a live top-level window of this process; `GWL_EXSTYLE` is read and the
+    // updated style written with the taskbar bits, and `SetWindowPos` flushes the frame without
+    // moving, sizing, reordering or activating the window.
+    unsafe {
+        let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        let next = without_taskbar_button(current);
+        if next == current {
+            return false;
+        }
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next as isize);
+        SetWindowPos(
+            hwnd,
+            ptr::null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        true
+    }
+}
+
 struct TopmostScan {
     process_id: u32,
     raised: usize,
+    cleared: usize,
+}
+
+/// Removes `WS_EX_APPWINDOW` from this process's overlay windows and returns how many changed.
+///
+/// Call as soon as the overlay's native window exists: winit marks every unowned window
+/// `WS_EX_APPWINDOW` at creation, and Windows shows a taskbar button for it even though Rune also
+/// marks the overlay `WS_EX_TOOLWINDOW`. The Settings window is left alone.
+pub fn clear_overlay_taskbar() -> usize {
+    let mut scan = TopmostScan {
+        // SAFETY: reads this process's id, which never fails.
+        process_id: unsafe { GetCurrentProcessId() },
+        raised: 0,
+        cleared: 0,
+    };
+    // SAFETY: the callback only writes into `scan`, whose pointer stays valid for the whole call,
+    // and returns 1 so the enumeration keeps going.
+    unsafe {
+        EnumWindows(
+            Some(clear_taskbar_window),
+            (&mut scan as *mut TopmostScan) as isize,
+        );
+    }
+    scan.cleared
+}
+
+// SAFETY: `data` is the pointer to the living `TopmostScan` in `clear_overlay_taskbar`, and the
+// callback runs on this thread during the call.
+unsafe extern "system" fn clear_taskbar_window(hwnd: HWND, data: isize) -> i32 {
+    // SAFETY: `data` is the `*mut TopmostScan` passed to `EnumWindows`, still alive.
+    let scan = unsafe { &mut *(data as *mut TopmostScan) };
+    // SAFETY: `hwnd` comes from the enumeration; the calls only read its id and style, or update
+    // the taskbar bits.
+    unsafe {
+        let mut process_id = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut process_id);
+        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        if is_overlay_taskbar_window(process_id == scan.process_id, ex_style)
+            && clear_taskbar_button(hwnd)
+        {
+            scan.cleared += 1;
+        }
+    }
+    1
 }
 
 /// Re-raises this process's overlay windows above any other topmost window, and returns how many
-/// were raised.
+/// were raised. Also clears `WS_EX_APPWINDOW` from the overlay windows, so a later winit style
+/// pass cannot leave a taskbar button behind.
 ///
 /// Another topmost window appearing (Task Manager, another overlay, an app next to a full-screen
 /// one) can leave the pet behind. The cursor thread calls this every couple of seconds so the pet
@@ -207,6 +297,7 @@ pub fn reassert_topmost() -> usize {
         // SAFETY: reads this process's id, which never fails.
         process_id: unsafe { GetCurrentProcessId() },
         raised: 0,
+        cleared: 0,
     };
     // SAFETY: the callback only writes into `scan`, whose pointer stays valid for the whole call,
     // and returns 1 so the enumeration keeps going.
@@ -228,12 +319,13 @@ unsafe extern "system" fn raise_topmost(hwnd: HWND, data: isize) -> i32 {
     unsafe {
         let mut process_id = 0u32;
         GetWindowThreadProcessId(hwnd, &mut process_id);
+        let same_process = process_id == scan.process_id;
         let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-        if is_overlay_window(
-            process_id == scan.process_id,
-            IsWindowVisible(hwnd) != 0,
-            ex_style,
-        ) {
+        // A later winit style pass can put `WS_EX_APPWINDOW` back on the overlay; keep it off.
+        if is_overlay_taskbar_window(same_process, ex_style) && clear_taskbar_button(hwnd) {
+            scan.cleared += 1;
+        }
+        if is_overlay_window(same_process, IsWindowVisible(hwnd) != 0, ex_style) {
             SetWindowPos(
                 hwnd,
                 HWND_TOPMOST,
@@ -603,6 +695,52 @@ mod tests {
         assert!(
             is_overlay_window(true, true, overlay | 0x0000_0004),
             "other style bits do not matter"
+        );
+    }
+
+    #[test]
+    fn the_overlay_style_loses_only_appwindow() {
+        // The style the running overlay was observed with: TOOLWINDOW | TOPMOST | LAYERED |
+        // APPWINDOW | NOREDIRECTIONBITMAP | TRANSPARENT | ACCEPTFILES | WINDOWEDGE.
+        let observed: u32 = 0x002C_01B8;
+        assert_ne!(
+            observed & WS_EX_APPWINDOW,
+            0,
+            "the report's style has APPWINDOW"
+        );
+        assert_ne!(observed & WS_EX_TOOLWINDOW, 0, "and TOOLWINDOW too");
+        assert_eq!(
+            without_taskbar_button(observed),
+            observed & !WS_EX_APPWINDOW
+        );
+        assert_eq!(without_taskbar_button(WS_EX_APPWINDOW), WS_EX_TOOLWINDOW);
+        assert_eq!(without_taskbar_button(WS_EX_TOOLWINDOW), WS_EX_TOOLWINDOW);
+    }
+
+    #[test]
+    fn the_overlay_is_matched_in_any_key_state_and_settings_is_not() {
+        let overlay = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED;
+        assert!(is_overlay_taskbar_window(true, overlay));
+        assert!(
+            is_overlay_taskbar_window(true, overlay | WS_EX_APPWINDOW),
+            "winit's taskbar bit must not hide the overlay from the fix"
+        );
+        assert!(
+            is_overlay_taskbar_window(true, WS_EX_TOPMOST | WS_EX_APPWINDOW),
+            "fresh from winit, before Rune adds the tool-window bit"
+        );
+        assert!(
+            is_overlay_taskbar_window(true, WS_EX_TOOLWINDOW),
+            "a tool window without topmost or no-activate"
+        );
+        let settings = WS_EX_APPWINDOW | 0x0000_0100 | 0x0000_0010;
+        assert!(
+            !is_overlay_taskbar_window(true, settings),
+            "the Settings window stays an ordinary taskbar window"
+        );
+        assert!(
+            !is_overlay_taskbar_window(false, overlay),
+            "another process"
         );
     }
 

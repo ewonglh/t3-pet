@@ -48,10 +48,15 @@ fn no_update_env() -> bool {
     std::env::var("T3PET_NO_UPDATE").is_ok_and(|value| value == "1")
 }
 
-/// Whether this exe is the installed one: `%LOCALAPPDATA%\t3-pet`, which is where
-/// cargo-packager's per-user NSIS install puts it (its `currentUser` mode sets
-/// `$INSTDIR = $LOCALAPPDATA\<product name>`). A `target\debug` or `target\release` build is not,
-/// so development never updates itself.
+/// Folder names cargo-packager's per-user NSIS install uses: `T3 Pet` for new installs and
+/// `t3-pet` for copies installed before the product name changed. Both count as installed so
+/// existing copies keep self-updating.
+const INSTALL_DIRS: [&str; 2] = ["T3 Pet", "t3-pet"];
+
+/// Whether this exe is the installed one: `%LOCALAPPDATA%\T3 Pet` (or its legacy `t3-pet`
+/// folder), which is where cargo-packager's per-user NSIS install puts it (its `currentUser` mode
+/// sets `$INSTDIR = $LOCALAPPDATA\<product name>`). A `target\debug` or `target\release` build is
+/// not, so development never updates itself.
 fn installed() -> bool {
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     std::env::current_exe()
@@ -65,12 +70,13 @@ pub fn is_installed(exe: &Path, local_app_data: Option<&Path>) -> bool {
     let Some(local) = local_app_data else {
         return false;
     };
-    let root = local.join("t3-pet");
     let normal = |path: &Path| path.to_string_lossy().replace('/', "\\").to_lowercase();
     let exe = normal(exe);
-    let root = normal(&root);
-    let root = root.trim_end_matches('\\');
-    exe == root || exe.starts_with(&format!("{root}\\"))
+    INSTALL_DIRS.iter().any(|dir| {
+        let root = normal(&local.join(dir));
+        let root = root.trim_end_matches('\\');
+        exe == root || exe.starts_with(&format!("{root}\\"))
+    })
 }
 
 /// Checks GitHub for a newer release.
@@ -171,13 +177,24 @@ mod tests {
     }
 
     #[test]
-    fn only_the_per_user_install_folder_counts_as_installed() {
+    fn only_the_per_user_install_folders_count_as_installed() {
         let local = Path::new(r"C:\Users\User\AppData\Local");
-        let root = Path::new(r"C:\Users\User\AppData\Local\t3-pet\t3pet-app.exe");
-        assert!(is_installed(root, Some(local)));
+        assert!(is_installed(
+            Path::new(r"C:\Users\User\AppData\Local\T3 Pet\t3pet-app.exe"),
+            Some(local)
+        ));
+        // A copy installed before the product rename still updates in place.
+        assert!(is_installed(
+            Path::new(r"C:\Users\User\AppData\Local\t3-pet\t3pet-app.exe"),
+            Some(local)
+        ));
         // Case and separator do not matter on Windows.
         assert!(is_installed(
             Path::new(r"c:/users/user/appdata/local/T3-PET/t3pet-app.exe"),
+            Some(local)
+        ));
+        assert!(is_installed(
+            Path::new(r"c:/users/user/appdata/local/t3 pet/t3pet-app.exe"),
             Some(local)
         ));
         // A dev build, a portable copy and a sibling folder with a shared prefix are not.
@@ -189,6 +206,13 @@ mod tests {
             Path::new(r"C:\Users\User\AppData\Local\t3-pet-portable\t3pet-app.exe"),
             Some(local)
         ));
-        assert!(!is_installed(root, None));
+        assert!(!is_installed(
+            Path::new(r"C:\Users\User\AppData\Local\T3 Pet portable\t3pet-app.exe"),
+            Some(local)
+        ));
+        assert!(!is_installed(
+            Path::new(r"C:\Users\User\AppData\Local\T3 Pet\t3pet-app.exe"),
+            None
+        ));
     }
 }

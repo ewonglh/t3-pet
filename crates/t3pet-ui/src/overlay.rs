@@ -703,7 +703,8 @@ fn spinner(v: &OverlayViewState, key: &'static str, size: f32, icon: El) -> El {
     if v.reduced_motion {
         turn.rotate(shell::spin_radians(v.now_ms)).child(icon)
     } else {
-        turn.looping(LoopSpec::rotation(1.0)).child(icon)
+        // Rune's rotation loop turns the icon on its own element, not a wrapper's children.
+        turn.child(icon.looping(LoopSpec::rotation(1.0)))
     }
 }
 
@@ -2181,6 +2182,43 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.presented_pose("spin-bell").is_some());
         assert!(rt.presented_pose("spin-card").is_some());
+    }
+
+    #[test]
+    fn the_spinner_drawing_turns_without_reduced_motion() {
+        fn spinner_view(state: &OverlayViewState, cx: &mut Cx<OverlayViewState>) -> El {
+            cx.reduced_motion(state.reduced_motion);
+            spinner(
+                state,
+                "spinner",
+                18.0,
+                icon(&icons::LOADER, 18.0).color(Color::WHITE),
+            )
+        }
+
+        let mut state = demo_state("working");
+        state.reduced_motion = false;
+        let mut rt = Runtime::new(state, spinner_view, (18.0, 18.0), Env::new(true, 1.0));
+        let drawing = |rt: &Runtime<OverlayViewState>| {
+            rt.instances
+                .iter()
+                .map(|i| [i.rect, i.radii, i.border, i.params, i.uv])
+                .collect::<Vec<_>>()
+        };
+
+        assert!(rt.frame(0.0), "the spinner requests more frames");
+        let before = drawing(&rt);
+        assert!(!before.is_empty(), "the loader icon is drawn");
+        assert!(rt.frame(0.25), "the spinner keeps requesting frames");
+        assert_ne!(drawing(&rt), before, "the drawn icon turns in 250 ms");
+
+        // App updates rebuild the view while a thread streams; they must not reset the loop.
+        let before_update = drawing(&rt);
+        rt.update(|state, _| state.now_ms += 250);
+        rt.frame(0.0);
+        assert_eq!(drawing(&rt), before_update, "a rebuild keeps the phase");
+        assert!(rt.frame(0.25), "the loop survives a view rebuild");
+        assert_ne!(drawing(&rt), before_update, "the icon keeps turning");
     }
 
     #[test]

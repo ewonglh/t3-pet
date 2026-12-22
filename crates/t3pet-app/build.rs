@@ -1,8 +1,9 @@
-//! Writes the app icon from Pip's spritesheet and embeds it in the exe on Windows.
+//! Writes the app icon from the dedicated Pip artwork and embeds it in the exe on Windows.
 //!
 //! `build/icon.ico` (git-ignored) is what cargo-packager puts on the installer and shortcuts;
 //! the same bytes compiled into the exe are what Explorer, the taskbar and Alt+Tab show. The
-//! crop is Pip's first frame, as `scripts/make-ico.mjs` in the Electron build did.
+//! master is `assets/icons/pip.png`: the orange Pip face on a transparent canvas, independent of
+//! the selected pet and of the animation sheet.
 
 #[path = "src/icon.rs"]
 mod icon;
@@ -11,19 +12,22 @@ use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
+/// The human display name in the exe's version resource; the binary and IDs stay `t3pet-app`.
+const DISPLAY_NAME: &str = "T3 Pet";
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/icon.rs");
-    println!("cargo:rerun-if-changed=../../assets/pets/pip/spritesheet.png");
+    println!("cargo:rerun-if-changed=../../assets/icons/pip.png");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
 
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets it"));
-    let sheet = manifest.join("../../assets/pets/pip/spritesheet.png");
+    let artwork = manifest.join("../../assets/icons/pip.png");
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets it"));
     let repo_ico = manifest.join("../../build/icon.ico");
-    let ico_path = match write_icons(&sheet, &out_dir, &repo_ico) {
+    let ico_path = match write_icons(&artwork, &out_dir, &repo_ico) {
         Ok(path) => path,
         Err(error) => {
             println!("cargo:warning=no app icon written: {error}");
@@ -35,33 +39,28 @@ fn main() {
     // packager still brands the installer with build/icon.ico.
     let mut resource = winres::WindowsResource::new();
     resource.set_icon(&ico_path.to_string_lossy());
+    resource.set("ProductName", DISPLAY_NAME);
+    resource.set("FileDescription", DISPLAY_NAME);
     if let Err(error) = resource.compile() {
         println!("cargo:warning=the exe has no icon resource: {error}");
     }
 }
 
-/// Crops Pip's first frame, writes `OUT_DIR/icon.ico` and `build/icon.ico`, and returns the
+/// Resamples the dedicated artwork into `OUT_DIR/icon.ico` and `build/icon.ico`, and returns the
 /// first path (inside OUT_DIR, so a clean of the target keeps it).
-fn write_icons(sheet: &Path, out_dir: &Path, repo_ico: &Path) -> Result<PathBuf, String> {
-    let bytes = fs::read(sheet).map_err(|error| format!("reading {}: {error}", sheet.display()))?;
-    let image =
-        image::load_from_memory(&bytes).map_err(|error| format!("decoding the sheet: {error}"))?;
-    let sheet = image.to_rgba8();
-    let (stride, height) = (sheet.width(), sheet.height());
-    if stride < icon::FRAME_W || height < icon::FRAME_H {
-        return Err(format!(
-            "the sheet is {stride}x{height}, smaller than one {}x{} frame",
-            icon::FRAME_W,
-            icon::FRAME_H
-        ));
-    }
+fn write_icons(artwork: &Path, out_dir: &Path, repo_ico: &Path) -> Result<PathBuf, String> {
+    let bytes =
+        fs::read(artwork).map_err(|error| format!("reading {}: {error}", artwork.display()))?;
+    let image = image::load_from_memory(&bytes)
+        .map_err(|error| format!("decoding {}: {error}", artwork.display()))?;
+    let master = image.to_rgba8();
+    let (width, height) = (master.width(), master.height());
+    icon::check_canvas(width, height)?;
 
-    let rgba = sheet.as_raw();
-    let painted = icon::painted_box(rgba, stride, icon::FRAME_W, icon::FRAME_H);
-    let square = icon::icon_square(painted, icon::FRAME_W, icon::FRAME_H);
+    let rgba = master.as_raw();
     let mut entries = Vec::with_capacity(icon::SIZES.len());
     for size in icon::SIZES {
-        let px = icon::resize(&square, rgba, stride, size);
+        let px = icon::resize(rgba, width, size);
         let frame = image::RgbaImage::from_raw(size, size, px)
             .ok_or_else(|| format!("a {size} square did not fit its buffer"))?;
         let mut png = Vec::new();

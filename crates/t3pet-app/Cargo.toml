@@ -42,8 +42,11 @@ workspace = true
 
 # Per-user NSIS installer, built by `cargo packager -p t3pet-app --release` from the repo root.
 # Paths are relative to this crate: the packager changes into it before resolving them.
+# `product-name` is the installer, Start menu and Windows Apps display name, and also sets the
+# install folder and uninstall key. The installer filename comes from the `t3pet-app` binary, so
+# it stays `t3pet-app_<version>_x64-setup.exe` (no spaces, as latest.yml requires).
 [package.metadata.packager]
-product-name = "t3-pet"
+product-name = "T3 Pet"
 identifier = "dev.t3.pet"
 icons = ["../../build/icon.ico"]
 out-dir = "../../dist"
@@ -53,15 +56,21 @@ formats = ["nsis"]
 installer-mode = "currentUser"
 installer-icon = "../../build/icon.ico"
 
-# Retires an Electron build (0.6.x) when this installer runs over one, which is how electron-updater
-# upgrades an installed Electron copy (docs/release.md, "Upgrading from the Electron build"). The
-# section runs before cargo-packager's own `Install` section:
-#   - runs the Electron uninstaller silently, from a temp copy, as electron-builder's own installer
+# Retires an Electron build (0.6.x) and a legacy `t3-pet` native build when this installer runs over
+# one, so an upgrade leaves one install and one Apps entry. The sections run before cargo-packager's
+# own `Install` section:
+#   - Electron: runs its uninstaller silently, from a temp copy, as electron-builder's own installer
 #     does for its upgrades (`_?=` makes it wait; the leftover file and folder are then removed).
 #     The user's data in %APPDATA%\t3-pet is kept;
+#   - legacy native: cargo-packager uses `product-name` for the install folder, uninstall key and
+#     Start menu name, so changing it to `T3 Pet` starts a fresh `Uninstall\T3 Pet` record. Runs the
+#     old `Uninstall\t3-pet` uninstaller (found via `Software\t3\t3-pet`, falling back to
+#     `%LOCALAPPDATA%\t3-pet`), which removes its own Apps entry. Stops if that uninstall fails;
+#     `%APPDATA%\t3-pet` (settings and card marks) is never touched;
 #   - if the old copy started at login, points that Run entry at this install instead;
 #   - electron-updater passes --force-run, which this installer ignores, so it is turned into the
-#     installer's own /R (start the app when done); no desktop shortcut if the old copy had none.
+#     installer's own /R (start the app when done); no desktop shortcut if the old Electron copy had
+#     none.
 # 99bdcb0d-... is electron-builder's uninstall key for appId dev.t3.pet.
 preinstall-section = """
 Section "RetireElectronBuild"
@@ -86,6 +95,26 @@ Section "RetireElectronBuild"
   ${GetOptions} $CMDLINE "--force-run" $R3
   ${IfNot} ${Errors}
     StrCpy $CMDLINE "$CMDLINE /R"
+  ${EndIf}
+SectionEnd
+
+Section "RetireLegacyNativeBuild"
+  ReadRegStr $R4 HKCU "Software\\t3\\t3-pet" ""
+  ${IfNot} ${FileExists} "$R4\\uninstall.exe"
+    StrCpy $R4 "$LOCALAPPDATA\\t3-pet"
+  ${EndIf}
+  ${If} ${FileExists} "$R4\\uninstall.exe"
+    ClearErrors
+    ExecWait '"$R4\\uninstall.exe" /S _?=$R4' $R5
+    ${If} ${Errors}
+    ${OrIf} $R5 != 0
+      Abort "Could not remove the previous T3 Pet installation. Your settings have been kept."
+    ${EndIf}
+    ${If} ${FileExists} "$R4\\${MAINBINARYNAME}.exe"
+      Abort "The previous T3 Pet executable is still in use. Close it and run this installer again."
+    ${EndIf}
+    Delete "$R4\\uninstall.exe"
+    RMDir "$R4"
   ${EndIf}
 SectionEnd
 """
