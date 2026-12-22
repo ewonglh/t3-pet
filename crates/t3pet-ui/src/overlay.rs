@@ -56,6 +56,8 @@ pub enum OverlayEvent {
     SwipeStart,
     SwipeMove(f32),
     SwipeEnd(f32),
+    /// The drag was taken away (focus lost, a system gesture): the card goes back, nothing else.
+    SwipeCancel,
     MenuPick(MenuAction),
     /// The top-level row index, or `rows.len() + i` for a submenu row.
     MenuHover(usize),
@@ -146,6 +148,8 @@ pub struct OverlayViewState {
     pub front: usize,
     /// The front card's sideways drag, in DIP.
     pub swipe_x: f32,
+    /// A card whose settle failed, and why. Shown on the card until the next press.
+    pub settle_error: Option<(String, String)>,
     pub keys_active: bool,
     pub menu: MenuState,
     /// The live socket can take commands: Stop, Reply and the follow-up bar exist only then.
@@ -181,6 +185,7 @@ impl OverlayViewState {
             cards: Vec::new(),
             front: 0,
             swipe_x: 0.0,
+            settle_error: None,
             keys_active: false,
             menu: MenuState::default(),
             can_command: false,
@@ -857,6 +862,10 @@ fn deck<S: 'static>(
             cards::DeckLevel::Front(d) => d as usize,
             cards::DeckLevel::Passed | cards::DeckLevel::Far => continue,
         };
+        // Over the cards behind, under the one being swiped.
+        if depth == 0 && !cards[i].is_live() {
+            out.extend(settle_cue(v, layout, t, below));
+        }
         out.push(deck_card(
             v, &cards[i], i, depth, front, layout, t, below, on,
         ));
@@ -865,6 +874,57 @@ fn deck<S: 'static>(
         out.push(chips(v, layout, t, cards.len(), front, on));
     }
     out
+}
+
+const SETTLE_CUE: f32 = 28.0;
+/// The swipe that uncovers enough room for the icon.
+const SETTLE_CUE_FROM: f32 = SETTLE_CUE + 4.0;
+
+/// The small check a swipe to the right uncovers while it can settle (#252). It sits in the middle
+/// of the uncovered strip and fills with the primary colour once letting go settles the thread.
+fn settle_cue(
+    v: &OverlayViewState,
+    layout: &ShellLayout,
+    t: &ThemeTokens,
+    below: bool,
+) -> Option<El> {
+    if !v.can_command || v.swipe_x < SETTLE_CUE_FROM {
+        return None;
+    }
+    let armed = v.swipe_x >= cards::SWIPE_DISMISS_PX;
+    let deck = layout.deck_rect();
+    let card_top = if below {
+        deck.y
+    } else {
+        deck.y + deck.height - CARD_HEIGHT
+    };
+    let strip = v.swipe_x.min(cards::SWIPE_DISMISS_PX);
+    let (fill, edge, colour, label) = if armed {
+        (t.primary, t.primary, Color::WHITE, "Release to settle")
+    } else {
+        (
+            t.popover,
+            t.card_border,
+            t.muted_foreground,
+            "Swipe further to settle",
+        )
+    };
+    Some(
+        put(
+            el().key("settle-cue"),
+            deck.x + (strip - SETTLE_CUE) / 2.0,
+            card_top + (CARD_HEIGHT - SETTLE_CUE) / 2.0,
+            v.viewport_origin,
+        )
+        .size(SETTLE_CUE, SETTLE_CUE)
+        .radius(RADIUS_PILL)
+        .center()
+        .fill(fill)
+        .border(1.0, edge)
+        .role("img")
+        .label(label)
+        .child(icon(&icons::CHECK, 14.0).color(colour)),
+    )
 }
 
 #[allow(clippy::too_many_arguments)] // one card's placement is one call's worth of context
@@ -957,6 +1017,7 @@ fn deck_card<S: 'static>(
                 .on_drag::<S>(move |state, drag, _| match drag.phase {
                     Phase::Down => on(state, OverlayEvent::SwipeStart),
                     Phase::Move => on(state, OverlayEvent::SwipeMove(drag.dx)),
+                    Phase::Up if drag.cancelled() => on(state, OverlayEvent::SwipeCancel),
                     Phase::Up => on(state, OverlayEvent::SwipeEnd(drag.dx)),
                 })
                 .child(
@@ -1133,7 +1194,19 @@ fn card_body<S: 'static>(
 
     let mut column = col().gap(3.0).min_w(0.0);
     column = column.child(line1);
-    if matches!(card, DeckCard::Completed(_)) && !detail_text.is_empty() {
+    let settle_error = v
+        .settle_error
+        .as_ref()
+        .filter(|(id, _)| id == card.id())
+        .map(|(_, reason)| reason);
+    if let Some(reason) = settle_error {
+        column = column.child(
+            text(one_line(reason, 52))
+                .font(TextStyle::new(12.5, 400.0))
+                .color(t.error_foreground)
+                .truncate(),
+        );
+    } else if matches!(card, DeckCard::Completed(_)) && !detail_text.is_empty() {
         column = column.child(
             text(one_line(&detail_text, 52))
                 .font(TextStyle::new(12.5, 400.0))
@@ -1691,6 +1764,22 @@ pub fn demo_state_with_theme(scene: &str, theme: ResolvedTheme) -> OverlayViewSt
             state.keys_active = true;
             state.cards.truncate(4);
         }
+        "swipe-settle" | "swipe-settle-armed" | "settle-refused" => {
+            state.shell = ShellState::Expanded;
+            state.view = ShellView::Deck;
+            state.rest_dot = None;
+            state.can_command = true;
+            state.cards.truncate(3);
+            match scene {
+                "swipe-settle" => state.swipe_x = 60.0,
+                "swipe-settle-armed" => state.swipe_x = 120.0,
+                _ => {
+                    let id = state.cards[0].id.clone();
+                    state.settle_error =
+                        Some((id, "Not settled: no answer from T3 Code".to_owned()));
+                }
+            }
+        }
         "live-stop" => {
             state.shell = ShellState::Expanded;
             state.view = ShellView::Deck;
@@ -1879,6 +1968,32 @@ mod tests {
             rt.frame(0.0);
             assert_eq!(rt.state.state.view, demo_state(scene).view);
         }
+    }
+
+    #[test]
+    fn a_right_swipe_uncovers_the_settle_icon_only_while_it_can_settle() {
+        let cue = |swipe_x: f32, can_command: bool, live: bool| {
+            let mut state = demo_state("swipe-settle");
+            state.swipe_x = swipe_x;
+            state.can_command = can_command;
+            if live {
+                state.live = Some(demo_live(LiveState::Working));
+            }
+            let mut rt = demo_runtime(state);
+            rt.frame(0.0);
+            labels(&rt)
+                .into_iter()
+                .find(|label| label.ends_with("to settle"))
+        };
+        assert_eq!(
+            cue(60.0, true, false).as_deref(),
+            Some("Swipe further to settle")
+        );
+        assert_eq!(cue(96.0, true, false).as_deref(), Some("Release to settle"));
+        assert_eq!(cue(20.0, true, false), None, "too little room yet");
+        assert_eq!(cue(-120.0, true, false), None, "left only dismisses");
+        assert_eq!(cue(120.0, false, false), None, "not connected");
+        assert_eq!(cue(120.0, true, true), None, "a live card cannot be swiped");
     }
 
     fn rect_of(rt: &Runtime<Demo>, key: &str) -> [f32; 4] {

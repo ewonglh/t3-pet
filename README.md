@@ -39,11 +39,11 @@ windows and watches your agent threads.
 </tr>
 </table>
 
-- **Cards** are your recent threads. Dismiss one with its x or by swiping it away. That hides the
+- **Cards** are your recent threads. Dismiss one with its x or by swiping it left. That hides the
   card here and leaves the thread alone in T3 Code.
 - **No setup needed.** t3-pet reads T3 Code's local database (read only) for cards and status.
-- **Pair it with T3 Code** and you can also stop a running thread, and reply to or queue a message
-  for one, straight from its card.
+- **Pair it with T3 Code** and you can also stop a running thread, reply to or queue a message for
+  one, and settle a finished one by swiping its card right.
 
 More (keys, gravity, display following, pairing, Settings): [docs/usage.md](docs/usage.md).
 
@@ -72,7 +72,8 @@ agents from the different subscriptions I have in one place. T3 Code had no pet,
 - **Tiling window managers.** Some, such as GlazeWM, stop T3 Code switching to the thread you
   clicked, so it comes forward but stays on the old one
   ([#55](https://github.com/ewonglh/t3-pet/issues/55)).
-- **Settling threads.** Dismissing a card doesn't settle the thread in T3 Code. Do that in T3 Code.
+- **Settling threads.** Dismissing a card doesn't settle the thread in T3 Code. Swiping it right does,
+  once the pet is paired.
 
 t3-pet never writes to T3 Code's own data.
 

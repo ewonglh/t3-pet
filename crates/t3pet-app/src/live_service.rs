@@ -104,6 +104,22 @@ impl LiveService {
         }
     }
 
+    /// Settles a thread (`thread.settle`), with the same refusal. `expected_latest_run_id` is the
+    /// card's run, so T3 Code can refuse when the thread has moved on.
+    pub fn settle(
+        &self,
+        thread_id: &str,
+        expected_latest_run_id: Option<&str>,
+    ) -> Result<(), LiveError> {
+        match &self.simulation {
+            Some(simulation) => {
+                simulation.answer(CommandKind::Settle, thread_id);
+                Ok(())
+            }
+            None => self.source.settle(thread_id, expected_latest_run_id),
+        }
+    }
+
     /// Sends a follow-up (`message.dispatch`), with the same refusal.
     pub fn dispatch(
         &self,
@@ -319,6 +335,7 @@ mod tests {
         // A live command is refused by the source rather than answered by a fake. The source
         // never constructs a socket without a token, so this checks the refusal path only.
         assert!(service.interrupt("thread", "run").is_err());
+        assert!(service.settle("thread", Some("run")).is_err());
         assert_eq!(service.view().status, ConnectionStatus::NotPaired);
     }
 }
