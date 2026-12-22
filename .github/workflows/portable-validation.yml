@@ -3,7 +3,8 @@ name: Portable validation
 # Checks that the shared crates compile and pass tests on macOS and Linux. Windows stays covered
 # by native-validation.yml. The app crate is tested too, so the macOS and Linux builds keep working.
 # On macOS the release app is also assembled into an ad-hoc signed .app bundle and zipped; on Linux
-# the release binary is packaged into an unsigned preview tarball, .deb and AppImage (no artifact upload).
+# the release binary is packaged into an unsigned preview tarball, .deb and AppImage.
+# The previews are kept as workflow artifacts for 14 days so testers can download them (#267).
 on:
   pull_request:
     paths:
@@ -112,3 +113,23 @@ jobs:
         run: |
           test -x dist/t3-pet.app/Contents/MacOS/t3pet-app
           test -f dist/t3pet-app-macos.zip
+      # Unsigned previews for testers. Nothing here creates a tag or a release.
+      - name: Upload the Linux previews
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: t3-pet-preview-linux
+          path: |
+            dist/t3pet-app-linux-*.tar.gz
+            dist/t3-pet_*.deb
+            dist/t3-pet-*.AppImage
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload the macOS preview
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: t3-pet-preview-macos
+          path: dist/t3pet-app-macos.zip
+          if-no-files-found: error
+          retention-days: 14
