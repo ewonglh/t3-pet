@@ -28,7 +28,7 @@ use crate::queries::ActivityStatus;
 use super::frames::{
     CommandError, DispatchMode, Frame, PROTOCOL, RpcExit, SUBSCRIBE_SHELL, ack_frame,
     dispatch_request_frame, interrupt_command, message_dispatch_command, pong_frame, request_frame,
-    subscribe_shell_input,
+    settle_command, subscribe_shell_input,
 };
 use super::shell::{ShellItem, ShellModel};
 
@@ -241,6 +241,10 @@ enum Command {
         thread_id: String,
         run_id: String,
     },
+    Settle {
+        thread_id: String,
+        expected_latest_run_id: Option<String>,
+    },
     Send {
         thread_id: String,
         text: String,
@@ -254,6 +258,7 @@ impl Command {
     fn parts(&self) -> (CommandKind, &str) {
         match self {
             Self::Stop { thread_id, .. } => (CommandKind::Stop, thread_id),
+            Self::Settle { thread_id, .. } => (CommandKind::Settle, thread_id),
             Self::Send { thread_id, .. } => (CommandKind::Send, thread_id),
         }
     }
@@ -268,6 +273,17 @@ impl Command {
                     interrupt_command(&command_id, &thread_id, &run_id, None, None),
                 ),
                 CommandKind::Stop,
+                thread_id,
+            )),
+            Self::Settle {
+                thread_id,
+                expected_latest_run_id,
+            } => Ok((
+                dispatch_request_frame(
+                    id,
+                    settle_command(&command_id, &thread_id, expected_latest_run_id.as_deref()),
+                ),
+                CommandKind::Settle,
                 thread_id,
             )),
             Self::Send {
@@ -415,6 +431,32 @@ impl LiveStatusSource {
         self.send_command(Command::Stop {
             thread_id: thread_id.to_owned(),
             run_id: run_id.to_owned(),
+        })
+    }
+
+    /// Settles a thread (`thread.settle`). `expected_latest_run_id` is the live card's latest run,
+    /// or `None` when it is unknown: it is then left out of the command. Queued for the socket
+    /// thread; the answer arrives as [`StatusEvent::Command`]. Refused when the shell is not
+    /// synchronised, or when there is no thread to settle.
+    pub fn settle(
+        &self,
+        thread_id: &str,
+        expected_latest_run_id: Option<&str>,
+    ) -> Result<(), LiveError> {
+        if !self.is_ready() {
+            return Err(LiveError::not_connected());
+        }
+        if thread_id.is_empty() {
+            return Err(LiveError::new(
+                ErrorKind::Protocol,
+                "nothing to settle on that thread",
+            ));
+        }
+        self.send_command(Command::Settle {
+            thread_id: thread_id.to_owned(),
+            expected_latest_run_id: expected_latest_run_id
+                .filter(|run_id| !run_id.is_empty())
+                .map(str::to_owned),
         })
     }
 
@@ -1311,6 +1353,16 @@ mod tests {
         assert!(!source.is_paired());
         assert!(!source.is_connected());
         assert_eq!(fake.connects(), 0);
+        let stop_refusal = source
+            .interrupt("th-1", "r1")
+            .expect_err("an unpaired source cannot stop a run");
+        for expected in [Some("r1"), None] {
+            let settle_refusal = source
+                .settle("th-1", expected)
+                .expect_err("an unpaired source cannot settle a thread");
+            assert_eq!(settle_refusal, stop_refusal, "the refusal matches stop");
+        }
+        assert!(fake.sent().is_empty(), "nothing reached the transport");
         source.stop();
     }
 
@@ -1648,6 +1700,150 @@ mod tests {
     }
 
     #[test]
+    fn a_settle_is_sent_with_its_expected_run_and_a_success_exit_is_reported_once() {
+        let fake = Arc::new(Fake::default());
+        let mut source = ready("a-token", &fake);
+        source
+            .settle("th-1", Some("r1"))
+            .expect("queued while live");
+
+        let sent = fake.wait_for(|sent| {
+            sent.iter().any(|frame| {
+                matches!(frame, Frame::Request { tag, payload, .. }
+                    if tag == DISPATCH_COMMAND && payload["type"] == json!("thread.settle"))
+            })
+        });
+        let (id, payload) = sent
+            .iter()
+            .find_map(|frame| match frame {
+                Frame::Request {
+                    id, tag, payload, ..
+                } if tag == DISPATCH_COMMAND && payload["type"] == json!("thread.settle") => {
+                    Some((id.clone(), payload.clone()))
+                }
+                _ => None,
+            })
+            .expect("a settle request");
+        assert_eq!(payload["threadId"], "th-1");
+        assert_eq!(payload["expectedLatestRunId"], "r1");
+        let mut keys: Vec<&str> = payload
+            .as_object()
+            .expect("a command object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            ["commandId", "expectedLatestRunId", "threadId", "type"],
+            "exactly the contract fields, and no settledAt"
+        );
+        let command_id = payload["commandId"].as_str().expect("a command id");
+        assert_eq!(
+            command_id.len(),
+            36,
+            "a fresh UUID command id, not a reused one: {command_id}"
+        );
+
+        fake.push_frame(json!({
+            "_tag": "Exit", "requestId": id,
+            "exit": { "_tag": "Success", "value": { "sequence": 4 } },
+        }));
+        let events = collect_until(&source, |events| !outcomes(events).is_empty());
+        let reported = outcomes(&events);
+        assert_eq!(reported.len(), 1, "one answer per command");
+        assert!(reported[0].ok);
+        assert_eq!(reported[0].kind, CommandKind::Settle);
+        assert_eq!(reported[0].thread_id, "th-1");
+        assert_eq!(reported[0].error, None);
+        assert!(
+            source.is_ready(),
+            "the stream survives a request/response call"
+        );
+        source.stop();
+    }
+
+    #[test]
+    fn a_settle_with_no_known_run_leaves_the_run_id_out_rather_than_null() {
+        let fake = Arc::new(Fake::default());
+        let mut source = ready("a-token", &fake);
+        source.settle("th-1", None).expect("queued while live");
+        let sent = fake.wait_for(|sent| {
+            sent.iter().any(|frame| {
+                matches!(frame, Frame::Request { tag, payload, .. }
+                    if tag == DISPATCH_COMMAND && payload["type"] == json!("thread.settle"))
+            })
+        });
+        let payload = sent
+            .iter()
+            .find_map(|frame| match frame {
+                Frame::Request { tag, payload, .. }
+                    if tag == DISPATCH_COMMAND && payload["type"] == json!("thread.settle") =>
+                {
+                    Some(payload.clone())
+                }
+                _ => None,
+            })
+            .expect("a settle request");
+        assert_eq!(payload["threadId"], "th-1");
+        assert!(
+            payload.get("expectedLatestRunId").is_none(),
+            "an unknown run is omitted, not null: {payload}"
+        );
+        assert_eq!(
+            payload.as_object().map(|object| object.len()),
+            Some(3),
+            "type, commandId and threadId only: {payload}"
+        );
+        source.stop();
+    }
+
+    #[test]
+    fn a_settle_refused_by_the_server_is_reported_as_a_failed_settle() {
+        let fake = Arc::new(Fake::default());
+        let mut source = ready("a-token", &fake);
+        source
+            .settle("th-1", Some("r1"))
+            .expect("queued while live");
+        let sent = fake.wait_for(|sent| {
+            sent.iter().any(|frame| {
+                matches!(frame, Frame::Request { tag, payload, .. }
+                    if tag == DISPATCH_COMMAND && payload["type"] == json!("thread.settle"))
+            })
+        });
+        let id = sent
+            .iter()
+            .find_map(|frame| match frame {
+                Frame::Request {
+                    id, tag, payload, ..
+                } if tag == DISPATCH_COMMAND && payload["type"] == json!("thread.settle") => {
+                    Some(id.clone())
+                }
+                _ => None,
+            })
+            .expect("a settle request id");
+        fake.push_frame(json!({
+            "_tag": "Exit", "requestId": id,
+            "exit": { "_tag": "Failure", "cause": [{ "_tag": "ForbiddenError" }] },
+        }));
+        let events = collect_until(&source, |events| !outcomes(events).is_empty());
+        let reported = outcomes(&events);
+        assert_eq!(reported.len(), 1);
+        assert!(!reported[0].ok, "a server error is not a successful settle");
+        assert_eq!(reported[0].kind, CommandKind::Settle);
+        assert_eq!(reported[0].thread_id, "th-1");
+        assert!(
+            reported[0]
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("ForbiddenError")),
+            "{:?}",
+            reported[0].error
+        );
+        source.stop();
+    }
+
+    #[test]
     fn a_dispatch_sends_its_mode_and_a_refusal_is_reported() {
         let fake = Arc::new(Fake::default());
         let mut source = ready("a-token", &fake);
@@ -1778,6 +1974,12 @@ mod tests {
             .interrupt("th-1", "r1")
             .expect_err("nothing can be sent yet");
         assert_eq!(error.message, "not connected");
+        for expected in [Some("r1"), None] {
+            let refusal = source
+                .settle("th-1", expected)
+                .expect_err("nothing can be sent yet");
+            assert_eq!(refusal, error, "a settle is refused like a stop");
+        }
         let error = source
             .dispatch("th-1", "hi", FollowUp::Start, None)
             .expect_err("nothing can be sent yet");

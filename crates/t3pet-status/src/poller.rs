@@ -34,11 +34,12 @@ pub enum SourceMode {
     Error,
 }
 
-/// What a command over the live socket was: Stop, or a sent message.
+/// What a command over the live socket was: Stop, a sent message, or a settle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandKind {
     Stop,
     Send,
+    Settle,
 }
 
 /// The outcome of one live command, reported once the socket answered, refused, or timed out.

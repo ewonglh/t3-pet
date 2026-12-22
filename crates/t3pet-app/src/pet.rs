@@ -788,6 +788,7 @@ impl Pet {
             let label = match outcome.kind {
                 CommandKind::Stop => "Stop simulated",
                 CommandKind::Send => "Reply simulated",
+                CommandKind::Settle => "Settle simulated",
             };
             self.preview_note = Some(format!("{label}: nothing left this app"));
             self.send_tray();

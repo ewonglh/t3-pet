@@ -201,6 +201,22 @@ impl FallbackStatusSource {
         live.interrupt(thread_id, run_id)
     }
 
+    /// Settles a thread on the live socket (`thread.settle`). `expected_latest_run_id` is the live
+    /// card's latest run, or `None` when it is unknown. Refused like Stop when the socket is not
+    /// live: the poller cannot write.
+    pub fn settle(
+        &self,
+        thread_id: &str,
+        expected_latest_run_id: Option<&str>,
+    ) -> Result<(), LiveError> {
+        let live = self
+            .live
+            .as_ref()
+            .filter(|live| live.is_ready())
+            .ok_or_else(LiveError::not_connected)?;
+        live.settle(thread_id, expected_latest_run_id)
+    }
+
     /// Sends a message over the live socket (Reply, Queue or Steer), with the same refusal.
     pub fn dispatch(
         &self,
@@ -425,5 +441,21 @@ mod tests {
             "the poller and the socket replay r1"
         );
         assert!(runs.accept(&run("r2")));
+    }
+
+    #[test]
+    fn an_unpaired_fallback_refuses_a_settle_exactly_like_a_stop() {
+        let absent = std::env::temp_dir().join("t3pet-fallback-absent.sqlite");
+        let source = FallbackStatusSource::new(SqliteStatusPoller::start(absent, 60), None);
+        let stop_refusal = source
+            .interrupt("th-1", "r1")
+            .expect_err("no live socket, so no stop");
+        assert_eq!(stop_refusal.message, "not connected");
+        for expected in [Some("r1"), None] {
+            let settle_refusal = source
+                .settle("th-1", expected)
+                .expect_err("no live socket, so no settle");
+            assert_eq!(settle_refusal, stop_refusal, "the refusal matches stop");
+        }
     }
 }
