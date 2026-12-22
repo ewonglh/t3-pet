@@ -29,6 +29,7 @@ mod live_service;
 mod pet;
 mod preview;
 mod settings_window;
+mod tray;
 mod update;
 
 #[cfg(test)]
@@ -49,8 +50,8 @@ use t3pet_core::cards::{CAP, CardStore};
 use t3pet_core::pet_model::list_pets;
 use t3pet_core::settings::{self, ResolvedTheme};
 use t3pet_platform::{
-    DpapiCipher, SingleInstance, TrayHandle, clear_overlay_taskbar, cursor_pos, monitors,
-    set_app_user_model_id, system_uses_dark_theme, tray_icon_from_png,
+    DpapiCipher, SingleInstance, clear_overlay_taskbar, cursor_pos, monitors,
+    set_app_user_model_id, system_uses_dark_theme,
 };
 use t3pet_status::{HttpExchanger, LiveConfig, PairingStore, default_state_db, pair_with};
 use t3pet_ui::overlay::{self, OverlayEvent, OverlayViewState, compute_overlay_box};
@@ -255,6 +256,19 @@ fn windowed() {
     run_windowed(mode);
 }
 
+/// The Rune display handle naming a platform monitor: a `CGDirectDisplayID` on macOS, an
+/// `HMONITOR` everywhere else.
+pub(crate) fn native_display_id(id: isize) -> NativeDisplayId {
+    #[cfg(target_os = "macos")]
+    {
+        NativeDisplayId::MacOS(id as u32)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        NativeDisplayId::Windows(id)
+    }
+}
+
 fn run_windowed(mode: preview::Mode) {
     if let Some(profile) = mode.profile() {
         // One line naming the accepted profile, so a failed Windows check can be read off the
@@ -430,7 +444,7 @@ fn run_windowed(mode: preview::Mode) {
                     width: first_width,
                     height: first_height,
                 }),
-                display: DisplayTarget::Native(NativeDisplayId::Windows(monitor_id)),
+                display: DisplayTarget::Native(native_display_id(monitor_id)),
                 level: OverlayLevel::AboveOverlays,
                 input: OverlayInput::Regions,
                 // OnDemand lets the reply bar take the keys when it opens, and never merely on show.
@@ -528,8 +542,7 @@ fn run_windowed(mode: preview::Mode) {
     }
 
     let (tray_tx, tray_rx) = mpsc::channel();
-    let tray = tray_icon_from_png(APP_ICON)
-        .and_then(|icon| TrayHandle::spawn(icon, initial_tray.clone(), tray_tx))
+    let tray = crate::tray::AppTray::spawn(APP_ICON, initial_tray.clone(), tray_tx)
         .map_err(|error| eprintln!("t3-pet: tray unavailable: {error}"))
         .ok();
 

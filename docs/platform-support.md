@@ -1,6 +1,6 @@
 # macOS and Linux support
 
-Status: macOS groundwork and single-instance written, not yet run on a Mac; Linux not started. Research date 12/12/2026, issue #235.
+Status: macOS platform layer, menu-bar tray, protocol launch, preview-profile guard, single-instance lock and Keychain pairing cipher are implemented in code but not yet run on a Mac. The portable CI workflow now builds, ad-hoc signs and zips a real `.app` bundle on `macos-latest`. Signing/notarisation, self-update and Linux remain. Research date 12/12/2026, issue #235.
 
 ## Where we are
 
@@ -68,32 +68,32 @@ A footnote marked unverified is prior knowledge, not a tested result.
 
 | Capability | Where (file:line) | Difficulty |
 |---|---|---|
-| Topmost, with a 2 s re-raise | `crates/t3pet-platform/src/win32.rs:185`, `:205`, `crates/t3pet-app/src/backend.rs:218`, `crates/t3pet-app/src/main.rs:431` | macOS medium, X11 easy, Wayland hard |
+| Topmost, with a 2 s re-raise | `crates/t3pet-platform/src/win32.rs:185`, `:205`, `crates/t3pet-app/src/backend.rs:218`, `crates/t3pet-app/src/main.rs:431` | macOS medium (`reassert_topmost` is still the stub), X11 easy, Wayland hard |
 | Click-through regions | `crates/t3pet-app/src/main.rs:432`, `crates/t3pet-ui/src/overlay.rs:541` | easy-medium, app side unchanged |
 | Transparent background | `crates/t3pet-app/src/main.rs:423` | easy on all three |
-| Cursor position | `crates/t3pet-platform/src/win32.rs:42`, `crates/t3pet-app/src/backend.rs:223` | macOS easy, X11 easy, Wayland impossible |
-| Global mouse-button state | `crates/t3pet-platform/src/win32.rs:160`, `crates/t3pet-app/src/backend.rs:228` | macOS medium (permission), X11 easy, Wayland hard |
-| Monitor list and work areas | `crates/t3pet-platform/src/win32.rs:67`, `crates/t3pet-app/src/pet.rs:497` | medium |
-| Foreground window rect | `crates/t3pet-platform/src/win32.rs:51`, `crates/t3pet-app/src/pet.rs:41` | medium, hard on Wayland |
+| Cursor position | `crates/t3pet-platform/src/win32.rs:42`, `crates/t3pet-platform/src/macos.rs:98`, `crates/t3pet-app/src/backend.rs:223` | macOS written, not yet run on a Mac; X11 easy, Wayland impossible |
+| Global mouse-button state | `crates/t3pet-platform/src/win32.rs:160`, `crates/t3pet-platform/src/macos.rs:109`, `crates/t3pet-app/src/backend.rs:228` | macOS written, not yet run on a Mac (permission unverified); X11 easy, Wayland hard |
+| Monitor list and work areas | `crates/t3pet-platform/src/win32.rs:67`, `crates/t3pet-platform/src/macos.rs:83`, `crates/t3pet-app/src/pet.rs:497` | macOS written, not yet run on a Mac; medium |
+| Foreground window rect | `crates/t3pet-platform/src/win32.rs:51`, `crates/t3pet-platform/src/macos.rs:120`, `crates/t3pet-app/src/pet.rs:41` | macOS written, not yet run on a Mac; hard on Wayland |
 | Global hotkeys | `crates/t3pet-app/src/main.rs:434`, `:558` | easy-medium, registration unverified |
-| Tray icon and menu | `crates/t3pet-platform/src/tray.rs:12`, `crates/t3pet-app/src/main.rs:520` | medium, backend unverified |
+| Tray icon and menu | `crates/t3pet-platform/src/tray.rs:12` (Windows), `crates/t3pet-app/src/tray.rs:46` (macOS, Rune Tray), `crates/t3pet-app/src/main.rs:535` | macOS written via Rune Tray, not yet run on a Mac (`tray-icon`/`muda` unused there); medium |
 | Single instance | `crates/t3pet-platform/src/single_instance.rs:165`, `crates/t3pet-platform/src/single_instance_macos.rs` | macOS lock file and Unix socket written, not yet run on a Mac; X11/Wayland easy |
 | Launch at login | `crates/t3pet-app/src/settings_window.rs:359` | easy-medium |
-| App data folder | `crates/t3pet-app/src/main.rs:593`, `crates/t3pet-app/src/preview.rs:328` | easy |
-| Paired-token cipher (DPAPI) | `crates/t3pet-platform/src/win32.rs:464`, `crates/t3pet-app/src/main.rs:349` | easy-medium |
-| Theme and reduced motion | `crates/t3pet-platform/src/win32.rs:433`, `:444` | easy |
-| Self-update install dir | `crates/t3pet-app/src/update.rs:51` | medium on macOS |
-| Icon, subsystem, app id | `crates/t3pet-app/build.rs:18`, `crates/t3pet-app/src/main.rs:25`, `:262` | trivial |
+| App data folder | `crates/t3pet-app/src/main.rs:608` (Windows), `:617` (macOS), `crates/t3pet-app/src/preview.rs:334` | macOS written (`HOME`-derived), not yet run on a Mac; easy |
+| Paired-token cipher (DPAPI) | `crates/t3pet-platform/src/win32.rs:464`, `crates/t3pet-platform/src/macos.rs:600`, `crates/t3pet-app/src/main.rs:363` | macOS Keychain-backed cipher with forget-on-unpair written, not yet run on a Mac; easy-medium |
+| Theme and reduced motion | `crates/t3pet-platform/src/win32.rs:433`, `:444`, `crates/t3pet-platform/src/macos.rs:175`, `:187` | macOS written, not yet run on a Mac; easy |
+| Self-update install dir | `crates/t3pet-app/src/update.rs:55` | medium on macOS, not started |
+| Icon, subsystem, app id | `crates/t3pet-app/build.rs:18`, `crates/t3pet-app/src/main.rs:25`, `:262`, `scripts/release/make-macos-app.sh` | trivial; macOS bundle Info.plist and ad-hoc signing come from the script, `set_app_user_model_id` stays a no-op |
 
 ## Smallest steps to a Mac build
 
-1. Add a `macos-latest` job that runs `cargo build -p t3pet-app` and `cargo test -p t3pet-core -p t3pet-ui -p t3pet-status`, so the breakage list is measured rather than inferred.
-2. Give `t3pet-platform` a macOS face: stub the names imported at `crates/t3pet-app/src/main.rs:51-54` and `crates/t3pet-app/src/pet.rs:22-23` (cursor `None`, monitors empty, tray `Err`; single instance has its own macOS lock in `single_instance_macos.rs`), in one new file.
-3. Drop the three non-platform Windows references: the subsystem attribute at `crates/t3pet-app/src/main.rs:25`, and `NativeDisplayId::Windows` at `:430` and `crates/t3pet-app/src/pet.rs:497`. `crates/t3pet-app/src/update.rs:135` already compiles away.
-4. Make `data_dir()` (`crates/t3pet-app/src/main.rs:593`) per OS, and let the preview harness run without `APPDATA` and `LOCALAPPDATA` (`crates/t3pet-app/src/preview.rs:328`).
-5. Use a pass-through `Cipher` on macOS instead of `DpapiCipher` (`crates/t3pet-app/src/main.rs:349`), then test on a real Mac: `--snap` first, then the overlay at a fixed `Rect` placement.
+1. Done: `portable-validation.yml` runs on `macos-latest` and `ubuntu-latest` (`cargo check` for the portable crates and the app crate, plus `cargo test`). On macOS only it then runs `cargo build --locked --release -p t3pet-app` and `bash scripts/release/make-macos-app.sh`, which assembles, ad-hoc signs and zips a real `.app` bundle.
+2. Done in code: `crates/t3pet-platform/src/macos.rs` implements the names the app imports (display list, cursor, mouse buttons, foreground rect, theme, reduced motion, `open_url`, `open_protocol_app`, Keychain cipher, tray icon sheet); `lend_foreground`, `reassert_topmost` and `set_app_user_model_id` still come from the stub. Not yet run on a Mac.
+3. Done: `NativeDisplayId` is chosen per OS (`crates/t3pet-app/src/main.rs:260`), with no hard-coded `NativeDisplayId::Windows` left; `update.rs` already compiles away. The `windows_subsystem` attribute at `crates/t3pet-app/src/main.rs:25` is still in place and untested on a Mac.
+4. Done: `data_dir()` is per OS, `~/Library/Application Support/t3-pet` on macOS (`crates/t3pet-app/src/main.rs:617`), and the preview harness accepts `HOME` only on macOS/Linux (`crates/t3pet-app/src/preview.rs:27`).
+5. Remaining: run the bundle on a real Mac — `--snap` first, then the overlay at a fixed `Rect` placement — then signing, notarisation and macOS self-update.
 
-Steps 1 to 4 total about 150 lines and need no Mac. Step 5 is the first one that does.
+Steps 1 to 4 are in the tree and compile on CI; none has been run on a Mac yet. Step 5 is what remains.
 
 ## Cost and packaging
 
@@ -101,6 +101,7 @@ Steps 1 to 4 total about 150 lines and need no Mac. Step 5 is the first one that
 - Linux: AppImage fits `self_update` best, and Rune's login item prefers `$APPIMAGE`, so autostart survives reboots. `.deb` is the second artefact and updates belong to `apt`.
 - Flatpak is not a `cargo-packager` target. Its sandbox also restricts autostart (Background portal) and global hotkeys (portal only).
 - `cargo-packager` offers `.app`, `.dmg`, AppImage, `.deb`, pacman and NSIS. The repo ships NSIS only today (`crates/t3pet-app/Cargo.toml:45`).
+- The preview `.app` bundle is assembled by `scripts/release/make-macos-app.sh`, not `cargo-packager`: it copies the release binary into `dist/t3-pet.app/Contents/MacOS/t3pet-app`, writes `Info.plist` (`LSUIElement`, no Dock icon, minimum macOS 11.0) and `PkgInfo`, ad-hoc signs with `codesign --sign -`, verifies, and zips with `ditto` as `dist/t3pet-app-macos.zip`. No icon yet (no `.icns` asset on this branch). Signing and notarisation with a Developer ID are still to do.
 - `self_update` has GitHub, GitLab, Gitea, Gitee and S3 backends, and verifies `.zip` and `.tar.gz` with zipsign. On macOS, replace the whole bundle: swapping files inside `Contents/MacOS` leaves stale resources and breaks the signature.
 - `rune bundle` is planned, not shipped (#6141). Do not depend on it.
 

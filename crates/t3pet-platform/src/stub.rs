@@ -7,8 +7,10 @@
 use std::path::Path;
 use std::sync::mpsc::Sender;
 
+use t3pet_core::DisplayMode;
+#[cfg(not(target_os = "macos"))]
+use t3pet_core::DisplayRect;
 use t3pet_core::shell::{TrayAction, TrayItem};
-use t3pet_core::{DisplayMode, DisplayRect};
 
 /// The name prefixes for the single-instance lock; portable, so previews and tests agree.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,16 +157,19 @@ pub fn tray_icon_from_png(_png: &[u8]) -> Result<Icon, String> {
 }
 
 /// Where the pointer is; macOS will read `CGEvent` location through Core Graphics.
+#[cfg(not(target_os = "macos"))]
 pub fn cursor_pos() -> Option<(i32, i32)> {
     None
 }
 
-/// The box of the front window; macOS will use `CGWindowListCopyWindowInfo` from Core Graphics.
+/// The box of the front window; macOS uses `CGWindowListCopyWindowInfo` from Core Graphics.
+#[cfg(not(target_os = "macos"))]
 pub fn foreground_rect() -> Option<DisplayRect> {
     None
 }
 
 /// One display, in the same shape the Windows version reports.
+#[cfg(not(target_os = "macos"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MonitorInfo {
     /// The display handle; macOS will use a `CGDirectDisplayID`.
@@ -178,11 +183,13 @@ pub struct MonitorInfo {
 }
 
 /// Every connected display; macOS will enumerate `CGDirectDisplayID`s through Core Graphics.
+#[cfg(not(target_os = "macos"))]
 pub fn monitors() -> Vec<MonitorInfo> {
     Vec::new()
 }
 
 /// Whether any mouse button is held; macOS will read `NSEvent.pressedMouseButtons` from AppKit.
+#[cfg(not(target_os = "macos"))]
 pub fn mouse_buttons_down() -> bool {
     false
 }
@@ -201,24 +208,29 @@ pub fn clear_overlay_taskbar() -> usize {
 }
 
 /// The text an open attempt fails with until the platform hand-off exists.
+#[cfg(not(target_os = "macos"))]
 const OPEN_NOT_SUPPORTED: &str = "opening links is not supported on this platform yet";
 
 /// Opens a URL; macOS will hand it to `NSWorkspace.open` from AppKit.
+#[cfg(not(target_os = "macos"))]
 pub fn open_url(_url: &str) -> Result<(), String> {
     Err(OPEN_NOT_SUPPORTED.to_owned())
 }
 
-/// Starts the app registered for a scheme; macOS will ask Launch Services through AppKit.
+/// Starts the app registered for a scheme; macOS asks Launch Services through AppKit.
+#[cfg(not(target_os = "macos"))]
 pub fn open_protocol_app(_scheme: &str) -> Result<(), String> {
     Err(OPEN_NOT_SUPPORTED.to_owned())
 }
 
 /// Whether apps are drawn dark; macOS will read the `AppleInterfaceStyle` default from Foundation.
+#[cfg(not(target_os = "macos"))]
 pub fn system_uses_dark_theme() -> bool {
     false
 }
 
 /// Whether the system asks for reduced motion; macOS will read it from `NSWorkspace` in AppKit.
+#[cfg(not(target_os = "macos"))]
 pub fn system_reduced_motion() -> bool {
     false
 }
@@ -226,30 +238,36 @@ pub fn system_reduced_motion() -> bool {
 /// Names the process in the shell; macOS will set the bundle identity, which needs a real bundle.
 pub fn set_app_user_model_id(_id: &str) {}
 
-/// The text a secure-storage attempt fails with until the Keychain version exists.
+/// The text a secure-storage attempt fails with on platforms with no secure store yet.
+#[cfg(not(target_os = "macos"))]
 const NO_SECURE_STORAGE: &str = "no secure storage on this platform yet";
 
-/// Seals bytes for this user; macOS will use the Keychain through the Security framework.
+/// Seals bytes for this user; Linux has no secure store yet.
+#[cfg(not(target_os = "macos"))]
 pub fn protect_data(_plain: &[u8]) -> Result<Vec<u8>, String> {
     Err(NO_SECURE_STORAGE.to_owned())
 }
 
-/// Opens sealed bytes; macOS will use the Keychain through the Security framework.
+/// Opens sealed bytes; Linux has no secure store yet.
+#[cfg(not(target_os = "macos"))]
 pub fn unprotect_data(_sealed: &[u8]) -> Result<Vec<u8>, String> {
     Err(NO_SECURE_STORAGE.to_owned())
 }
 
-/// The token store cipher; macOS will seal through the Keychain, not a pass-through.
+/// The token store cipher; Linux has no secure store yet, so it refuses rather than passing the
+/// token through.
+#[cfg(not(target_os = "macos"))]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DpapiCipher;
 
+#[cfg(not(target_os = "macos"))]
 impl t3pet_core::Cipher for DpapiCipher {
-    /// Always fails: macOS will encrypt with the Keychain through the Security framework.
+    /// Always fails: Linux has no secure store yet.
     fn encrypt(&self, _plain: &[u8]) -> Result<Vec<u8>, String> {
         Err(NO_SECURE_STORAGE.to_owned())
     }
 
-    /// Always fails: macOS will decrypt with the Keychain through the Security framework.
+    /// Always fails: Linux has no secure store yet.
     fn decrypt(&self, _sealed: &[u8]) -> Result<Vec<u8>, String> {
         Err(NO_SECURE_STORAGE.to_owned())
     }

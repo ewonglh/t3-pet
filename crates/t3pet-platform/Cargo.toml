@@ -17,5 +17,22 @@ tray-icon = { workspace = true }
 muda = { workspace = true }
 image = { workspace = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# CoreGraphics and AppKit as wrapped by objc2: display bounds, pointer location and the window
+# list, the screen work areas, the appearance defaults and the workspace URL hand-off. The
+# CoreFoundation crate reads the window-list dictionaries; `dispatch2` hops AppKit reads from the
+# cursor thread onto the main queue.
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSRunningApplication", "NSScreen", "NSWorkspace", "block2", "libc", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGDirectDisplay", "CGEvent", "CGEventSource", "CGEventTypes", "CGGeometry", "CGWindow"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSGeometry", "NSObject", "NSString", "NSURL", "NSUserDefaults"] }
+dispatch2 = { version = "0.3.1", default-features = false, features = ["std"] }
+# Security.framework's Keychain generic-password API, which keeps the pairing token out of
+# `t3-token.bin`. Default features are off; `OSX_10_15` is the only feature used. The crate is
+# already in the lock through native-tls.
+security-framework = { version = "3.7.0", default-features = false, features = ["OSX_10_15"] }
+image = { workspace = true }
+
 [lints]
 workspace = true
