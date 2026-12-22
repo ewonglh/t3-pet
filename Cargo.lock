@@ -4743,6 +4743,7 @@ dependencies = [
  "t3pet-core",
  "tray-icon",
  "windows-sys 0.61.2",
+ "x11rb",
 ]
 
 [[package]]

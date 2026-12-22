@@ -951,7 +951,7 @@ pub const ROWS: &[RowInfo] = &[
         ROW_REDUCE_MOTION,
         General,
         "Reduce motion",
-        "Keep the pet still and fade the cards instead of sliding them. Windows' animation setting is respected too."
+        "Keep the pet still and fade the cards instead of sliding them. Your computer's own reduced motion setting is respected too."
     ),
     info!(
         ROW_CHOOSE_PET,

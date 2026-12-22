@@ -24,7 +24,9 @@
 // console window behind it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod appearance;
 mod backend;
+mod cipher;
 mod live_service;
 mod pet;
 mod preview;
@@ -50,8 +52,7 @@ use t3pet_core::cards::{CAP, CardStore};
 use t3pet_core::pet_model::list_pets;
 use t3pet_core::settings::{self, ResolvedTheme};
 use t3pet_platform::{
-    DpapiCipher, SingleInstance, clear_overlay_taskbar, cursor_pos, monitors,
-    set_app_user_model_id, system_uses_dark_theme,
+    SingleInstance, clear_overlay_taskbar, cursor_pos, monitors, set_app_user_model_id,
 };
 use t3pet_status::{HttpExchanger, LiveConfig, PairingStore, default_state_db, pair_with};
 use t3pet_ui::overlay::{self, OverlayEvent, OverlayViewState, compute_overlay_box};
@@ -256,14 +257,18 @@ fn windowed() {
     run_windowed(mode);
 }
 
-/// The Rune display handle naming a platform monitor: a `CGDirectDisplayID` on macOS, an
-/// `HMONITOR` everywhere else.
+/// The Rune display handle naming a platform monitor: a `CGDirectDisplayID` on macOS, a RandR
+/// CRTC id on Linux X11, and an `HMONITOR` everywhere else.
 pub(crate) fn native_display_id(id: isize) -> NativeDisplayId {
     #[cfg(target_os = "macos")]
     {
         NativeDisplayId::MacOS(id as u32)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        NativeDisplayId::X11Crtc(id as u32)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         NativeDisplayId::Windows(id)
     }
@@ -276,6 +281,7 @@ fn run_windowed(mode: preview::Mode) {
         eprintln!("t3-pet: preview profile accepted: {}", profile.describe());
     }
     set_app_user_model_id(mode.app_id());
+    appearance::start();
     rune::set_app_id(mode.app_id());
 
     let data_dir = mode.data_dir();
@@ -362,7 +368,7 @@ fn run_windowed(mode: preview::Mode) {
             // A test run's token wins and is never saved; do not read a stored pairing either.
             None
         } else {
-            PairingStore::in_dir(&data_dir, DpapiCipher, &base_url).load()
+            PairingStore::in_dir(&data_dir, crate::cipher::pairing_cipher(), &base_url).load()
         };
         LiveService::new(
             default_state_db(),
@@ -482,7 +488,7 @@ fn run_windowed(mode: preview::Mode) {
     let init_backend = backend_tx.clone();
     let init_base_url = base_url.clone();
     let init_mode = mode.clone();
-    let system_dark = system_uses_dark_theme();
+    let system_dark = appearance::system_dark();
     // A preview never checks, downloads or installs, whatever the installed-path rule says: the
     // launcher copies the exe inside its own profile, and a path check alone would decide that
     // differently one day.
@@ -546,7 +552,7 @@ fn run_windowed(mode: preview::Mode) {
         .map_err(|error| eprintln!("t3-pet: tray unavailable: {error}"))
         .ok();
 
-    let tray_relay = backend::spawn_tray_relay(tray_rx, backend_tx.clone());
+    backend::spawn_tray_relay(tray_rx, backend_tx.clone());
     let backend = backend::spawn_backend(
         overlay.clone(),
         tray,
@@ -592,7 +598,8 @@ fn run_windowed(mode: preview::Mode) {
     let _ = keys.join();
     let _ = cursor.join();
     let _ = backend.join();
-    let _ = tray_relay.join();
+    // The tray relay is not joined: it ends when Rune drops the tray callback, which on Linux may
+    // never happen, and waiting for it kept a quit pet running with the lock held.
     drop(guard);
     // A "Restart now" waits until the lock above is free, or the new copy would find this one
     // still running and exit as a second instance. A preview never restarts itself.
@@ -666,7 +673,10 @@ mod tests {
         assert_eq!(mode.settings_name(), "T3 Pet settings");
         let names = mode.instance_names();
         // Since #241 the names carry the user's SID, so only the prefix is fixed.
-        assert!(names.mutex.starts_with(r"Local\dev.t3.pet.single-instance"));
-        assert!(names.wake.starts_with(r"Local\dev.t3.pet.wake"));
+        // `Local\` is the Windows object namespace; the lock files elsewhere have no such part.
+        let namespace = if cfg!(windows) { r"Local\" } else { "" };
+        let prefix = format!("{namespace}dev.t3.pet.");
+        assert!(names.mutex.starts_with(&format!("{prefix}single-instance")));
+        assert!(names.wake.starts_with(&format!("{prefix}wake")));
     }
 }

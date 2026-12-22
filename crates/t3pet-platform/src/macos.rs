@@ -563,7 +563,6 @@ impl t3pet_core::Cipher for DpapiCipher {
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
 
     fn cached_screen(

@@ -1,8 +1,10 @@
 name: Portable validation
 
 # Checks that the shared crates compile and pass tests on macOS and Linux. Windows stays covered
-# by native-validation.yml. The app crate is checked too, so the macOS and Linux builds keep compiling.
-# On macOS the release app is also assembled into a real ad-hoc signed .app bundle and zipped.
+# by native-validation.yml. The app crate is tested too, so the macOS and Linux builds keep working.
+# On macOS the release app is also assembled into an ad-hoc signed .app bundle and zipped; on Linux
+# the release binary is packaged into an unsigned preview tarball, .deb and AppImage.
+# The previews are kept as workflow artifacts for 14 days so testers can download them (#267).
 on:
   pull_request:
     paths:
@@ -10,7 +12,11 @@ on:
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
       - 'crates/**'
+      - 'assets/icons/**'
       - 'scripts/release/make-macos-app.sh'
+      - 'scripts/release/make-linux-tarball.sh'
+      - 'scripts/release/make-linux-deb.sh'
+      - 'scripts/release/make-linux-appimage.sh'
       - '.github/workflows/portable-validation.yml'
   push:
     branches:
@@ -29,7 +35,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Not ubuntu-latest: a binary needs at least the glibc it was built with, so building on the
+        # newest Ubuntu made packages that could not start on Ubuntu 24.04 or Debian 13.
+        os: [ubuntu-24.04, macos-latest]
     env:
       # rust-toolchain.toml pins a Windows-only channel; the runners use stable here instead.
       RUSTUP_TOOLCHAIN: stable
@@ -53,8 +61,59 @@ jobs:
         run: cargo test --locked -p t3pet-core -p t3pet-status -p t3pet-petdex -p t3pet-ui
       - name: Test the platform crate
         run: cargo test --locked -p t3pet-platform
-      - name: Check the app crate
-        run: cargo check --locked -p t3pet-app
+      - name: Test the app crate
+        run: cargo test --locked -p t3pet-app
+      - name: Build the Linux release binary
+        if: runner.os == 'Linux'
+        run: cargo build --locked --release -p t3pet-app
+      - name: Assemble the Linux preview tarball
+        if: runner.os == 'Linux'
+        run: bash scripts/release/make-linux-tarball.sh
+      - name: Verify the Linux preview tarball
+        if: runner.os == 'Linux'
+        run: |
+          test -f dist/t3pet-app-linux-*.tar.gz
+          tar -tzf dist/t3pet-app-linux-*.tar.gz | grep -qE '^t3pet-app-linux-[^/]+/t3pet-app$'
+          tar -tzf dist/t3pet-app-linux-*.tar.gz | grep -qE '^t3pet-app-linux-[^/]+/LICENSE$'
+      - name: Assemble the Linux preview .deb
+        if: runner.os == 'Linux'
+        run: bash scripts/release/make-linux-deb.sh
+      - name: Verify the Linux preview .deb
+        if: runner.os == 'Linux'
+        run: |
+          test -f dist/t3-pet_*.deb
+          dpkg-deb -I dist/t3-pet_*.deb | grep -q 'Package: t3-pet'
+          dpkg-deb -c dist/t3-pet_*.deb | grep -q 'usr/bin/t3pet-app'
+          dpkg-deb -c dist/t3-pet_*.deb | grep -q 'usr/share/applications/t3-pet.desktop'
+          dpkg-deb -c dist/t3-pet_*.deb | grep -q 'apps/t3-pet.png'
+      - name: Install the Linux preview .deb on Debian 13
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" debian:trixie-slim sh -ec '
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends /dist/t3-pet_*.deb
+            ldd /usr/bin/t3pet-app > /tmp/ldd 2>&1 || true
+            cat /tmp/ldd
+            ! grep -q "not found" /tmp/ldd
+          '
+      - name: Download appimagetool
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+      - name: Assemble the Linux preview AppImage
+        if: runner.os == 'Linux'
+        run: APPIMAGETOOL="$RUNNER_TEMP/appimagetool" APPIMAGE_EXTRACT_AND_RUN=1 bash scripts/release/make-linux-appimage.sh
+      - name: Verify the Linux preview AppImage
+        if: runner.os == 'Linux'
+        run: |
+          test -f dist/t3-pet-*.AppImage
+          cd "$RUNNER_TEMP"
+          rm -rf squashfs-root
+          "$GITHUB_WORKSPACE"/dist/t3-pet-*.AppImage --appimage-extract
+          test -e squashfs-root/AppRun
+          test -f squashfs-root/t3-pet.desktop
+          test -x squashfs-root/usr/bin/t3pet-app
       - name: Build the app bundle (macOS)
         if: runner.os == 'macOS'
         run: cargo build --locked --release -p t3pet-app
@@ -66,3 +125,23 @@ jobs:
         run: |
           test -x dist/t3-pet.app/Contents/MacOS/t3pet-app
           test -f dist/t3pet-app-macos.zip
+      # Unsigned previews for testers. Nothing here creates a tag or a release.
+      - name: Upload the Linux previews
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: t3-pet-preview-linux
+          path: |
+            dist/t3pet-app-linux-*.tar.gz
+            dist/t3-pet_*.deb
+            dist/t3-pet-*.AppImage
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload the macOS preview
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: t3-pet-preview-macos
+          path: dist/t3pet-app-macos.zip
+          if-no-files-found: error
+          retention-days: 14

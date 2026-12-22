@@ -1,6 +1,6 @@
-//! The app's tray icon: `t3pet_platform`'s `TrayHandle` on Windows and the Linux stub, and
-//! Rune's `NSStatusItem` on macOS. Both show the same [`TrayState`] and answer with the same
-//! [`TrayCommand`]s.
+//! The app's tray icon: `t3pet_platform`'s `TrayHandle` on Windows, and Rune's `Tray` on macOS
+//! (`NSStatusItem`) and Linux (StatusNotifierItem). Both show the same [`TrayState`] and answer
+//! with the same [`TrayCommand`]s.
 
 use std::sync::mpsc::Sender;
 
@@ -8,7 +8,7 @@ use rune::TrayItem;
 use t3pet_core::{DisplayMode, PetState};
 use t3pet_platform::{TrayCommand, TrayState};
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::sync::{Arc, Mutex};
 
 /// How long the tooltip's one line may be, and how long the menu's first row may be.
@@ -16,12 +16,12 @@ const TOOLTIP_CHARS: usize = 120;
 const HEADER_CHARS: usize = 60;
 
 /// The running tray icon. Dropping it takes the icon down.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub struct AppTray {
     handle: t3pet_platform::TrayHandle,
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 impl AppTray {
     /// Puts the icon in the notification area and starts its message thread. `commands` receives
     /// the menu's choices and tray clicks, and is the app's cue to act.
@@ -41,18 +41,18 @@ impl AppTray {
     }
 }
 
-/// The running status item on macOS, plus the state its menu and click handler read.
-#[cfg(target_os = "macos")]
+/// The running Rune tray on macOS and Linux, plus the state its menu and click handler read.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub struct AppTray {
     tray: rune::Tray,
     state: Arc<Mutex<TrayState>>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 impl AppTray {
-    /// Puts the status item in the menu bar. Must run on the main thread, where Rune builds the
-    /// `NSStatusItem`; `commands` receives the menu's choices and clicks, and is the app's cue to
-    /// act.
+    /// Puts the icon in the menu bar on macOS (where Rune builds the `NSStatusItem`, so this
+    /// must run on the main thread) or in the StatusNotifierItem tray host on Linux. `commands`
+    /// receives the menu's choices and clicks, and is the app's cue to act.
     pub fn spawn(
         artwork: &[u8],
         state: TrayState,
@@ -93,8 +93,9 @@ impl AppTray {
         })
     }
 
-    /// Redraws the menu and tooltip from the state the app just rebuilt. Rune posts the AppKit
-    /// updates to the main queue when this runs on the backend thread.
+    /// Redraws the menu and tooltip from the state the app just rebuilt. On macOS Rune posts
+    /// the AppKit updates to the main queue when this runs on the backend thread; on Linux the
+    /// tray's own thread applies them.
     pub fn update(&self, state: TrayState) {
         let (tooltip, menu) = {
             let mut latest = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -108,7 +109,7 @@ impl AppTray {
 
 /// The command a menu id stands for, given the state that drew it. `None` for an id this menu did
 /// not draw.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 fn command_for(id: &str, state: &TrayState) -> Option<TrayCommand> {
     Some(match id {
         "settings" => TrayCommand::OpenSettings,
@@ -136,7 +137,7 @@ fn command_for(id: &str, state: &TrayState) -> Option<TrayCommand> {
 
 /// The flat menu Rune's tray draws: the same rows and command ids as the Windows `build_menu`,
 /// with the submenus folded in as `Display: ...`, `Pet: ...` and `State: ...` rows.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 fn menu_for(state: &TrayState) -> Vec<TrayItem> {
     let mut menu = Vec::new();
     // A preview says so in its own row before anything else, so the owner can tell the two icons
@@ -223,7 +224,7 @@ fn menu_for(state: &TrayState) -> Vec<TrayItem> {
 }
 
 /// The name the tray uses, which says "Waiting on you" rather than `PetState::label`'s "Waiting".
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 fn state_label(state: PetState) -> &'static str {
     match state {
         PetState::Waiting => "Waiting on you",
@@ -232,7 +233,7 @@ fn state_label(state: PetState) -> &'static str {
 }
 
 /// The label with the saved test shortcut after a tab, when the test keys are on (as #38 asked).
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 fn shortcut(state: &TrayState, command: &str, label: &str) -> String {
     if !state.test_keys_on {
         return label.to_owned();
@@ -248,13 +249,13 @@ fn shortcut(state: &TrayState, command: &str, label: &str) -> String {
     }
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 fn tooltip(head: &str) -> String {
     clip(head, TOOLTIP_CHARS)
 }
 
 /// The tooltip's line. A preview names itself first, so the two tray icons are never confused.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 fn tooltip_for(state: &TrayState) -> String {
     match &state.preview {
         Some(preview) => clip(&format!("{preview}: {}", state.head), TOOLTIP_CHARS),
@@ -262,12 +263,12 @@ fn tooltip_for(state: &TrayState) -> String {
     }
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 fn header(head: &str) -> String {
     clip(head, HEADER_CHARS)
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 fn clip(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_owned();

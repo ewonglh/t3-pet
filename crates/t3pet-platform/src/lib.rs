@@ -1,21 +1,22 @@
 //! Platform glue: the cursor the pet tracks, the notification-area icon and menu, and the
 //! hand-offs to T3 Code and the shell.
 //!
-//! Windows has the real implementation, and macOS has its own single-instance lock. Every other
-//! name compiles from `stub`, which answers honestly rather than pretending, so the app crate can
-//! build while the rest of the macOS and the Linux versions are written.
+//! Windows has the real implementation, and macOS and Linux share the Unix single-instance lock.
+//! Every other name compiles from `stub`, which answers honestly rather than pretending, so the
+//! app crate can build while the rest of the macOS and the Linux versions are written.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+#[cfg(target_os = "linux")]
+pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
 #[cfg(windows)]
 pub mod single_instance;
-#[cfg(target_os = "macos")]
-pub mod single_instance_macos;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub mod single_instance_unix;
 #[cfg(windows)]
 pub mod tray;
-#[cfg(any(windows, target_os = "macos"))]
 mod tray_icon;
 #[cfg(windows)]
 pub mod win32;
@@ -23,13 +24,13 @@ pub mod win32;
 #[cfg(not(windows))]
 mod stub;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use self::tray_icon::tray_icon_rgba;
 #[cfg(windows)]
 pub use single_instance::{InstanceNames, SingleInstance};
-#[cfg(target_os = "macos")]
-pub use single_instance_macos::SingleInstance;
-#[cfg(all(not(windows), not(target_os = "macos")))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use single_instance_unix::SingleInstance;
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub use stub::SingleInstance;
 #[cfg(windows)]
 pub use tray::{TrayCommand, TrayHandle, TrayState, tray_icon_from_png};
@@ -40,13 +41,25 @@ pub use win32::{
     set_app_user_model_id, system_reduced_motion, system_uses_dark_theme, unprotect_data,
 };
 
-#[cfg(all(not(windows), not(target_os = "macos")))]
+#[cfg(all(not(windows), not(target_os = "macos"), not(target_os = "linux")))]
 pub use stub::{
     DpapiCipher, Icon, InstanceNames, MonitorInfo, TrayCommand, TrayHandle, TrayState,
     clear_overlay_taskbar, cursor_pos, foreground_rect, lend_foreground, monitors,
     mouse_buttons_down, open_protocol_app, open_url, protect_data, reassert_topmost,
     set_app_user_model_id, system_reduced_motion, system_uses_dark_theme, tray_icon_from_png,
     unprotect_data,
+};
+
+#[cfg(target_os = "linux")]
+pub use linux::{
+    MonitorInfo, cursor_pos, foreground_rect, monitors, mouse_buttons_down, open_protocol_app,
+    open_url, reassert_topmost,
+};
+#[cfg(target_os = "linux")]
+pub use stub::{
+    DpapiCipher, Icon, InstanceNames, TrayCommand, TrayHandle, TrayState, clear_overlay_taskbar,
+    lend_foreground, protect_data, set_app_user_model_id, system_reduced_motion,
+    system_uses_dark_theme, tray_icon_from_png, unprotect_data,
 };
 
 #[cfg(target_os = "macos")]
