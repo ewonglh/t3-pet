@@ -75,6 +75,7 @@ Dragging the front card sideways dismisses it, the same as its x. The card follo
 - A press only becomes a swipe after 6px of sideways travel (`SWIPE_AXIS_PX`); more vertical than sideways travel (14px, `SWIPE_Y_SLOP`) cancels it, so a shaky click still opens the card.
 - Only the front card, and never a live one (it has no x and goes by itself). The x stays the non-gesture path; the release after a swipe does not also open the card.
 - Motion: past the threshold, the card slides fully off the way it was thrown (`translateX` 120% with a 4° tilt) with `--dur-move`/`--ease-out`, then is removed; under it, a spring-back over `--dur-move`. It uses `transform` only. Reduced motion: no slide, the card just fades (the normal leave).
+- **Right settles when paired (#252, native app).** Connected, a swipe to the right settles the thread and a 28px round check shows in the strip the card uncovers: muted on the popover colour from 32px, solid primary with a white check from the 96px threshold. Left, and right while not connected, stay a local dismiss with no icon.
 - A drag on the card never moves the pet (the press is inside the shell, which the pet's pick-up ignores), and a drag on the pet never moves a card (it starts away from the shell). While a card is dragged the shell keeps the window clickable and does not close, so the release still lands.
 
 ## Accessibility

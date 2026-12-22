@@ -23,6 +23,8 @@ pub const SUBSCRIBE_SHELL: &str = "orchestration.subscribeShell";
 pub const DISPATCH_COMMAND: &str = "orchestration.dispatchCommand";
 /// The `dispatchCommand` command that stops a run.
 pub const INTERRUPT_COMMAND: &str = "run.interrupt";
+/// The `dispatchCommand` command that settles a thread (#252).
+pub const SETTLE_COMMAND: &str = "thread.settle";
 /// The `dispatchCommand` command that sends a message.
 pub const MESSAGE_DISPATCH: &str = "message.dispatch";
 
@@ -425,6 +427,29 @@ pub fn interrupt_command(
     command
 }
 
+/// A `thread.settle` command. `expectedLatestRunId` is the run the card last saw; when the latest
+/// run is unknown it is left out rather than sent as null. `settledAt` is the server's to set.
+pub fn settle_command(
+    command_id: &str,
+    thread_id: &str,
+    expected_latest_run_id: Option<&str>,
+) -> Value {
+    let mut command = json!({
+        "type": SETTLE_COMMAND,
+        "commandId": command_id,
+        "threadId": thread_id,
+    });
+    if let Some(run_id) = expected_latest_run_id.filter(|run_id| !run_id.is_empty())
+        && let Some(map) = command.as_object_mut()
+    {
+        map.insert(
+            "expectedLatestRunId".to_owned(),
+            Value::String(run_id.to_owned()),
+        );
+    }
+    command
+}
+
 /// The `dispatchMode` object. `steer_active` without its target run is rejected rather than sent.
 pub fn dispatch_mode(
     mode: DispatchMode,
@@ -684,6 +709,40 @@ mod tests {
     }
 
     #[test]
+    fn a_settle_names_the_thread_and_the_run_it_expects_and_omits_an_unknown_run() {
+        assert_eq!(
+            settle_command("c1", "th-1", Some("r1")),
+            json!({
+                "type": "thread.settle",
+                "commandId": "c1",
+                "threadId": "th-1",
+                "expectedLatestRunId": "r1",
+            })
+        );
+        for unknown in [None, Some("")] {
+            let command = settle_command("c2", "th-1", unknown);
+            assert_eq!(
+                command,
+                json!({
+                    "type": "thread.settle",
+                    "commandId": "c2",
+                    "threadId": "th-1",
+                })
+            );
+            assert!(
+                command.get("expectedLatestRunId").is_none(),
+                "an unknown run is left out, not null: {command}"
+            );
+        }
+        assert!(
+            settle_command("c3", "th-1", Some("r1"))
+                .get("settledAt")
+                .is_none(),
+            "settledAt is the server's, never the client's"
+        );
+    }
+
+    #[test]
     fn a_dispatch_mode_is_the_contract_shape_and_a_steer_needs_its_run() {
         assert_eq!(
             dispatch_mode(DispatchMode::StartImmediately, None),
@@ -769,5 +828,14 @@ mod tests {
             }
             other => panic!("not a request: {other:?}"),
         }
+        let settle = dispatch_request_frame("5", settle_command("c2", "t", None));
+        assert!(
+            matches!(
+                &settle,
+                Frame::Request { id, tag, payload, .. }
+                    if id == "5" && tag == DISPATCH_COMMAND && payload["type"] == SETTLE_COMMAND
+            ),
+            "a settle rides dispatchCommand too: {settle:?}"
+        );
     }
 }

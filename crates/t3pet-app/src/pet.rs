@@ -120,7 +120,11 @@ pub struct Pet {
     pet_name: String,
     installed: Vec<ListedPet>,
     front: usize,
-    swiping: bool,
+    /// The drag in progress on the front card.
+    swipe: Option<CardSwipe>,
+    /// Cards swiped to settle whose answer has not arrived. They are hidden, not dismissed, so a
+    /// refusal (or a restart) brings them back.
+    settling: Vec<Settling>,
     over_pet: bool,
     over_shell: bool,
     leave_at: Option<u64>,
@@ -237,7 +241,8 @@ impl Pet {
             fps_defaults,
             installed,
             front: 0,
-            swiping: false,
+            swipe: None,
+            settling: Vec::new(),
             over_pet: false,
             over_shell: false,
             leave_at: None,
@@ -346,6 +351,7 @@ impl Pet {
         }
         self.vs.sim.step(dt_ms.clamp(0.0, 50.0), now as f64);
         self.refresh_shell(now);
+        self.expire_settling(now);
         self.refresh_cards();
         self.apply_status(now);
         self.prepare();
@@ -365,6 +371,14 @@ impl Pet {
         if spinner_needs_frames(&self.vs) {
             next = next.min(SPIN_FRAME_MS);
         }
+        if let Some(due) = self
+            .settling
+            .iter()
+            .map(|s| s.since + SETTLE_GIVE_UP_MS)
+            .min()
+        {
+            next = next.min(due.saturating_sub(now).max(1));
+        }
         // A shrink waiting out its delay must be woken for, or a deck that closes while the pet
         // sits still would leave the window oversized until the mouse moved.
         if let Some(due) = self.sizer.pending_shrink_at() {
@@ -377,7 +391,10 @@ impl Pet {
     /// float's drift, a swipe, the leave grace, or an open menu (whose outside clicks the cursor
     /// thread samples).
     fn smooth_motion(&self) -> bool {
-        sim_smooth(&self.vs.sim) || self.swiping || self.leave_at.is_some() || self.vs.menu.open
+        sim_smooth(&self.vs.sim)
+            || self.swipe.is_some()
+            || self.leave_at.is_some()
+            || self.vs.menu.open
     }
 
     /// Stores this frame's tick rate for the cursor thread: 2 = 60 Hz motion, 0 = resting on the
@@ -455,11 +472,29 @@ impl Pet {
             live.thought = None;
         }
         self.vs.cards = self.cards.view();
-        self.vs.unread = self.cards.unread_count();
+        self.vs
+            .cards
+            .retain(|card| !self.settling.iter().any(|s| s.run_id == card.id));
+        self.vs.unread = self.unread_count();
         let deck = self.vs.deck();
         let new: Vec<String> = deck.iter().map(|c| c.id().to_owned()).collect();
         self.front = cards::keep_front(&old, &new, self.front);
         self.vs.front = self.front;
+        // A swipe belongs to the card it started on: another card at the front ends it.
+        if let Some(swipe) = &self.swipe
+            && deck.get(self.front).map(DeckCard::id) != Some(swipe.card.as_str())
+        {
+            self.end_swipe();
+        }
+    }
+
+    /// Unread cards on the stack, without those waiting to be settled.
+    fn unread_count(&self) -> usize {
+        self.cards
+            .view()
+            .iter()
+            .filter(|card| !card.read && !self.settling.iter().any(|s| s.run_id == card.id))
+            .count()
     }
 
     /// Keeps the window on the box around what the pet draws this frame (#189), and moves it every
@@ -494,7 +529,7 @@ impl Pet {
         let area = RectF::new(0.0, 0.0, self.vs.work.0, self.vs.work.1);
         let content = overlay::compute_overlay_box(&self.vs, self.vs.work.0, self.vs.work.1);
         let want = (content.width, content.height);
-        let hold = self.vs.sim.held || self.vs.menu.open || self.swiping;
+        let hold = self.vs.sim.held || self.vs.menu.open || self.swipe.is_some();
         let size = self.sizer.step(want, now, hold);
         let win = physics::viewport_window_from(self.last_window, content, size, area);
         self.last_window = Some(win);
@@ -792,17 +827,24 @@ impl Pet {
     /// A Stop or a send answered (or timed out). Success closes the bar and keeps the card; a
     /// refusal shows its reason in the bar, with the typed text still there.
     fn on_command(&mut self, outcome: CommandOutcome) {
-        self.vs.stop_busy = false;
-        self.vs.reply.busy = false;
+        if outcome.kind != CommandKind::Settle {
+            self.vs.stop_busy = false;
+            self.vs.reply.busy = false;
+        }
         if outcome.ok && self.mode.is_preview() {
             // The answer was simulated in the app, not sent. Record that on the tray's line, then
             // take the normal success path so the reply bar behaves exactly as it would for real.
             let label = match outcome.kind {
                 CommandKind::Stop => "Stop simulated",
                 CommandKind::Send => "Reply simulated",
+                CommandKind::Settle => "Settle simulated",
             };
             self.preview_note = Some(format!("{label}: nothing left this app"));
             self.send_tray();
+        }
+        if outcome.kind == CommandKind::Settle {
+            self.on_settled(outcome);
+            return;
         }
         if outcome.ok {
             if outcome.kind == CommandKind::Send {
@@ -921,7 +963,7 @@ impl Pet {
             gravity: self.settings.gravity,
             following: self.settings.follow,
             display: self.settings.display,
-            unread_count: self.cards.unread_count() as u32,
+            unread_count: self.unread_count() as u32,
             installed_pets: self
                 .installed
                 .iter()
@@ -1243,6 +1285,82 @@ impl Pet {
         }
     }
 
+    /// Settle a card's thread in T3 Code (#252). The card hides at once and is dismissed for good
+    /// only when T3 Code says yes.
+    fn settle_card(&mut self, run_id: &str) {
+        let Some(thread_id) = self.cards.get(run_id).map(|card| card.thread_id.clone()) else {
+            return;
+        };
+        self.settling.push(Settling {
+            run_id: run_id.to_owned(),
+            since: now_ms(),
+        });
+        let _ = self.backend.send(BackendIn::Settle {
+            thread_id,
+            run_id: run_id.to_owned(),
+        });
+        self.refresh_cards();
+        self.send_tray();
+        self.send_tick();
+    }
+
+    /// The answer to a settle: a yes dismisses the card, a refusal brings it back with the reason.
+    fn on_settled(&mut self, outcome: CommandOutcome) {
+        let Some(at) = self
+            .settling
+            .iter()
+            .position(|s| Some(&s.run_id) == outcome.run_id.as_ref())
+        else {
+            return;
+        };
+        let run_id = self.settling.remove(at).run_id;
+        if outcome.ok {
+            self.cards.dismiss(&run_id);
+            self.refresh_cards();
+        } else {
+            let reason = outcome
+                .error
+                .unwrap_or_else(|| "T3 Code refused it".to_owned());
+            self.settle_failed(run_id, &reason);
+        }
+        self.send_tray();
+        self.send_tick();
+    }
+
+    fn settle_failed(&mut self, run_id: String, reason: &str) {
+        self.refresh_cards();
+        // Bring it forward, unless that would take a typed reply or a swipe off its card.
+        if !self.vs.reply.open
+            && self.swipe.is_none()
+            && let Some(front) = self.vs.deck().iter().position(|c| c.id() == run_id)
+        {
+            self.front = front;
+            self.vs.front = front;
+        }
+        self.vs.settle_error = Some((run_id, format!("Not settled: {reason}")));
+    }
+
+    /// Pairing again or Retry replaces the socket and loses its answers, so a settle that hears
+    /// nothing gives its card back.
+    fn expire_settling(&mut self, now: u64) {
+        let (late, waiting) = std::mem::take(&mut self.settling)
+            .into_iter()
+            .partition::<Vec<_>, _>(|s| now.saturating_sub(s.since) >= SETTLE_GIVE_UP_MS);
+        self.settling = waiting;
+        if late.is_empty() {
+            return;
+        }
+        for settling in late {
+            self.settle_failed(settling.run_id, "no answer from T3 Code");
+        }
+        self.send_tray();
+    }
+
+    fn end_swipe(&mut self) {
+        self.swipe = None;
+        self.vs.swipe_x = 0.0;
+    }
+
     fn step_card(&mut self, delta: i32) {
         self.front = cards::step_index(self.front, delta, self.vs.deck().len());
         self.send_tick();
@@ -1391,7 +1509,7 @@ impl Pet {
         MenuState::build(
             self.settings.follow,
             self.settings.gravity,
-            self.cards.unread_count() as u32,
+            self.unread_count() as u32,
             &pets,
             self.chosen_key.as_deref(),
         )
@@ -1577,25 +1695,40 @@ impl Pet {
                 self.send_tick();
             }
             OverlayEvent::SwipeStart => {
-                self.swiping = true;
                 self.vs.swipe_x = 0.0;
+                self.vs.settle_error = None;
+                self.swipe = self.vs.deck().get(self.front).map(|card| CardSwipe {
+                    card: card.id().to_owned(),
+                    track: cards::SwipeTracker::start(now),
+                });
             }
             OverlayEvent::SwipeMove(dx) => {
-                if self.swiping {
+                if let Some(swipe) = &mut self.swipe {
+                    swipe.track.moved(dx, now);
                     self.vs.swipe_x = dx;
                     self.send_tick();
                 }
             }
             OverlayEvent::SwipeEnd(dx) => {
-                self.swiping = false;
-                if dx.abs() >= cards::SWIPE_DISMISS_PX
-                    && let Some(card) = self.vs.deck().get(self.front).map(|c| c.id().to_owned())
-                    && !card.is_empty()
-                    && card != cards::LIVE_ID
-                {
-                    self.dismiss_card(&card);
-                }
+                let swipe = self.swipe.take();
                 self.vs.swipe_x = 0.0;
+                // Only the card the swipe started on: a new card may have come to the front.
+                if let Some(swipe) = swipe
+                    && let Some(front) = self.vs.deck().get(self.front)
+                    && front.id() == swipe.card
+                    && !front.is_live()
+                {
+                    let end = swipe.track.released(dx, now);
+                    match cards::swipe_outcome(&end, self.can_command) {
+                        cards::SwipeOutcome::Settle => self.settle_card(&swipe.card),
+                        cards::SwipeOutcome::Dismiss => self.dismiss_card(&swipe.card),
+                        cards::SwipeOutcome::Snap => {}
+                    }
+                }
+                self.send_tick();
+            }
+            OverlayEvent::SwipeCancel => {
+                self.end_swipe();
                 self.send_tick();
             }
             OverlayEvent::MenuPick(action) => {
@@ -1626,6 +1759,22 @@ impl Pet {
         }
     }
 }
+
+/// A drag on one card.
+struct CardSwipe {
+    card: String,
+    track: cards::SwipeTracker,
+}
+
+/// A card waiting for T3 Code's answer to its settle.
+struct Settling {
+    run_id: String,
+    since: u64,
+}
+
+/// How long to wait for that answer: longer than the live source's own 5 s request timeout, which
+/// normally answers first.
+const SETTLE_GIVE_UP_MS: u64 = 8_000;
 
 fn head_line(state: PetState, title: &str) -> String {
     let label = if state == PetState::Waiting {
@@ -2075,6 +2224,7 @@ mod tests {
         pet.on_command(CommandOutcome {
             kind: CommandKind::Send,
             thread_id: "thread-1".to_owned(),
+            run_id: None,
             ok: true,
             error: None,
         });
@@ -2082,6 +2232,178 @@ mod tests {
         assert!(source.starts_with(preview::TRAY_SOURCE), "{source}");
         assert!(source.contains("Reply simulated"), "{source}");
         assert!(source.contains("nothing left this app"), "{source}");
+    }
+
+    /// A pet with two finished cards, `run-2` at the front, and the backend's end of its channel.
+    fn pet_with_cards(
+        can_command: bool,
+    ) -> (Pet, std::sync::mpsc::Receiver<crate::backend::BackendIn>) {
+        let mut pet = test_pet(one_display(), 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        pet.backend = tx;
+        for n in 1..=2u64 {
+            pet.cards.add(&cards::CompletedRun::new(
+                format!("run-{n}"),
+                format!("thread-{n}"),
+                format!("Card {n}"),
+                cards::RunOutcome::Completed,
+                n * 1_000,
+                "",
+            ));
+        }
+        pet.refresh_cards();
+        pet.front = 0;
+        pet.can_command = can_command;
+        while rx.try_recv().is_ok() {}
+        (pet, rx)
+    }
+
+    fn swipe(pet: &mut Pet, dx: f32) {
+        pet.on_event(OverlayEvent::SwipeStart);
+        pet.on_event(OverlayEvent::SwipeMove(dx));
+        pet.on_event(OverlayEvent::SwipeEnd(dx));
+    }
+
+    fn settles(rx: &std::sync::mpsc::Receiver<BackendIn>) -> Vec<(String, String)> {
+        rx.try_iter()
+            .filter_map(|message| match message {
+                BackendIn::Settle { thread_id, run_id } => Some((thread_id, run_id)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn shown(pet: &Pet) -> Vec<String> {
+        pet.vs.cards.iter().map(|card| card.id.clone()).collect()
+    }
+
+    fn settle_answer(run: &str, error: Option<&str>) -> StatusEvent {
+        StatusEvent::Command(CommandOutcome {
+            kind: CommandKind::Settle,
+            thread_id: run.replace("run", "thread"),
+            run_id: Some(run.to_owned()),
+            ok: error.is_none(),
+            error: error.map(str::to_owned),
+        })
+    }
+
+    #[test]
+    fn a_right_swipe_settles_the_card_and_a_yes_dismisses_it() {
+        let (mut pet, rx) = pet_with_cards(true);
+        swipe(&mut pet, 120.0);
+        assert_eq!(
+            settles(&rx),
+            [("thread-2".to_owned(), "run-2".to_owned())],
+            "the card's thread and its latest run"
+        );
+        assert_eq!(shown(&pet), ["run-1"], "hidden while it waits");
+        assert_eq!(pet.vs.unread, 1);
+        assert!(pet.cards.get("run-2").is_some(), "but not dismissed yet");
+
+        pet.on_status(settle_answer("run-2", None));
+        assert!(pet.cards.get("run-2").is_none());
+        assert!(pet.settling.is_empty());
+        assert!(pet.vs.settle_error.is_none());
+    }
+
+    #[test]
+    fn a_refused_settle_brings_the_card_back_with_the_reason() {
+        let (mut pet, _rx) = pet_with_cards(true);
+        pet.vs.stop_busy = true;
+        swipe(&mut pet, 120.0);
+        pet.on_status(settle_answer("run-2", Some("T3 Code refused it")));
+        assert_eq!(shown(&pet), ["run-2", "run-1"]);
+        assert_eq!(pet.front, 0);
+        assert_eq!(
+            pet.vs.settle_error,
+            Some((
+                "run-2".to_owned(),
+                "Not settled: T3 Code refused it".to_owned()
+            ))
+        );
+        assert!(!pet.vs.reply.open, "no message bar for a settle");
+        assert!(pet.vs.stop_busy, "another card's Stop still waits");
+    }
+
+    #[test]
+    fn two_settles_on_one_thread_each_take_their_own_answer() {
+        let (mut pet, rx) = pet_with_cards(true);
+        swipe(&mut pet, 120.0);
+        // The thread finishes another run before T3 Code answers, and that card is swiped too.
+        pet.cards.add(&cards::CompletedRun::new(
+            "run-3",
+            "thread-2",
+            "Card 3",
+            cards::RunOutcome::Completed,
+            3_000,
+            "",
+        ));
+        pet.refresh_cards();
+        pet.front = 0;
+        swipe(&mut pet, 120.0);
+        assert_eq!(settles(&rx).len(), 2);
+
+        // The newer settle is answered first; the older one never is.
+        let mut newer = settle_answer("run-3", None);
+        if let StatusEvent::Command(outcome) = &mut newer {
+            outcome.thread_id = "thread-2".to_owned();
+        }
+        pet.on_status(newer);
+        assert!(pet.cards.get("run-3").is_none(), "settled for good");
+        assert_eq!(pet.settling.len(), 1);
+        assert_eq!(pet.settling[0].run_id, "run-2");
+
+        let since = pet.settling[0].since;
+        pet.expire_settling(since + SETTLE_GIVE_UP_MS);
+        assert_eq!(shown(&pet), ["run-1"], "neither card comes back");
+    }
+
+    #[test]
+    fn a_settle_that_hears_nothing_gives_its_card_back() {
+        let (mut pet, _rx) = pet_with_cards(true);
+        swipe(&mut pet, 120.0);
+        let since = pet.settling[0].since;
+        pet.expire_settling(since + SETTLE_GIVE_UP_MS - 1);
+        assert_eq!(shown(&pet), ["run-1"]);
+        assert!(pet.next_wake_ms(since) <= SETTLE_GIVE_UP_MS);
+        pet.expire_settling(since + SETTLE_GIVE_UP_MS);
+        assert_eq!(shown(&pet), ["run-2", "run-1"]);
+        assert!(pet.vs.settle_error.is_some());
+    }
+
+    #[test]
+    fn a_left_swipe_and_an_unpaired_right_swipe_stay_local() {
+        for (can_command, dx) in [(true, -120.0), (false, 120.0), (false, -120.0)] {
+            let (mut pet, rx) = pet_with_cards(can_command);
+            swipe(&mut pet, dx);
+            assert!(settles(&rx).is_empty(), "{can_command} {dx}");
+            assert!(pet.cards.get("run-2").is_none(), "{can_command} {dx}");
+        }
+    }
+
+    #[test]
+    fn a_cancelled_swipe_or_one_whose_card_left_the_front_does_nothing() {
+        let (mut pet, rx) = pet_with_cards(true);
+        pet.on_event(OverlayEvent::SwipeStart);
+        pet.on_event(OverlayEvent::SwipeMove(120.0));
+        pet.on_event(OverlayEvent::SwipeCancel);
+        assert_eq!(pet.vs.swipe_x, 0.0);
+        pet.on_event(OverlayEvent::SwipeEnd(120.0));
+
+        pet.on_event(OverlayEvent::SwipeStart);
+        pet.on_event(OverlayEvent::SwipeMove(120.0));
+        pet.front = 1;
+        pet.on_event(OverlayEvent::SwipeEnd(120.0));
+
+        pet.front = 0;
+        pet.on_event(OverlayEvent::SwipeStart);
+        pet.on_event(OverlayEvent::SwipeMove(120.0));
+        pet.front = 1;
+        pet.refresh_cards();
+        assert!(pet.swipe.is_none() && pet.vs.swipe_x == 0.0);
+
+        assert!(settles(&rx).is_empty());
+        assert_eq!(shown(&pet), ["run-2", "run-1"]);
     }
 
     #[test]

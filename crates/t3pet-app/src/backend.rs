@@ -44,6 +44,11 @@ pub enum BackendIn {
         thread_id: String,
         run_id: String,
     },
+    /// Settle a thread (`thread.settle`), naming the run its card shows.
+    Settle {
+        thread_id: String,
+        run_id: String,
+    },
     /// Send a follow-up (`message.dispatch`): a Reply, a Queue or a Steer.
     Dispatch {
         thread_id: String,
@@ -135,6 +140,18 @@ pub fn spawn_backend(
                                 thread_id,
                                 error.message,
                             );
+                            let pet = overlay.clone();
+                            pet.update(move |pet, _| pet.on_status(StatusEvent::Command(outcome)));
+                        }
+                    }
+                    Ok(BackendIn::Settle { thread_id, run_id }) => {
+                        if let Err(error) = service.settle(&thread_id, Some(&run_id)) {
+                            let outcome = CommandOutcome::refused(
+                                CommandKind::Settle,
+                                thread_id,
+                                error.message,
+                            )
+                            .for_run(Some(run_id));
                             let pet = overlay.clone();
                             pet.update(move |pet, _| pet.on_status(StatusEvent::Command(outcome)));
                         }

@@ -13,7 +13,8 @@ $snaps = Join-Path $root 'target\snaps'
 New-Item -ItemType Directory -Force -Path $snaps | Out-Null
 
 $scenes = @(
-    'idle', 'working', 'waiting', 'expanded-stack', 'live-stop', 'reply-bar', 'live-reply',
+    'idle', 'working', 'waiting', 'expanded-stack', 'swipe-settle', 'swipe-settle-armed',
+    'settle-refused', 'live-stop', 'reply-bar', 'live-reply',
     'context-menu',
     'settings-general', 'settings-pets', 'settings-browse', 'settings-browse-list',
     'settings-cards', 'settings-connection', 'settings-keyboard', 'settings-about'

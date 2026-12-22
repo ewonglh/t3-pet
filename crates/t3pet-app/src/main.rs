@@ -8,7 +8,8 @@
 //! ```
 //!
 //! `T3PET_SCENE` picks the scene and `T3PET_THEME` picks `dark` (default) or `light`. Overlay
-//! scenes: `idle`, `working`, `waiting`, `expanded-stack`, `live-stop`, `reply-bar`, `live-reply`,
+//! scenes: `idle`, `working`, `waiting`, `expanded-stack`, `swipe-settle`,
+//! `swipe-settle-armed`, `settle-refused`, `live-stop`, `reply-bar`, `live-reply`,
 //! `context-menu`. Settings scenes: `settings-general`, `settings-pets`, `settings-browse`
 //! (gallery), `settings-browse-list`, `settings-cards`, `settings-connection`, `settings-keyboard`,
 //! `settings-about`. `scripts/snap-scenes.ps1` renders every scene in both themes.
