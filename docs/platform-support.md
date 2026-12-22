@@ -1,6 +1,6 @@
 # macOS and Linux support
 
-Status (22/12/2026): macOS and Linux X11 previews build on CI and can be downloaded from the workflow run. CI runs the workspace tests on both; the app crate's tests have passed on Linux and are waiting for their first macOS run. Neither is supported yet.
+Status (22/12/2026): macOS and Linux X11 previews build on CI and can be downloaded from the workflow run. CI runs the workspace tests on both, including the app crate's. Neither is supported yet.
 
 - macOS: the platform layer, menu-bar tray, protocol launch, preview guard, single-instance lock and Keychain pairing cipher are written. CI ad-hoc signs and zips a real `.app`. Nobody has run it on a Mac yet.
 - Linux X11: monitors, pointer, mouse buttons, foreground window, keeping the pet on top, `xdg-open`, the tray (StatusNotifierItem over D-Bus), the Secret Service pairing cipher, and theme and reduced motion through the XDG Settings portal are written. It has run on a virtual X11 desktop (see the next section), but not on a real one. X11 scale is fixed at 1.0.
@@ -13,7 +13,7 @@ Research date 12/12/2026, issue #235; the sections below the test table are that
 
 | Check | Windows | macOS | Linux X11 |
 |---|---|---|---|
-| Workspace tests | CI | CI, app crate's first run pending | CI and a local container |
+| Workspace tests | CI | CI | CI and a local container |
 | Preview packages build and have the right contents | CI | CI | CI |
 | Pet draws, click-through beside it | desktop | not yet | virtual desktop |
 | Pill, card stack, card opens its thread link | desktop | not yet | virtual desktop, with a stand-in for `xdg-open` |
