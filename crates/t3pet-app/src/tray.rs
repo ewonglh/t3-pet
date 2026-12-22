@@ -26,11 +26,11 @@ impl AppTray {
     /// Puts the icon in the notification area and starts its message thread. `commands` receives
     /// the menu's choices and tray clicks, and is the app's cue to act.
     pub fn spawn(
-        sheet: &[u8],
+        artwork: &[u8],
         state: TrayState,
         commands: Sender<TrayCommand>,
     ) -> Result<Self, String> {
-        let icon = t3pet_platform::tray_icon_from_sheet(sheet)?;
+        let icon = t3pet_platform::tray_icon_from_png(artwork)?;
         let handle = t3pet_platform::TrayHandle::spawn(icon, state, commands)?;
         Ok(Self { handle })
     }
@@ -54,18 +54,18 @@ impl AppTray {
     /// must run on the main thread) or in the StatusNotifierItem tray host on Linux. `commands`
     /// receives the menu's choices and clicks, and is the app's cue to act.
     pub fn spawn(
-        sheet: &[u8],
+        artwork: &[u8],
         state: TrayState,
         commands: Sender<TrayCommand>,
     ) -> Result<Self, String> {
-        let (rgba, width, height) = t3pet_platform::tray_icon_rgba(sheet)?;
+        let (rgba, width, height) = t3pet_platform::tray_icon_rgba(artwork)?;
         let icon = rune::TrayIcon::rgba(width, height, rgba);
         let id = if state.preview.is_some() {
             "dev.t3.pet.preview"
         } else {
             "dev.t3.pet"
         };
-        let title = state.preview.clone().unwrap_or_else(|| "t3-pet".to_owned());
+        let title = state.preview.clone().unwrap_or_else(|| "T3 Pet".to_owned());
         let spec = rune::TraySpec::new(id, title, icon)
             .tooltip(tooltip_for(&state))
             .menu(menu_for(&state));

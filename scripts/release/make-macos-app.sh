@@ -68,9 +68,9 @@ cat > "$contents_dir/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>t3-pet</string>
+	<string>T3 Pet</string>
 	<key>CFBundleDisplayName</key>
-	<string>t3-pet</string>
+	<string>T3 Pet</string>
 	<key>CFBundleIdentifier</key>
 	<string>dev.t3.pet</string>
 	<key>CFBundleExecutable</key>

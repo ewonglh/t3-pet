@@ -17,14 +17,15 @@ pub mod single_instance;
 pub mod single_instance_unix;
 #[cfg(windows)]
 pub mod tray;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-pub mod tray_icon;
+mod tray_icon;
 #[cfg(windows)]
 pub mod win32;
 
 #[cfg(not(windows))]
 mod stub;
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use self::tray_icon::tray_icon_rgba;
 #[cfg(windows)]
 pub use single_instance::{InstanceNames, SingleInstance};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -32,22 +33,21 @@ pub use single_instance_unix::SingleInstance;
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub use stub::SingleInstance;
 #[cfg(windows)]
-pub use tray::{TrayCommand, TrayHandle, TrayState, tray_icon_from_sheet};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-pub use tray_icon::tray_icon_rgba;
+pub use tray::{TrayCommand, TrayHandle, TrayState, tray_icon_from_png};
 #[cfg(windows)]
 pub use win32::{
-    DpapiCipher, MonitorInfo, cursor_pos, foreground_rect, lend_foreground, monitors,
-    mouse_buttons_down, open_protocol_app, open_url, protect_data, reassert_topmost,
+    DpapiCipher, MonitorInfo, clear_overlay_taskbar, cursor_pos, foreground_rect, lend_foreground,
+    monitors, mouse_buttons_down, open_protocol_app, open_url, protect_data, reassert_topmost,
     set_app_user_model_id, system_reduced_motion, system_uses_dark_theme, unprotect_data,
 };
 
 #[cfg(all(not(windows), not(target_os = "macos"), not(target_os = "linux")))]
 pub use stub::{
-    DpapiCipher, Icon, InstanceNames, MonitorInfo, TrayCommand, TrayHandle, TrayState, cursor_pos,
-    foreground_rect, lend_foreground, monitors, mouse_buttons_down, open_protocol_app, open_url,
-    protect_data, reassert_topmost, set_app_user_model_id, system_reduced_motion,
-    system_uses_dark_theme, tray_icon_from_sheet, unprotect_data,
+    DpapiCipher, Icon, InstanceNames, MonitorInfo, TrayCommand, TrayHandle, TrayState,
+    clear_overlay_taskbar, cursor_pos, foreground_rect, lend_foreground, monitors,
+    mouse_buttons_down, open_protocol_app, open_url, protect_data, reassert_topmost,
+    set_app_user_model_id, system_reduced_motion, system_uses_dark_theme, tray_icon_from_png,
+    unprotect_data,
 };
 
 #[cfg(target_os = "linux")]
@@ -57,9 +57,9 @@ pub use linux::{
 };
 #[cfg(target_os = "linux")]
 pub use stub::{
-    DpapiCipher, Icon, InstanceNames, TrayCommand, TrayHandle, TrayState, lend_foreground,
-    protect_data, set_app_user_model_id, system_reduced_motion, system_uses_dark_theme,
-    tray_icon_from_sheet, unprotect_data,
+    DpapiCipher, Icon, InstanceNames, TrayCommand, TrayHandle, TrayState, clear_overlay_taskbar,
+    lend_foreground, protect_data, set_app_user_model_id, system_reduced_motion,
+    system_uses_dark_theme, tray_icon_from_png, unprotect_data,
 };
 
 #[cfg(target_os = "macos")]
@@ -70,8 +70,8 @@ pub use macos::{
 };
 #[cfg(target_os = "macos")]
 pub use stub::{
-    Icon, InstanceNames, TrayCommand, TrayHandle, TrayState, lend_foreground, reassert_topmost,
-    set_app_user_model_id, tray_icon_from_sheet,
+    Icon, InstanceNames, TrayCommand, TrayHandle, TrayState, clear_overlay_taskbar,
+    lend_foreground, reassert_topmost, set_app_user_model_id, tray_icon_from_png,
 };
 
 /// A NUL-terminated UTF-16 copy of `text`, the form every Win32 `W` call takes.

@@ -27,6 +27,26 @@ artifact, and makes no release.
 The installer is unsigned, so Windows SmartScreen shows "unknown publisher". electron-updater stays
 on 6.8.x until the installer is signed: 7.x refuses an unsigned update.
 
+## Windows name and icon
+
+The installed display name is **T3 Pet**. The executable and updater archive remain `t3pet-app`,
+and the app ID remains `dev.t3.pet`. The native executable, installer and tray use the dedicated
+Pip face artwork in `assets/icons/`; edit `pip.svg` and export the square `pip.png` after changes.
+
+Cargo Packager uses the product name for its installation folder and uninstall entry. New
+installs therefore go in `%LOCALAPPDATA%\T3 Pet`. The updater also recognises the previous
+`%LOCALAPPDATA%\t3-pet` folder. Settings and card marks stay in `%APPDATA%\t3-pet`.
+
+The installer retires the previous native installation through its own uninstaller before
+installing the renamed product. It stops if that fails or the previous executable remains.
+The native app's normal update replaces only the executable: existing Windows shortcut and
+installed-app names change when the new installer is run.
+
+Before releasing this change, rehearse a fresh install and an upgrade from the previous native
+version in a disposable Windows environment. Check that only one installed-app entry and one
+Start menu shortcut remain, Settings survives, the icon reads at small sizes, and launch at login
+still targets the installed executable. Also try cancelling or failing the old uninstaller.
+
 ## Upgrading from the Electron build
 
 An installed Electron copy (0.6.x) updates itself with electron-updater: it reads `latest.yml` from

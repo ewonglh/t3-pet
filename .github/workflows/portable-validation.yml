@@ -11,6 +11,7 @@ on:
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
       - 'crates/**'
+      - 'assets/icons/**'
       - 'scripts/release/make-macos-app.sh'
       - 'scripts/release/make-linux-tarball.sh'
       - 'scripts/release/make-linux-deb.sh'

@@ -153,8 +153,9 @@ impl TrayHandle {
     pub fn update(&self, _state: TrayState) {}
 }
 
-/// An image cut from a Petdex sheet; macOS will crop it into an `NSImage` for the status item.
-pub fn tray_icon_from_sheet(_sheet: &[u8]) -> Result<Icon, String> {
+/// The tray icon from the dedicated square artwork; macOS will build an `NSImage` for the status
+/// item.
+pub fn tray_icon_from_png(_png: &[u8]) -> Result<Icon, String> {
     Err(TRAY_NOT_SUPPORTED.to_owned())
 }
 
@@ -203,6 +204,11 @@ pub fn lend_foreground(_hwnd: isize) {}
 /// Linux restacks its X11 overlay windows in `linux.rs`.
 #[cfg(not(target_os = "linux"))]
 pub fn reassert_topmost() -> usize {
+    0
+}
+
+/// Removes the taskbar bit from the overlay windows; not Windows, so nothing changes.
+pub fn clear_overlay_taskbar() -> usize {
     0
 }
 
