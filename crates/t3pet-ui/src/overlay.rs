@@ -65,6 +65,8 @@ pub enum OverlayEvent {
     MenuClose,
     /// Stop the live card's run (`run.interrupt`).
     StopLive,
+    /// Open the snooze menu for a finished card's run id.
+    SnoozeOpen(String),
     /// Open the follow-up bar for the front card (nothing when it cannot take one).
     ReplyOpen,
     /// Close it, keeping nothing typed.
@@ -102,6 +104,8 @@ pub struct MenuState {
     pub submenu: bool,
     pub sub_rows: Vec<MenuRow>,
     pub sub_selected: isize,
+    /// The run whose card opened this as the snooze menu (#253). `None` for the pet's own menu.
+    pub snooze: Option<String>,
 }
 
 impl MenuState {
@@ -129,7 +133,23 @@ impl MenuState {
             submenu: false,
             sub_rows,
             sub_selected: 0,
+            snooze: None,
         }
+    }
+
+    /// The snooze menu for the front card, hung off that card's free edge and flush with its right
+    /// side, so it leaves the card in view.
+    pub fn snooze_for(v: &OverlayViewState, run_id: &str) -> Self {
+        let rows = shell::snooze_items();
+        let layout = v.layout();
+        let deck = layout.deck_rect();
+        let y = match layout.placement.side {
+            Side::Below => deck.y + CARD_HEIGHT + DECK_GAP,
+            Side::Above => deck.bottom() - CARD_HEIGHT - DECK_GAP - menu_height(&rows),
+        };
+        let mut menu = Self::open_at(deck.right() - MENU_WIDTH, y, rows, Vec::new());
+        menu.snooze = Some(run_id.to_owned());
+        menu
     }
 }
 
@@ -148,8 +168,8 @@ pub struct OverlayViewState {
     pub front: usize,
     /// The front card's sideways drag, in DIP.
     pub swipe_x: f32,
-    /// A card whose settle failed, and why. Shown on the card until the next press.
-    pub settle_error: Option<(String, String)>,
+    /// A card whose settle or snooze failed, and why. Shown on the card until the next press.
+    pub card_error: Option<(String, String)>,
     pub keys_active: bool,
     pub menu: MenuState,
     /// The live socket can take commands: Stop, Reply and the follow-up bar exist only then.
@@ -185,7 +205,7 @@ impl OverlayViewState {
             cards: Vec::new(),
             front: 0,
             swipe_x: 0.0,
-            settle_error: None,
+            card_error: None,
             keys_active: false,
             menu: MenuState::default(),
             can_command: false,
@@ -1194,12 +1214,12 @@ fn card_body<S: 'static>(
 
     let mut column = col().gap(3.0).min_w(0.0);
     column = column.child(line1);
-    let settle_error = v
-        .settle_error
+    let card_error = v
+        .card_error
         .as_ref()
         .filter(|(id, _)| id == card.id())
         .map(|(_, reason)| reason);
-    if let Some(reason) = settle_error {
+    if let Some(reason) = card_error {
         column = column.child(
             text(one_line(reason, 52))
                 .font(TextStyle::new(12.5, 400.0))
@@ -1264,6 +1284,20 @@ fn card_body<S: 'static>(
             }
         }
         DeckCard::Completed(reference) if v.can_command && v.card_view(&reference.id).is_some() => {
+            // Not while the bar is open: snoozing would take the card away from a typed reply.
+            if !v.reply.open {
+                let run_id = reference.id.clone();
+                controls.push(
+                    card_action_sized(t, &format!("Snooze {title}"), CARD_ACTION_BTN)
+                        .key("card-snooze")
+                        .child(
+                            icon(&icons::ALARM_CLOCK, CARD_ACTION_ICON).color(t.muted_foreground),
+                        )
+                        .on_press_tx::<S>(move |state, _| {
+                            on(state, OverlayEvent::SnoozeOpen(run_id.clone()));
+                        }),
+                );
+            }
             controls.push(
                 card_reply_button(t, &format!("Reply to {title}"))
                     .key("card-reply")
@@ -1616,7 +1650,11 @@ fn menu<S: 'static>(v: &OverlayViewState, t: &ThemeTokens, on: Sink<S>) -> Vec<E
     .py(MENU_PAD)
     .hit()
     .role("menu")
-    .label("Pet menu")
+    .label(if v.menu.snooze.is_some() {
+        "Snooze"
+    } else {
+        "Pet menu"
+    })
     .children(menu_rows(v, &v.menu.rows, 0, t, on));
 
     let mut out = vec![backdrop, panel];
@@ -1775,9 +1813,22 @@ pub fn demo_state_with_theme(scene: &str, theme: ResolvedTheme) -> OverlayViewSt
                 "swipe-settle-armed" => state.swipe_x = 120.0,
                 _ => {
                     let id = state.cards[0].id.clone();
-                    state.settle_error =
-                        Some((id, "Not settled: no answer from T3 Code".to_owned()));
+                    state.card_error = Some((id, "Not settled: no answer".to_owned()));
                 }
+            }
+        }
+        "snooze-menu" | "snooze-refused" => {
+            state.shell = ShellState::Expanded;
+            state.view = ShellView::Deck;
+            state.rest_dot = None;
+            state.can_command = true;
+            state.cards.truncate(3);
+            let id = state.cards[0].id.clone();
+            if scene == "snooze-menu" {
+                state.prepare();
+                state.menu = MenuState::snooze_for(&state, &id);
+            } else {
+                state.card_error = Some((id, "Not snoozed: no answer".to_owned()));
             }
         }
         "live-stop" => {
@@ -1994,6 +2045,63 @@ mod tests {
         assert_eq!(cue(-120.0, true, false), None, "left only dismisses");
         assert_eq!(cue(120.0, false, false), None, "not connected");
         assert_eq!(cue(120.0, true, true), None, "a live card cannot be swiped");
+    }
+
+    #[test]
+    fn a_finished_card_offers_snooze_only_while_connected_and_not_replying() {
+        let offered = |change: fn(&mut OverlayViewState)| {
+            let mut state = demo_state("snooze-refused");
+            change(&mut state);
+            let mut rt = demo_runtime(state);
+            rt.frame(0.0);
+            rect_of_opt(&rt, "card-snooze").is_some()
+        };
+        assert!(offered(|_| {}));
+        assert!(!offered(|s| s.can_command = false));
+        assert!(!offered(|s| s.reply.open = true));
+        assert!(!offered(|s| s.live = Some(demo_live(LiveState::Working))));
+    }
+
+    #[test]
+    fn the_snooze_button_asks_for_its_card_and_nothing_else() {
+        let mut rt = demo_runtime(demo_state("snooze-refused"));
+        rt.frame(0.0);
+        press_at(&mut rt, "card-snooze");
+        assert!(
+            rt.state
+                .events
+                .contains(&OverlayEvent::SnoozeOpen("run-1".to_owned()))
+        );
+        assert!(
+            !rt.state
+                .events
+                .iter()
+                .any(|event| matches!(event, OverlayEvent::OpenCard(_)))
+        );
+    }
+
+    #[test]
+    fn the_snooze_menu_leaves_its_card_in_view_and_picks_a_row() {
+        let state = demo_state("snooze-menu");
+        let menu = menu_panel_rect(&state);
+        let deck = state.layout().deck_rect();
+        let card_y = match state.layout().placement.side {
+            Side::Below => deck.y,
+            Side::Above => deck.bottom() - CARD_HEIGHT,
+        };
+        assert!(menu.y >= card_y + CARD_HEIGHT || menu.bottom() <= card_y);
+        assert!((menu.right() - deck.right()).abs() < 0.5);
+
+        let mut rt = demo_runtime(state);
+        rt.frame(0.0);
+        let labels = labels(&rt);
+        assert!(labels.iter().any(|label| label == "Snooze"));
+        assert!(!labels.iter().any(|label| label == "Pet menu"));
+        press_at(&mut rt, "menu-row-0-1");
+        assert!(rt.state.events.iter().any(|event| matches!(
+            event,
+            OverlayEvent::MenuPick(action) if action.id == "snooze-tomorrow"
+        )));
     }
 
     fn rect_of(rt: &Runtime<Demo>, key: &str) -> [f32; 4] {

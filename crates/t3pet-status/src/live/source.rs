@@ -275,7 +275,7 @@ impl Command {
                 expected_latest_run_id,
                 ..
             } => expected_latest_run_id.clone(),
-            Self::Stop { .. } | Self::Send { .. } => None,
+            Self::Stop { .. } | Self::Snooze { .. } | Self::Send { .. } => None,
         }
     }
 

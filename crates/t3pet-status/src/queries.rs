@@ -988,7 +988,7 @@ fn symbol(bytes: &[u8], i: &mut usize, expected: u8) -> Option<()> {
 }
 
 /// The same instant as `2026-11-25T10:00:00.000Z`, so it can be compared with T3's text columns.
-pub(crate) fn format_iso(ms: u64) -> String {
+pub fn format_iso(ms: u64) -> String {
     let seconds = (ms / 1000) as i64;
     let (year, month, day) = civil_from_days(seconds.div_euclid(86_400));
     let rest = seconds.rem_euclid(86_400);

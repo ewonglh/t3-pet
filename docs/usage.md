@@ -33,6 +33,11 @@ A thread you have snoozed in T3 Code gets no card, and isn't counted as unread. 
 card returns to the front with a small alarm clock and the word "Woke", and the stack opens.
 Opening the card, dismissing it or visiting the thread in T3 Code clears the chip.
 
+To snooze a finished thread from its card, press the small alarm clock beside Reply and pick For 1
+hour, Until tomorrow (09:00) or Until I wake it. The card hides until the thread wakes. "Until I
+wake it" has no end, so wake that thread in T3 Code. The button needs the pet to be paired with T3
+Code and connected.
+
 To dismiss the front card, press its x or swipe it to the left by about 96 px. A shorter drag
 springs back. Dismissing hides the card here and keeps it hidden. It does not settle the thread in
 T3 Code.

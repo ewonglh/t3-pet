@@ -60,4 +60,5 @@ The menu is a different model, and simpler: opening it is a click on the overlay
 
 - Rebinding, conflict detection and the Settings > Keyboard pane: #17. The defaults and the lookup they will edit are already in `src/shared/keymap.js`.
 - Settling the thread in T3 Code from the keyboard. The settle key dismisses the card locally, like the x; only a swipe to the right settles (#252).
+- Opening the snooze menu from the keyboard. Once its button has opened it, Up, Down, Enter and Esc work as in the right-click menu (#253).
 - The gaze code (`src/renderer/pet.js`, `src/shared/gaze.js`) is untouched by the card keys. The pill's layout changed in #61 (the arrows moved out to chips on the deck's edge), but its buttons and their hit areas did not.

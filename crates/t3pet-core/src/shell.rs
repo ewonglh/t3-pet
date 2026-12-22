@@ -359,6 +359,18 @@ pub fn menu_items(following: bool, gravity: bool, unread: u32) -> Vec<MenuRow> {
     rows
 }
 
+/// The snooze menu a finished card opens (#253): T3 Code's hour and Tomorrow presets, and the
+/// snooze with no end.
+pub fn snooze_items() -> Vec<MenuRow> {
+    let mut tomorrow = MenuRow::item("snooze-tomorrow", "Until tomorrow", "sun");
+    tomorrow.hint = Some("09:00".to_owned());
+    vec![
+        MenuRow::item("snooze-hour", "For 1 hour", "clock"),
+        tomorrow,
+        MenuRow::item("snooze-forever", "Until I wake it", "moon"),
+    ]
+}
+
 /// A pet in the Switch pet submenu: Pip is the `None` key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PetChoice {
