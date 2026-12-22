@@ -519,7 +519,7 @@ fn run_windowed(mode: preview::Mode) {
     // names: a preview can neither block nor wake the owner's real pet, and the real pet cannot
     // block a preview.
     let pet_it = overlay.clone();
-    let guard = SingleInstance::acquire_with(&mode.instance_names(), move || {
+    let guard = SingleInstance::acquire_with(&mode.instance_names(), &data_dir, move || {
         pet_it.update(|pet, _| pet.petit());
     });
     if guard.is_none() {

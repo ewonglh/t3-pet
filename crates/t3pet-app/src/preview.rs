@@ -15,13 +15,18 @@
 //! ```text
 //! T3PET_PREVIEW_ROOT   <temp>\t3pet-native-preview-…   (absolute, prepared before launch)
 //! <root>/preview-profile.json  {"version":1,"purpose":"t3-pet-native-preview"}
-//! HOME, USERPROFILE    <root>/home
-//! APPDATA              <root>/appdata
-//! LOCALAPPDATA         <root>/localappdata
+//! HOME                 <root>/home                 (every platform)
+//! USERPROFILE          <root>/home                 (Windows launcher; must equal HOME)
+//! APPDATA              <root>/appdata              (Windows; preview data is appdata\t3-pet)
+//! LOCALAPPDATA         <root>/localappdata         (Windows)
 //! T3PET_PETDEX_DIR     <root>/pets
 //! T3_STATE_DB          <root>/home/.t3/userdata/statev2.sqlite
 //! T3_ENVIRONMENT_ID_FILE  <root>/home/.t3/userdata/environment-id
 //! ```
+//!
+//! On macOS and Linux the launcher sets no Windows variables: only `HOME` is required, and the
+//! preview data folder is derived from it (`Library/Application Support/t3-pet` on macOS,
+//! `.config/t3-pet` on Linux), never from an unvalidated `XDG_CONFIG_HOME`.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -75,6 +80,27 @@ impl Refusal {
     fn new(reason: impl Into<String>) -> Self {
         Self {
             reason: reason.into(),
+        }
+    }
+}
+
+/// The platform whose preview path policy applies. [`detect`] picks the OS this process runs
+/// on; tests pass a platform explicitly so both policies are exercised on any host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Platform {
+    Windows,
+    MacOs,
+    Linux,
+}
+
+impl Platform {
+    fn current() -> Self {
+        if cfg!(windows) {
+            Self::Windows
+        } else if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else {
+            Self::Linux
         }
     }
 }
@@ -156,7 +182,11 @@ pub struct Profile {
     /// The remaining launcher paths, checked and kept whole so the accepted set can be printed
     /// or asserted on. Not every one is read by every path in the app.
     pub home: PathBuf,
+    /// `APPDATA` on Windows. On macOS and Linux there is no `APPDATA`: this is the validated
+    /// folder under `home` whose `t3-pet` subfolder holds preview data.
     pub appdata: PathBuf,
+    /// `LOCALAPPDATA` on Windows; mirrors `appdata` on macOS and Linux, which have no separate
+    /// local folder.
     pub local_appdata: PathBuf,
     pub pets: PathBuf,
     pub state_db: PathBuf,
@@ -266,8 +296,8 @@ impl Mode {
         }
     }
 
-    /// Settings, cards and the petdex cache. Preview stays under its own root even if a variable
-    /// were changed after validation.
+    /// Settings, cards and the petdex cache: `t3-pet` inside the validated `appdata` folder.
+    /// Preview stays under its own root even if a variable were changed after validation.
     pub fn data_dir(&self) -> PathBuf {
         match self {
             Mode::Production => crate::data_dir(),
@@ -297,6 +327,12 @@ impl From<Detection> for Mode {
 /// Validates the preview profile, or says it is a production run. Fails closed: any doubt about a
 /// path is a refusal, and nothing outside the root is read on the way to one.
 pub fn detect(facts: &Facts, fs: &dyn Fs) -> Result<Detection, Refusal> {
+    detect_for(facts, fs, Platform::current())
+}
+
+/// [`detect`] with the platform's path policy chosen explicitly, so the Windows and the
+/// macOS/Linux policies are both testable on any host.
+fn detect_for(facts: &Facts, fs: &dyn Fs, platform: Platform) -> Result<Detection, Refusal> {
     let Some(root) = facts.vars.root.as_deref() else {
         return Ok(Detection::Production);
     };
@@ -321,12 +357,29 @@ pub fn detect(facts: &Facts, fs: &dyn Fs) -> Result<Detection, Refusal> {
 
     // Every path the app will use: present, absolute, plain and lexically inside the root.
     let home = required(&facts.vars.home, "HOME", &root_parts)?;
-    let user_profile = required(&facts.vars.user_profile, "USERPROFILE", &root_parts)?;
-    if clean_parts(&home) != clean_parts(&user_profile) {
-        return Err(Refusal::new("HOME and USERPROFILE are not the same folder"));
-    }
-    let appdata = required(&facts.vars.appdata, "APPDATA", &root_parts)?;
-    let local_appdata = required(&facts.vars.local_appdata, "LOCALAPPDATA", &root_parts)?;
+    let (appdata, local_appdata) = match platform {
+        Platform::Windows => {
+            let user_profile = required(&facts.vars.user_profile, "USERPROFILE", &root_parts)?;
+            if clean_parts(&home) != clean_parts(&user_profile) {
+                return Err(Refusal::new("HOME and USERPROFILE are not the same folder"));
+            }
+            let appdata = required(&facts.vars.appdata, "APPDATA", &root_parts)?;
+            let local_appdata = required(&facts.vars.local_appdata, "LOCALAPPDATA", &root_parts)?;
+            (appdata, local_appdata)
+        }
+        // macOS and Linux launchers set no USERPROFILE, APPDATA or LOCALAPPDATA: the data
+        // folder comes from the validated HOME, never from an unvalidated XDG_CONFIG_HOME.
+        Platform::MacOs => {
+            let data_parent = home.join("Library").join("Application Support");
+            inside(&data_parent, &root_parts, "the preview data folder")?;
+            (data_parent.clone(), data_parent)
+        }
+        Platform::Linux => {
+            let data_parent = home.join(".config");
+            inside(&data_parent, &root_parts, "the preview data folder")?;
+            (data_parent.clone(), data_parent)
+        }
+    };
     let pets = required(&facts.vars.petdex_dir, "T3PET_PETDEX_DIR", &root_parts)?;
     let state_db = required(&facts.vars.state_db, "T3_STATE_DB", &root_parts)?;
     let environment_id_file = required(
@@ -365,8 +418,18 @@ pub fn detect(facts: &Facts, fs: &dyn Fs) -> Result<Detection, Refusal> {
         Ok(resolved)
     };
     real(&home, "HOME")?;
-    real(&appdata, "APPDATA")?;
-    real(&local_appdata, "LOCALAPPDATA")?;
+    match platform {
+        Platform::Windows => {
+            real(&appdata, "APPDATA")?;
+            real(&local_appdata, "LOCALAPPDATA")?;
+        }
+        // The preview data folder is created when the app starts, so it may not exist yet.
+        // Resolve its nearest existing folder so a symlink or junction on the way out is
+        // refused before anything is created outside the root.
+        Platform::MacOs | Platform::Linux => {
+            real_ancestor(fs, &appdata, &root_real, "the preview data folder")?;
+        }
+    }
     real(&pets, "T3PET_PETDEX_DIR")?;
     real(&state_db, "T3_STATE_DB")?;
     let environment_id_file = real(&environment_id_file, "T3_ENVIRONMENT_ID_FILE")?;
@@ -439,6 +502,26 @@ fn inside(path: &Path, root_parts: &[String], name: &str) -> Result<(), Refusal>
         return Err(Refusal::new(format!("{name} is outside the preview root")));
     }
     Ok(())
+}
+
+/// Resolves the nearest folder on the way to `path` that exists and requires its real form to
+/// stay inside the root, for a folder the app will create later.
+fn real_ancestor(
+    fs: &dyn Fs,
+    path: &Path,
+    root_real: &[String],
+    name: &str,
+) -> Result<(), Refusal> {
+    let mut candidate = Some(path);
+    while let Some(current) = candidate {
+        if let Some(resolved) = fs.canonical(current) {
+            let resolved = plain(&resolved);
+            inside(&resolved, root_real, name)?;
+            return Ok(());
+        }
+        candidate = current.parent();
+    }
+    Err(Refusal::new(format!("{name} does not exist")))
 }
 
 /// Lower-cased path components, refusing anything with `..` in it rather than normalising it
@@ -673,6 +756,42 @@ mod tests {
         }
     }
 
+    fn expect_preview_for(facts: &Facts, fs: &MapFs, platform: Platform) -> Profile {
+        match detect_for(facts, fs, platform) {
+            Ok(Detection::Preview(profile)) => *profile,
+            Ok(Detection::Production) => panic!("a preview root was set"),
+            Err(refusal) => panic!("refused a prepared profile: {}", refusal.reason),
+        }
+    }
+
+    fn expect_refusal_for(facts: &Facts, fs: &MapFs, platform: Platform) -> String {
+        match detect_for(facts, fs, platform) {
+            Err(refusal) => refusal.reason,
+            Ok(_) => panic!("a bad profile was accepted"),
+        }
+    }
+
+    /// A prepared profile for a macOS or Linux launcher: HOME and the shared paths only, with
+    /// no Windows variables at all.
+    fn unix_facts(root: &str) -> Facts {
+        let root = Path::new(root);
+        let home = root.join("home");
+        Facts {
+            vars: Vars {
+                root: Some(root.to_path_buf()),
+                home: Some(home.clone()),
+                user_profile: None,
+                appdata: None,
+                local_appdata: None,
+                petdex_dir: Some(root.join("pets")),
+                state_db: Some(home.join(".t3").join("userdata").join("statev2.sqlite")),
+                environment_id_file: Some(home.join(".t3").join("userdata").join("environment-id")),
+            },
+            effective_home: Some(home.clone()),
+            effective_pet_roots: vec![root.join("pets"), home.join(".codex").join("pets")],
+        }
+    }
+
     #[test]
     fn a_prepared_profile_is_accepted() {
         let profile = expect_preview(&facts_at(ROOT), &MapFs::prepared(ROOT));
@@ -817,6 +936,112 @@ mod tests {
         let mut facts = facts_at(ROOT);
         facts.vars.user_profile = Some(PathBuf::from(format!(r"{ROOT}\appdata")));
         assert!(expect_refusal(&facts, &MapFs::prepared(ROOT)).contains("same folder"));
+    }
+
+    #[test]
+    fn windows_policy_keeps_appdata_and_requires_the_windows_variables() {
+        let fs = MapFs::prepared(ROOT);
+        let mode: Mode = detect_for(&facts_at(ROOT), &fs, Platform::Windows)
+            .expect("a prepared Windows profile")
+            .into();
+        assert_eq!(
+            mode.data_dir(),
+            PathBuf::from(ROOT).join("appdata").join("t3-pet")
+        );
+        assert!(mode.data_dir().starts_with(ROOT));
+
+        let clears: [fn(&mut Vars); 3] = [
+            |vars: &mut Vars| vars.user_profile = None,
+            |vars: &mut Vars| vars.appdata = None,
+            |vars: &mut Vars| vars.local_appdata = None,
+        ];
+        for clear in clears {
+            let mut bad = facts_at(ROOT);
+            clear(&mut bad.vars);
+            expect_refusal_for(&bad, &fs, Platform::Windows);
+        }
+
+        let escapes: [fn(&mut Vars); 3] = [
+            |vars: &mut Vars| vars.user_profile = Some(PathBuf::from(r"C:\Users\owner")),
+            |vars: &mut Vars| vars.appdata = Some(PathBuf::from(r"C:\Users\owner\AppData\Roaming")),
+            |vars: &mut Vars| {
+                vars.local_appdata = Some(PathBuf::from(r"C:\Users\owner\AppData\Local"))
+            },
+        ];
+        for escape in escapes {
+            let mut bad = facts_at(ROOT);
+            escape(&mut bad.vars);
+            assert!(expect_refusal_for(&bad, &fs, Platform::Windows).contains("outside"));
+        }
+    }
+
+    #[test]
+    fn non_windows_policy_needs_only_home_and_builds_data_under_it() {
+        let cases = [
+            (
+                Platform::MacOs,
+                PathBuf::from("Library").join("Application Support"),
+            ),
+            (Platform::Linux, PathBuf::from(".config")),
+        ];
+        for (platform, data_leaf) in cases {
+            let fs = MapFs::prepared(ROOT);
+            let mode: Mode = detect_for(&unix_facts(ROOT), &fs, platform)
+                .unwrap_or_else(|refusal| panic!("refused a prepared profile: {}", refusal.reason))
+                .into();
+            let expected = PathBuf::from(ROOT)
+                .join("home")
+                .join(&data_leaf)
+                .join("t3-pet");
+            assert_eq!(mode.data_dir(), expected, "{platform:?}");
+            assert!(mode.data_dir().starts_with(ROOT), "{platform:?}");
+
+            // Windows variables outside the root are ignored where they are never read.
+            let mut with_windows_vars = unix_facts(ROOT);
+            with_windows_vars.vars.user_profile = Some(PathBuf::from(r"C:\Users\owner"));
+            with_windows_vars.vars.appdata = Some(PathBuf::from(r"C:\Users\owner\AppData\Roaming"));
+            with_windows_vars.vars.local_appdata =
+                Some(PathBuf::from(r"C:\Users\owner\AppData\Local"));
+            expect_preview_for(&with_windows_vars, &fs, platform);
+        }
+    }
+
+    #[test]
+    fn non_windows_policy_refuses_home_or_data_folder_outside_the_root() {
+        let cases = [
+            (
+                Platform::MacOs,
+                PathBuf::from("Library").join("Application Support"),
+            ),
+            (Platform::Linux, PathBuf::from(".config")),
+        ];
+        for (platform, data_leaf) in cases {
+            let mut outside = unix_facts(ROOT);
+            outside.vars.home = Some(PathBuf::from(r"C:\Users\owner"));
+            assert!(
+                expect_refusal_for(&outside, &MapFs::prepared(ROOT), platform).contains("outside")
+            );
+
+            let mut missing = unix_facts(ROOT);
+            missing.vars.home = None;
+            assert!(
+                expect_refusal_for(&missing, &MapFs::prepared(ROOT), platform).contains("HOME")
+            );
+
+            // HOME itself resolving elsewhere, as a symlink or junction would.
+            let mut fs = MapFs::prepared(ROOT);
+            fs.resolving(&format!(r"{ROOT}\home"), r"C:\Users\owner");
+            assert!(expect_refusal_for(&unix_facts(ROOT), &fs, platform).contains("outside"));
+
+            // A symlinked folder on the way to the data folder the app will create.
+            let data_parent = PathBuf::from(ROOT).join("home").join(&data_leaf);
+            let mut fs = MapFs::prepared(ROOT);
+            fs.resolving(
+                data_parent.to_str().expect("a plain path"),
+                r"C:\Users\owner\config",
+            );
+            assert!(expect_refusal_for(&unix_facts(ROOT), &fs, platform).contains("outside"));
+        }
     }
 
     #[test]
