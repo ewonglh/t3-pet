@@ -217,6 +217,17 @@ impl FallbackStatusSource {
         live.settle(thread_id, expected_latest_run_id)
     }
 
+    /// Snoozes a thread on the live socket (`thread.snooze`) until `snoozed_until`, an ISO
+    /// timestamp. Refused like Stop when the socket is not live.
+    pub fn snooze(&self, thread_id: &str, snoozed_until: &str) -> Result<(), LiveError> {
+        let live = self
+            .live
+            .as_ref()
+            .filter(|live| live.is_ready())
+            .ok_or_else(LiveError::not_connected)?;
+        live.snooze(thread_id, snoozed_until)
+    }
+
     /// Sends a message over the live socket (Reply, Queue or Steer), with the same refusal.
     pub fn dispatch(
         &self,
@@ -444,7 +455,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unpaired_fallback_refuses_a_settle_exactly_like_a_stop() {
+    fn an_unpaired_fallback_refuses_a_settle_and_a_snooze_exactly_like_a_stop() {
         let absent = std::env::temp_dir().join("t3pet-fallback-absent.sqlite");
         let source = FallbackStatusSource::new(SqliteStatusPoller::start(absent, 60), None);
         let stop_refusal = source
@@ -457,5 +468,9 @@ mod tests {
                 .expect_err("no live socket, so no settle");
             assert_eq!(settle_refusal, stop_refusal, "the refusal matches stop");
         }
+        let snooze_refusal = source
+            .snooze("th-1", t3pet_core::INDEFINITE_SNOOZE_UNTIL)
+            .expect_err("no live socket, so no snooze");
+        assert_eq!(snooze_refusal, stop_refusal, "the refusal matches stop");
     }
 }

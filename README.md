@@ -43,7 +43,7 @@ windows and watches your agent threads.
   card here and leaves the thread alone in T3 Code.
 - **No setup needed.** t3-pet reads T3 Code's local database (read only) for cards and status.
 - **Pair it with T3 Code** and you can also stop a running thread, reply to or queue a message for
-  one, and settle a finished one by swiping its card right.
+  one, settle a finished one by swiping its card right, or snooze it from its card.
 
 More (keys, gravity, display following, pairing, Settings): [docs/usage.md](docs/usage.md).
 

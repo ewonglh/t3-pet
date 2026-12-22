@@ -49,6 +49,11 @@ pub enum BackendIn {
         thread_id: String,
         run_id: String,
     },
+    /// Snooze a thread (`thread.snooze`) until an ISO time.
+    Snooze {
+        thread_id: String,
+        until: String,
+    },
     /// Send a follow-up (`message.dispatch`): a Reply, a Queue or a Steer.
     Dispatch {
         thread_id: String,
@@ -152,6 +157,17 @@ pub fn spawn_backend(
                                 error.message,
                             )
                             .for_run(Some(run_id));
+                            let pet = overlay.clone();
+                            pet.update(move |pet, _| pet.on_status(StatusEvent::Command(outcome)));
+                        }
+                    }
+                    Ok(BackendIn::Snooze { thread_id, until }) => {
+                        if let Err(error) = service.snooze(&thread_id, &until) {
+                            let outcome = CommandOutcome::refused(
+                                CommandKind::Snooze,
+                                thread_id,
+                                error.message,
+                            );
                             let pet = overlay.clone();
                             pet.update(move |pet, _| pet.on_status(StatusEvent::Command(outcome)));
                         }

@@ -40,6 +40,7 @@ pub enum CommandKind {
     Stop,
     Send,
     Settle,
+    Snooze,
 }
 
 /// The outcome of one live command, reported once the socket answered, refused, or timed out.

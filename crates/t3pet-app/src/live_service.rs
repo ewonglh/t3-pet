@@ -120,6 +120,17 @@ impl LiveService {
         }
     }
 
+    /// Snoozes a thread (`thread.snooze`) until an ISO time, with the same refusal.
+    pub fn snooze(&self, thread_id: &str, until: &str) -> Result<(), LiveError> {
+        match &self.simulation {
+            Some(simulation) => {
+                simulation.answer(CommandKind::Snooze, thread_id, None);
+                Ok(())
+            }
+            None => self.source.snooze(thread_id, until),
+        }
+    }
+
     /// Sends a follow-up (`message.dispatch`), with the same refusal.
     pub fn dispatch(
         &self,
@@ -337,6 +348,11 @@ mod tests {
         // never constructs a socket without a token, so this checks the refusal path only.
         assert!(service.interrupt("thread", "run").is_err());
         assert!(service.settle("thread", Some("run")).is_err());
+        assert!(
+            service
+                .snooze("thread", t3pet_core::INDEFINITE_SNOOZE_UNTIL)
+                .is_err()
+        );
         assert_eq!(service.view().status, ConnectionStatus::NotPaired);
     }
 }

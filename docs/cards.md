@@ -40,6 +40,7 @@ Each T3 thread with a finished turn gets one card in the stack beyond the pill, 
 
 T3 Code lets you snooze a thread: it is put to sleep until a time you pick, or until you wake it by hand (T3 writes `9999-12-31T23:59:59.000Z`, "indefinite"). The pet follows the same rules as T3 Code's own client (`packages/client-runtime/src/state/threadSettled.ts`, ported in `src/shared/snooze.js`), on both status paths.
 
+- **Snoozing from a card (#253).** While the pet is paired and connected, the front finished card has a small alarm clock button beside Reply. It opens a menu with **For 1 hour**, **Until tomorrow** (09:00 on the next local day, T3 Code's default) and **Until I wake it**. The card hides at once. If T3 Code refuses, or does not answer, it comes back with the reason in red. The button is not there while the reply bar is open.
 - **Asleep: hidden, like a settled thread.** No card, not counted as unread, and never the live card even while it works in the background.
 - **A hand-raise wakes it early.** Any one of these ends the snooze before its timer:
   - a pending approval or other runtime request (`pendingRuntimeRequest.kind` other than `user_input`, which covers `auth_refresh` too);

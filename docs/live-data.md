@@ -134,6 +134,16 @@ to correlate the events it causes.
 
 A related `thread.unsettle` (`reason: "user"`, optional `restoreUnsettledAt`) exists too.
 
+**`thread.snooze`** (request/response, same envelope) — snooze a thread in T3 Code (#253):
+
+```js
+{ type: "thread.snooze", commandId, threadId, snoozedUntil }
+```
+
+`snoozedUntil` is an ISO timestamp. T3's own client sends `9999-12-31T23:59:59.000Z` for "until I
+wake it", and so does the pet. The pet sends it from a finished card's snooze menu. A related `thread.unsnooze` (`reason: "user"`) wakes it; the pet does
+not send that, because a snoozed thread has no card to wake it from.
+
 ### Run status values
 
 `OrchestrationV2RunStatus`:

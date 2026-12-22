@@ -9,7 +9,7 @@
 //! - [`source`]: the client, its transport trait, its commands and their backoff.
 //! - [`transport`]: the real blocking socket.
 //!
-//! Stop, a settle and a follow-up ride the same socket as `dispatchCommand` requests: [`source::LiveStatusSource`]
+//! Stop, a settle, a snooze and a follow-up ride the same socket as `dispatchCommand` requests: [`source::LiveStatusSource`]
 //! queues them, correlates the `Exit` by request id, and reports the answer as
 //! [`StatusEvent::Command`](crate::StatusEvent::Command).
 
@@ -26,10 +26,10 @@ pub use exchange::{
 };
 pub use frames::{
     CommandError, DISPATCH_COMMAND, DispatchMode, Frame, INTERRUPT_COMMAND, MESSAGE_DISPATCH,
-    PROTOCOL, RpcExit, SETTLE_COMMAND, SUBSCRIBE_SHELL, Ticket, ack_frame, dispatch_mode,
-    dispatch_request_frame, eof_frame, interrupt_command, interrupt_frame,
+    PROTOCOL, RpcExit, SETTLE_COMMAND, SNOOZE_COMMAND, SUBSCRIBE_SHELL, Ticket, ack_frame,
+    dispatch_mode, dispatch_request_frame, eof_frame, interrupt_command, interrupt_frame,
     message_dispatch_command, ping_frame, pong_frame, read_ticket, request_frame, settle_command,
-    subscribe_shell_input,
+    snooze_command, subscribe_shell_input,
 };
 pub use shell::{
     LiveThread, ShellItem, ShellModel, ShellSnapshot, ThreadShell, ThreadStatus, is_settled,

@@ -25,6 +25,8 @@ pub const DISPATCH_COMMAND: &str = "orchestration.dispatchCommand";
 pub const INTERRUPT_COMMAND: &str = "run.interrupt";
 /// The `dispatchCommand` command that settles a thread (#252).
 pub const SETTLE_COMMAND: &str = "thread.settle";
+/// The `dispatchCommand` command that snoozes a thread (#253).
+pub const SNOOZE_COMMAND: &str = "thread.snooze";
 /// The `dispatchCommand` command that sends a message.
 pub const MESSAGE_DISPATCH: &str = "message.dispatch";
 
@@ -450,6 +452,17 @@ pub fn settle_command(
     command
 }
 
+/// A `thread.snooze` command. `snoozed_until` is an ISO timestamp; "until I wake it" is
+/// [`t3pet_core::INDEFINITE_SNOOZE_UNTIL`]. `snoozedAt` is the server's to set.
+pub fn snooze_command(command_id: &str, thread_id: &str, snoozed_until: &str) -> Value {
+    json!({
+        "type": SNOOZE_COMMAND,
+        "commandId": command_id,
+        "threadId": thread_id,
+        "snoozedUntil": snoozed_until,
+    })
+}
+
 /// The `dispatchMode` object. `steer_active` without its target run is rejected rather than sent.
 pub fn dispatch_mode(
     mode: DispatchMode,
@@ -739,6 +752,19 @@ mod tests {
                 .get("settledAt")
                 .is_none(),
             "settledAt is the server's, never the client's"
+        );
+    }
+
+    #[test]
+    fn a_snooze_names_the_thread_and_when_it_ends_and_nothing_else() {
+        assert_eq!(
+            snooze_command("c1", "th-1", t3pet_core::INDEFINITE_SNOOZE_UNTIL),
+            json!({
+                "type": "thread.snooze",
+                "commandId": "c1",
+                "threadId": "th-1",
+                "snoozedUntil": "9999-12-31T23:59:59.000Z",
+            })
         );
     }
 

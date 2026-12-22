@@ -20,10 +20,10 @@ use t3pet_core::thread_link::build_thread_link;
 use t3pet_core::{Mode, PetSimulation, PetState, Point};
 use t3pet_platform::{
     MonitorInfo, TrayCommand, TrayState, foreground_rect, lend_foreground, open_protocol_app,
-    open_url,
+    open_url, tomorrow_at_nine,
 };
 use t3pet_status::{
-    CommandKind, CommandOutcome, FollowUp, SourceMode, StatusEvent, read_environment_id,
+    CommandKind, CommandOutcome, FollowUp, SourceMode, StatusEvent, format_iso, read_environment_id,
 };
 use t3pet_ui::overlay::{self, MenuState, OverlayEvent, OverlayViewState, ReplyMode};
 use t3pet_ui::settings::{SettingsSnapshot, update_event};
@@ -122,9 +122,9 @@ pub struct Pet {
     front: usize,
     /// The drag in progress on the front card.
     swipe: Option<CardSwipe>,
-    /// Cards swiped to settle whose answer has not arrived. They are hidden, not dismissed, so a
-    /// refusal (or a restart) brings them back.
-    settling: Vec<Settling>,
+    /// Settles and snoozes whose answer has not arrived. Their cards are hidden, not dismissed, so
+    /// a refusal (or a restart) brings them back.
+    waiting: Vec<Waiting>,
     over_pet: bool,
     over_shell: bool,
     leave_at: Option<u64>,
@@ -242,7 +242,7 @@ impl Pet {
             installed,
             front: 0,
             swipe: None,
-            settling: Vec::new(),
+            waiting: Vec::new(),
             over_pet: false,
             over_shell: false,
             leave_at: None,
@@ -351,7 +351,7 @@ impl Pet {
         }
         self.vs.sim.step(dt_ms.clamp(0.0, 50.0), now as f64);
         self.refresh_shell(now);
-        self.expire_settling(now);
+        self.expire_waiting(now);
         self.refresh_cards();
         self.apply_status(now);
         self.prepare();
@@ -371,12 +371,7 @@ impl Pet {
         if spinner_needs_frames(&self.vs) {
             next = next.min(SPIN_FRAME_MS);
         }
-        if let Some(due) = self
-            .settling
-            .iter()
-            .map(|s| s.since + SETTLE_GIVE_UP_MS)
-            .min()
-        {
+        if let Some(due) = self.waiting.iter().map(|w| w.since + GIVE_UP_MS).min() {
             next = next.min(due.saturating_sub(now).max(1));
         }
         // A shrink waiting out its delay must be woken for, or a deck that closes while the pet
@@ -471,10 +466,7 @@ impl Pet {
         {
             live.thought = None;
         }
-        self.vs.cards = self.cards.view();
-        self.vs
-            .cards
-            .retain(|card| !self.settling.iter().any(|s| s.run_id == card.id));
+        self.vs.cards = self.shown_cards();
         self.vs.unread = self.unread_count();
         let deck = self.vs.deck();
         let new: Vec<String> = deck.iter().map(|c| c.id().to_owned()).collect();
@@ -488,13 +480,25 @@ impl Pet {
         }
     }
 
-    /// Unread cards on the stack, without those waiting to be settled.
+    /// The stack without the cards waiting to be settled or snoozed. A settle is for one run; a
+    /// snooze is for the whole thread, so it hides every card of it.
+    fn shown_cards(&self) -> Vec<cards::CardView> {
+        let mut shown = self.cards.view();
+        shown.retain(|card| {
+            !self.waiting.iter().any(|w| match w.kind {
+                WaitKind::Settle => w.run_id == card.id,
+                WaitKind::Snooze => self
+                    .cards
+                    .get(&card.id)
+                    .is_some_and(|stored| stored.thread_id == w.thread_id),
+            })
+        });
+        shown
+    }
+
+    /// Unread cards on the stack, without those waiting to be settled or snoozed.
     fn unread_count(&self) -> usize {
-        self.cards
-            .view()
-            .iter()
-            .filter(|card| !card.read && !self.settling.iter().any(|s| s.run_id == card.id))
-            .count()
+        self.shown_cards().iter().filter(|card| !card.read).count()
     }
 
     /// Keeps the window on the box around what the pet draws this frame (#189), and moves it every
@@ -779,6 +783,18 @@ impl Pet {
         if change.thread_id.is_empty() {
             return;
         }
+        // T3 Code's own word on the thread outranks a snooze still waiting for its answer, so a late
+        // yes cannot hide a card that has since woken.
+        let waited = self.waiting.len();
+        if change.asleep || change.woke_at_ms().is_some() {
+            self.waiting
+                .retain(|w| w.kind != WaitKind::Snooze || w.thread_id != change.thread_id);
+        }
+        if self.waiting.len() != waited {
+            self.refresh_cards();
+            self.send_tray();
+            self.send_tick();
+        }
         if change.asleep {
             if self.cards.hide(&change.thread_id) {
                 self.refresh_cards();
@@ -827,7 +843,7 @@ impl Pet {
     /// A Stop or a send answered (or timed out). Success closes the bar and keeps the card; a
     /// refusal shows its reason in the bar, with the typed text still there.
     fn on_command(&mut self, outcome: CommandOutcome) {
-        if outcome.kind != CommandKind::Settle {
+        if !matches!(outcome.kind, CommandKind::Settle | CommandKind::Snooze) {
             self.vs.stop_busy = false;
             self.vs.reply.busy = false;
         }
@@ -838,12 +854,13 @@ impl Pet {
                 CommandKind::Stop => "Stop simulated",
                 CommandKind::Send => "Reply simulated",
                 CommandKind::Settle => "Settle simulated",
+                CommandKind::Snooze => "Snooze simulated",
             };
             self.preview_note = Some(format!("{label}: nothing left this app"));
             self.send_tray();
         }
-        if outcome.kind == CommandKind::Settle {
-            self.on_settled(outcome);
+        if matches!(outcome.kind, CommandKind::Settle | CommandKind::Snooze) {
+            self.on_answered(outcome);
             return;
         }
         if outcome.ok {
@@ -1172,7 +1189,8 @@ impl Pet {
         self.vs.sim.set_gravity(on, now as f64);
         self.vs.sim.set_paused(motion_paused(&self.settings));
         self.save_settings();
-        if self.vs.menu.open {
+        // The snooze menu has no gravity row to redraw.
+        if self.vs.menu.open && self.vs.menu.snooze.is_none() {
             let (rows, sub) = self.menu_rows();
             let selected = self.vs.menu.selected;
             self.vs.menu =
@@ -1291,43 +1309,93 @@ impl Pet {
         let Some(thread_id) = self.cards.get(run_id).map(|card| card.thread_id.clone()) else {
             return;
         };
-        self.settling.push(Settling {
-            run_id: run_id.to_owned(),
-            since: now_ms(),
-        });
+        self.wait_for(WaitKind::Settle, run_id, &thread_id);
         let _ = self.backend.send(BackendIn::Settle {
             thread_id,
             run_id: run_id.to_owned(),
+        });
+    }
+
+    /// Hides a card until T3 Code answers for it.
+    fn wait_for(&mut self, kind: WaitKind, run_id: &str, thread_id: &str) {
+        self.waiting.push(Waiting {
+            kind,
+            run_id: run_id.to_owned(),
+            thread_id: thread_id.to_owned(),
+            since: now_ms(),
         });
         self.refresh_cards();
         self.send_tray();
         self.send_tick();
     }
 
-    /// The answer to a settle: a yes dismisses the card, a refusal brings it back with the reason.
-    fn on_settled(&mut self, outcome: CommandOutcome) {
-        let Some(at) = self
-            .settling
-            .iter()
-            .position(|s| Some(&s.run_id) == outcome.run_id.as_ref())
-        else {
+    /// The snooze menu for a finished card (#253), only while its card is the front one.
+    fn open_snooze(&mut self, run_id: &str) {
+        let front = self.vs.deck().get(self.vs.front_index()).cloned();
+        if !self.can_command
+            || self.vs.reply.open
+            || front.is_none_or(|card| card.is_live() || card.id() != run_id)
+        {
+            return;
+        }
+        self.vs.card_error = None;
+        self.show_menu(MenuState::snooze_for(&self.vs, run_id));
+    }
+
+    /// Snooze a card's thread in T3 Code. The card hides at once; a card that left the stack while
+    /// the menu was open is left alone. `until` is `None` when the local time could not be read.
+    fn snooze_card(&mut self, run_id: &str, until: Option<String>) {
+        if !self.vs.cards.iter().any(|card| card.id == run_id) {
+            return;
+        }
+        let Some(thread_id) = self.cards.get(run_id).map(|card| card.thread_id.clone()) else {
             return;
         };
-        let run_id = self.settling.remove(at).run_id;
+        let Some(until) = until else {
+            self.command_failed(
+                WaitKind::Snooze,
+                run_id.to_owned(),
+                "could not read the local time",
+            );
+            self.send_tick();
+            return;
+        };
+        self.wait_for(WaitKind::Snooze, run_id, &thread_id);
+        let _ = self.backend.send(BackendIn::Snooze { thread_id, until });
+    }
+
+    /// The answer to a settle or a snooze. A yes dismisses the settled card, or takes the snoozed
+    /// thread's cards off until it wakes; a refusal brings the card back with the reason. A settle's
+    /// answer names its run, a snooze's only its thread.
+    fn on_answered(&mut self, outcome: CommandOutcome) {
+        let Some(at) = self.waiting.iter().position(|w| match w.kind {
+            WaitKind::Settle => {
+                outcome.kind == CommandKind::Settle && Some(&w.run_id) == outcome.run_id.as_ref()
+            }
+            WaitKind::Snooze => {
+                outcome.kind == CommandKind::Snooze && w.thread_id == outcome.thread_id
+            }
+        }) else {
+            return;
+        };
+        let answered = self.waiting.remove(at);
         if outcome.ok {
-            self.cards.dismiss(&run_id);
+            match answered.kind {
+                WaitKind::Settle => self.cards.dismiss(&answered.run_id),
+                WaitKind::Snooze => self.cards.hide(&answered.thread_id),
+            };
             self.refresh_cards();
         } else {
             let reason = outcome
                 .error
                 .unwrap_or_else(|| "T3 Code refused it".to_owned());
-            self.settle_failed(run_id, &reason);
+            self.command_failed(answered.kind, answered.run_id, &reason);
         }
         self.send_tray();
         self.send_tick();
     }
 
-    fn settle_failed(&mut self, run_id: String, reason: &str) {
+    fn command_failed(&mut self, kind: WaitKind, run_id: String, reason: &str) {
         self.refresh_cards();
         // Bring it forward, unless that would take a typed reply or a swipe off its card.
         if !self.vs.reply.open
@@ -1337,21 +1405,25 @@ impl Pet {
             self.front = front;
             self.vs.front = front;
         }
-        self.vs.settle_error = Some((run_id, format!("Not settled: {reason}")));
+        let what = match kind {
+            WaitKind::Settle => "Not settled",
+            WaitKind::Snooze => "Not snoozed",
+        };
+        self.vs.card_error = Some((run_id, format!("{what}: {reason}")));
     }
 
-    /// Pairing again or Retry replaces the socket and loses its answers, so a settle that hears
-    /// nothing gives its card back.
-    fn expire_settling(&mut self, now: u64) {
-        let (late, waiting) = std::mem::take(&mut self.settling)
+    /// Pairing again or Retry replaces the socket and loses its answers, so a command that
+    /// hears nothing gives its card back.
+    fn expire_waiting(&mut self, now: u64) {
+        let (late, waiting) = std::mem::take(&mut self.waiting)
             .into_iter()
-            .partition::<Vec<_>, _>(|s| now.saturating_sub(s.since) >= SETTLE_GIVE_UP_MS);
-        self.settling = waiting;
+            .partition::<Vec<_>, _>(|w| now.saturating_sub(w.since) >= GIVE_UP_MS);
+        self.waiting = waiting;
         if late.is_empty() {
             return;
         }
-        for settling in late {
-            self.settle_failed(settling.run_id, "no answer from T3 Code");
+        for gone in late {
+            self.command_failed(gone.kind, gone.run_id, "no answer");
         }
         self.send_tray();
     }
@@ -1517,7 +1589,11 @@ impl Pet {
 
     fn open_menu(&mut self, x: f32, y: f32) {
         let (rows, sub) = self.menu_rows();
-        self.vs.menu = MenuState::open_at(x, y, rows, sub);
+        self.show_menu(MenuState::open_at(x, y, rows, sub));
+    }
+
+    fn show_menu(&mut self, menu: MenuState) {
+        self.vs.menu = menu;
         let _ = self.keys.send(KeyMsg::Stack(false));
         self.keys_on = false;
         self.vs.keys_active = false;
@@ -1607,6 +1683,13 @@ impl Pet {
             "gravity" => self.set_gravity(!self.settings.gravity, now_ms()),
             "settings" => self.open_settings(),
             "quit" => self.quit(),
+            "snooze-hour" | "snooze-tomorrow" | "snooze-forever" => {
+                let Some(run_id) = self.vs.menu.snooze.take() else {
+                    return;
+                };
+                let until = snooze_until(&action.id, now_ms());
+                self.snooze_card(&run_id, until);
+            }
             id if id.starts_with("pet:") => self.choose_pet(action.pet_key.clone(), now_ms()),
             _ => {}
         }
@@ -1696,7 +1779,7 @@ impl Pet {
             }
             OverlayEvent::SwipeStart => {
                 self.vs.swipe_x = 0.0;
-                self.vs.settle_error = None;
+                self.vs.card_error = None;
                 self.swipe = self.vs.deck().get(self.front).map(|card| CardSwipe {
                     card: card.id().to_owned(),
                     track: cards::SwipeTracker::start(now),
@@ -1753,6 +1836,7 @@ impl Pet {
             }
             OverlayEvent::MenuClose => self.close_menu(),
             OverlayEvent::StopLive => self.stop_live(),
+            OverlayEvent::SnoozeOpen(id) => self.open_snooze(&id),
             OverlayEvent::ReplyOpen => self.open_reply(),
             OverlayEvent::ReplyClose => self.close_reply(),
             OverlayEvent::ReplySend(mode) => self.send_reply(mode),
@@ -1766,15 +1850,34 @@ struct CardSwipe {
     track: cards::SwipeTracker,
 }
 
-/// A card waiting for T3 Code's answer to its settle.
-struct Settling {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WaitKind {
+    Settle,
+    Snooze,
+}
+
+/// A card waiting for T3 Code's answer to its settle or snooze.
+struct Waiting {
+    kind: WaitKind,
     run_id: String,
+    thread_id: String,
     since: u64,
+}
+
+/// When a snooze menu row wakes the thread, as T3 Code's ISO time. `None` for another row, or when
+/// the system cannot say what tomorrow 09:00 is here.
+fn snooze_until(row: &str, now: u64) -> Option<String> {
+    match row {
+        "snooze-hour" => Some(format_iso(now + 60 * 60 * 1_000)),
+        "snooze-tomorrow" => tomorrow_at_nine(now).map(format_iso),
+        "snooze-forever" => Some(t3pet_core::INDEFINITE_SNOOZE_UNTIL.to_owned()),
+        _ => None,
+    }
 }
 
 /// How long to wait for that answer: longer than the live source's own 5 s request timeout, which
 /// normally answers first.
-const SETTLE_GIVE_UP_MS: u64 = 8_000;
+const GIVE_UP_MS: u64 = 8_000;
 
 fn head_line(state: PetState, title: &str) -> String {
     let label = if state == PetState::Waiting {
@@ -2302,8 +2405,8 @@ mod tests {
 
         pet.on_status(settle_answer("run-2", None));
         assert!(pet.cards.get("run-2").is_none());
-        assert!(pet.settling.is_empty());
-        assert!(pet.vs.settle_error.is_none());
+        assert!(pet.waiting.is_empty());
+        assert!(pet.vs.card_error.is_none());
     }
 
     #[test]
@@ -2315,7 +2418,7 @@ mod tests {
         assert_eq!(shown(&pet), ["run-2", "run-1"]);
         assert_eq!(pet.front, 0);
         assert_eq!(
-            pet.vs.settle_error,
+            pet.vs.card_error,
             Some((
                 "run-2".to_owned(),
                 "Not settled: T3 Code refused it".to_owned()
@@ -2350,11 +2453,11 @@ mod tests {
         }
         pet.on_status(newer);
         assert!(pet.cards.get("run-3").is_none(), "settled for good");
-        assert_eq!(pet.settling.len(), 1);
-        assert_eq!(pet.settling[0].run_id, "run-2");
+        assert_eq!(pet.waiting.len(), 1);
+        assert_eq!(pet.waiting[0].run_id, "run-2");
 
-        let since = pet.settling[0].since;
-        pet.expire_settling(since + SETTLE_GIVE_UP_MS);
+        let since = pet.waiting[0].since;
+        pet.expire_waiting(since + GIVE_UP_MS);
         assert_eq!(shown(&pet), ["run-1"], "neither card comes back");
     }
 
@@ -2362,13 +2465,183 @@ mod tests {
     fn a_settle_that_hears_nothing_gives_its_card_back() {
         let (mut pet, _rx) = pet_with_cards(true);
         swipe(&mut pet, 120.0);
-        let since = pet.settling[0].since;
-        pet.expire_settling(since + SETTLE_GIVE_UP_MS - 1);
+        let since = pet.waiting[0].since;
+        pet.expire_waiting(since + GIVE_UP_MS - 1);
         assert_eq!(shown(&pet), ["run-1"]);
-        assert!(pet.next_wake_ms(since) <= SETTLE_GIVE_UP_MS);
-        pet.expire_settling(since + SETTLE_GIVE_UP_MS);
+        assert!(pet.next_wake_ms(since) <= GIVE_UP_MS);
+        pet.expire_waiting(since + GIVE_UP_MS);
         assert_eq!(shown(&pet), ["run-2", "run-1"]);
-        assert!(pet.vs.settle_error.is_some());
+        assert!(pet.vs.card_error.is_some());
+    }
+
+    fn pick_snooze(pet: &mut Pet, run: &str, row: &str) {
+        pet.on_event(OverlayEvent::SnoozeOpen(run.to_owned()));
+        assert!(pet.vs.menu.open, "the snooze menu for {run}");
+        pet.on_event(OverlayEvent::MenuPick(MenuAction {
+            id: row.to_owned(),
+            pet_key: None,
+        }));
+    }
+
+    fn snoozes(rx: &std::sync::mpsc::Receiver<BackendIn>) -> Vec<(String, String)> {
+        rx.try_iter()
+            .filter_map(|message| match message {
+                BackendIn::Snooze { thread_id, until } => Some((thread_id, until)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn snooze_answer(thread: &str, error: Option<&str>) -> StatusEvent {
+        StatusEvent::Command(CommandOutcome {
+            kind: CommandKind::Snooze,
+            thread_id: thread.to_owned(),
+            run_id: None,
+            ok: error.is_none(),
+            error: error.map(str::to_owned),
+        })
+    }
+
+    fn snooze_change(thread: &str, woke_at: Option<&str>) -> StatusEvent {
+        StatusEvent::Snooze(t3pet_core::snooze::SnoozeChange {
+            thread_id: thread.to_owned(),
+            title: String::new(),
+            asleep: woke_at.is_none(),
+            woke_at: woke_at.map(str::to_owned),
+            seen: false,
+            last_visited_at: None,
+            run: woke_at.map(|_| {
+                cards::CompletedRun::new(
+                    "run-2",
+                    thread,
+                    "Card 2",
+                    cards::RunOutcome::Completed,
+                    2_000,
+                    "",
+                )
+            }),
+        })
+    }
+
+    #[test]
+    fn a_snooze_hides_the_card_and_a_yes_leaves_it_able_to_wake() {
+        let (mut pet, rx) = pet_with_cards(true);
+        pick_snooze(&mut pet, "run-2", "snooze-forever");
+        assert!(!pet.vs.menu.open);
+        assert_eq!(
+            snoozes(&rx),
+            [(
+                "thread-2".to_owned(),
+                t3pet_core::INDEFINITE_SNOOZE_UNTIL.to_owned()
+            )]
+        );
+        assert_eq!(shown(&pet), ["run-1"], "hidden while it waits");
+        assert_eq!(pet.vs.unread, 1);
+
+        pet.on_status(snooze_answer("thread-2", None));
+        assert!(pet.waiting.is_empty());
+        assert_eq!(shown(&pet), ["run-1"]);
+
+        // Off the stack, not dismissed: the thread brings its card back when it wakes.
+        pet.on_status(snooze_change("thread-2", Some("2026-12-22T10:00:00.000Z")));
+        assert_eq!(shown(&pet), ["run-2", "run-1"]);
+    }
+
+    #[test]
+    fn a_refused_or_unanswered_snooze_brings_the_card_back_with_the_reason() {
+        let (mut pet, _rx) = pet_with_cards(true);
+        pet.vs.stop_busy = true;
+        pick_snooze(&mut pet, "run-2", "snooze-hour");
+        pet.on_status(snooze_answer("thread-2", Some("T3 Code refused it")));
+        assert_eq!(shown(&pet), ["run-2", "run-1"]);
+        assert_eq!(
+            pet.vs.card_error,
+            Some((
+                "run-2".to_owned(),
+                "Not snoozed: T3 Code refused it".to_owned()
+            ))
+        );
+        assert!(!pet.vs.reply.open, "no message bar for a snooze");
+        assert!(pet.vs.stop_busy, "another card's Stop still waits");
+
+        pick_snooze(&mut pet, "run-2", "snooze-hour");
+        assert!(pet.vs.card_error.is_none(), "cleared by the next press");
+        let since = pet.waiting[0].since;
+        pet.expire_waiting(since + GIVE_UP_MS);
+        assert_eq!(shown(&pet), ["run-2", "run-1"]);
+        assert!(pet.vs.card_error.is_some());
+    }
+
+    #[test]
+    fn a_late_yes_does_not_hide_a_card_that_already_woke() {
+        let (mut pet, _rx) = pet_with_cards(true);
+        pick_snooze(&mut pet, "run-2", "snooze-hour");
+        pet.on_status(snooze_change("thread-2", None));
+        assert!(pet.waiting.is_empty(), "T3 Code said it is asleep");
+        assert_eq!(shown(&pet), ["run-1"]);
+        pet.on_status(snooze_change("thread-2", Some("2026-12-22T10:00:00.000Z")));
+        pet.on_status(snooze_answer("thread-2", None));
+        assert_eq!(shown(&pet), ["run-2", "run-1"]);
+    }
+
+    #[test]
+    fn a_waiting_snooze_hides_every_card_of_its_thread_and_ignores_a_settle_answer() {
+        let (mut pet, _rx) = pet_with_cards(true);
+        pick_snooze(&mut pet, "run-2", "snooze-hour");
+        pet.cards.add(&cards::CompletedRun::new(
+            "run-3",
+            "thread-2",
+            "Card 3",
+            cards::RunOutcome::Completed,
+            3_000,
+            "",
+        ));
+        pet.refresh_cards();
+        assert_eq!(shown(&pet), ["run-1"]);
+        assert_eq!(pet.unread_count(), 1);
+        pet.on_status(settle_answer("run-2", None));
+        assert_eq!(pet.waiting.len(), 1, "a settle's answer is not a snooze's");
+    }
+
+    #[test]
+    fn the_snooze_menu_needs_its_card_and_the_connection() {
+        let (mut pet, _rx) = pet_with_cards(false);
+        pet.on_event(OverlayEvent::SnoozeOpen("run-2".to_owned()));
+        assert!(!pet.vs.menu.open, "not connected");
+
+        let (mut pet, rx) = pet_with_cards(true);
+        pet.on_event(OverlayEvent::SnoozeOpen("run-1".to_owned()));
+        assert!(!pet.vs.menu.open, "not the front card");
+
+        pet.on_event(OverlayEvent::SnoozeOpen("run-2".to_owned()));
+        let rows = pet.vs.menu.rows.clone();
+        let saved = std::env::temp_dir().join(format!("t3pet-snooze-{}.json", std::process::id()));
+        pet.settings_path = saved.clone();
+        pet.set_gravity(false, now_ms());
+        let _ = std::fs::remove_file(saved);
+        assert_eq!(pet.vs.menu.rows, rows, "still the snooze menu");
+        pet.cards.dismiss("run-2");
+        pet.refresh_cards();
+        pet.menu_key("enter");
+        assert!(snoozes(&rx).is_empty(), "its card has gone");
+        assert_eq!(shown(&pet), ["run-1"]);
+    }
+
+    #[test]
+    fn each_snooze_row_has_its_own_time() {
+        let now = 1_795_600_800_000; // 2026-11-25T10:00:00Z
+        assert_eq!(
+            snooze_until("snooze-hour", now).as_deref(),
+            Some("2026-11-25T11:00:00.000Z")
+        );
+        let tomorrow = snooze_until("snooze-tomorrow", now).expect("a local time");
+        let at = t3pet_core::snooze::parse_iso_ms(&tomorrow).expect("an ISO time");
+        assert!(at > now && at <= now + 48 * 60 * 60 * 1_000, "{tomorrow}");
+        assert_eq!(snooze_until("quit", now), None);
+        for row in shell::snooze_items() {
+            let id = row.id.expect("an id");
+            assert!(snooze_until(&id, now).is_some(), "{id}");
+        }
     }
 
     #[test]

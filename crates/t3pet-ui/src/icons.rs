@@ -233,6 +233,26 @@ lucide!(
     r#"<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>"#,
     r#"<path d="M3 3v5h5"/>"#,
 );
+// The snooze menu's rows (#253).
+lucide!(
+    CLOCK,
+    "clock",
+    r#"<circle cx="12" cy="12" r="10"/>"#,
+    r#"<path d="M12 6v6l4 2"/>"#,
+);
+lucide!(
+    SUN,
+    "sun",
+    r#"<circle cx="12" cy="12" r="4"/>"#,
+    r#"<path d="M12 2v2M12 20v2M2 12h2M20 12h2"/>"#,
+    r#"<path d="m4.93 4.93 1.41 1.41M17.66 17.66l1.41 1.41"/>"#,
+    r#"<path d="m6.34 17.66-1.41 1.41M19.07 4.93l-1.41 1.41"/>"#,
+);
+lucide!(
+    MOON,
+    "moon",
+    r#"<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>"#,
+);
 // A woken card's chip (#111): the same alarm-clock shape `src/renderer/index.html` draws.
 lucide!(
     ALARM_CLOCK,
@@ -245,7 +265,7 @@ lucide!(
     r#"<path d="M17.64 18.67 20 21"/>"#,
 );
 
-/// The icon named by a menu row's `icon` field (`t3pet_core::shell::menu_items`).
+/// The icon named by a menu row's `icon` field (`t3pet_core::shell::menu_items`, `snooze_items`).
 pub fn for_menu(name: &str) -> Option<&'static Icon> {
     Some(match name {
         "external-link" => &EXTERNAL_LINK,
@@ -258,6 +278,9 @@ pub fn for_menu(name: &str) -> Option<&'static Icon> {
         "arrow-left-right" => &ARROW_LEFT_RIGHT,
         "settings" => &SETTINGS,
         "log-out" => &LOG_OUT,
+        "clock" => &CLOCK,
+        "sun" => &SUN,
+        "moon" => &MOON,
         _ => return None,
     })
 }
