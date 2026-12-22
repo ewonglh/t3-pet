@@ -2,7 +2,7 @@
 <html lang="en-GB">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'">
 <title>T3 Pet settings</title>
 <link rel="stylesheet" href="../../design/tokens.css">
 <link rel="stylesheet" href="settings.css">
@@ -331,6 +331,7 @@
     </main>
   </div>
 </div>
+<script src="../shared/no-drop.js"></script>
 <script src="../shared/keymap.js"></script>
 <script src="../shared/pet-filter.js"></script>
 <script src="../shared/petdex.js"></script>

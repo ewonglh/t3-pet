@@ -16,7 +16,7 @@ on:
   workflow_dispatch: {} # run by hand against a branch, to try the build without a tag
 
 permissions:
-  contents: write # create the draft release and upload the files
+  contents: read # only the draft-release job below may write
 
 env:
   # cargo-packager is not pinned anywhere else; the NSIS hook in crates/t3pet-app/Cargo.toml was
@@ -114,10 +114,24 @@ jobs:
             dist/*-setup.exe
             dist/latest.yml
             dist/t3pet-app-x86_64-pc-windows-msvc.zip
+          if-no-files-found: error
 
-      # Draft release on a tag. Nothing here publishes: the draft waits for a human.
+  # Draft release on a tag. Nothing here publishes: the draft waits for a human. It is a job of its
+  # own so that the build, which runs third-party tools, never holds a token that can write (#242).
+  draft-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the draft release and upload the files
+    steps:
+      - name: Download the built files
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: t3-pet-release
+          path: dist
       - name: Attach the files to a draft release
-        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
