@@ -27,8 +27,8 @@ Consequences for the milestone:
 - **#25 (stop a run, send a follow-up):** same WebSocket, same pairing. Both are `dispatchCommand`
   calls (`run.interrupt`, `message.dispatch`). Not built here; it depends on #23 being on.
 - **#54 (settled threads leave the card stack):** done as a **read-only** filter in `src/status/`.
-  Dismissing a card still does not settle the thread in T3 Code without the WebSocket connection;
-  that stays local until #23/#25 exist.
+  Dismissing a card stays local. Settling from the pet is a swipe to the right on a connected pet
+  (#252).
 
 ## The protocol
 
@@ -227,10 +227,11 @@ with no settled state as active. That keeps the SQLite path working across versi
 
 ### Is there a supported way to settle from the pet?
 
-Yes: `thread.settle` through `dispatchCommand` (above). But it needs the WebSocket connection and
-its bearer token (#23). Until that exists, **dismissing a card stays local** (the `cards.json`
-dismissed mark): it hides the card, it does not settle the thread in T3 Code. When #23/#25 land, the
-x can call `thread.settle` after marking the card dismissed.
+Yes: `thread.settle` through `dispatchCommand` (above), over the WebSocket connection and its bearer
+token (#23). Swiping a card to the right sends it with the card's run as `expectedLatestRunId`
+(#252). The card is hidden while the answer is on its way, dismissed on success, and brought back
+with the reason on a refusal, a timeout or a dropped connection. The x and a swipe to the left stay
+local (the `cards.json` dismissed mark).
 
 ## Risks
 

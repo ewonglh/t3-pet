@@ -34,7 +34,7 @@ Each T3 thread with a finished turn gets one card in the stack beyond the pill, 
 
 - A thread that is settled in T3 Code gets no card. T3 Code settles a thread when you have moved on from it, mostly by itself after some days of inactivity, and sometimes when you clear it. The pet reads that state from T3's data and skips those threads.
 - This is why the stack is recent work you have not cleared away, not a log of every finished run. Settling is T3 Code's own idea of "done and moved on", so a thread it settled on its own also drops out.
-- Dismissing a card (the x) hides the card and saves that in `cards.json`; it does **not** settle the thread in T3 Code. Settling from the pet needs a connection to T3 Code's server, which comes with the Live data milestone (see `docs/live-data.md`). Until then, to settle a thread properly, do it in T3 Code.
+- Dismissing a card (the x, or a swipe to the left) hides the card and saves that in `cards.json`; it does **not** settle the thread in T3 Code. When the pet is paired and connected, **swipe the card to the right to settle its thread** (#252, below). Without that connection, settle it in T3 Code.
 
 ## Snoozed threads (#111)
 
@@ -83,7 +83,11 @@ Provider and project names from the mockups are not shown yet, because the data 
 - Scrolling over the open stack or pill also steps through the cards: down for older, up for newer. One mouse-wheel notch is one card; trackpad scrolling adds up to a step and is paced so a fling does not race through the deck.
 - Clicking the front card opens its thread in T3 Code, brings T3 Code to the front, and marks the card read. (On Windows the overlay takes focus for a moment so T3 Code is allowed to come forward; see `lendForeground` in `src/main.js`.)
 - Known limit: T3 Code switches to the thread only once its window becomes the active window. A tiling window manager such as GlazeWM can stop that, so the click shows T3 Code but leaves it on the old thread. With the window manager turned off, every click opens the right thread. If you use one, let T3 Code take focus when another app asks (#55).
-- The x on the front card dismisses it. You can also **swipe the front card sideways**: past about 96px (or a quick flick) it dismisses like the x; a short drag springs back. The x stays for anyone who prefers a click. Dismissing is local: it hides the card and keeps it hidden after a restart, but it does not settle the thread in T3 Code (that needs the live connection, see `docs/live-data.md`).
+- The x on the front card dismisses it. You can also **swipe the front card sideways** past about 96px (or with a quick flick); a short drag springs back. The x stays for anyone who prefers a click. Dismissing is local: it hides the card and keeps it hidden after a restart, but it does not settle the thread in T3 Code.
+  - **Left** always dismisses, like the x.
+  - **Right settles the thread in T3 Code** while the pet is paired and connected (#252). A small check shows in the space the card leaves and turns solid once letting go will settle. The card hides at once and is dismissed for good when T3 Code accepts. If T3 Code refuses, or does not answer, the card comes back with the reason in red.
+  - Not connected, right dismisses like left, with no check.
+  - The settle names the run on the card, so T3 Code can refuse it if the thread has moved on since.
 - A new run arriving while the stack is open goes to the front, and an important update opens the stack with its card in front (see "When the pill and cards show").
 
 ## Unread count

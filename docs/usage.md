@@ -33,8 +33,13 @@ A thread you have snoozed in T3 Code gets no card, and isn't counted as unread. 
 card returns to the front with a small alarm clock and the word "Woke", and the stack opens.
 Opening the card, dismissing it or visiting the thread in T3 Code clears the chip.
 
-To dismiss the front card, press its x or swipe it sideways by about 96 px. A shorter drag springs
-back. Dismissing hides the card here and keeps it hidden. It does not settle the thread in T3 Code.
+To dismiss the front card, press its x or swipe it to the left by about 96 px. A shorter drag
+springs back. Dismissing hides the card here and keeps it hidden. It does not settle the thread in
+T3 Code.
+
+To settle the thread in T3 Code, swipe the card to the right. A small check shows while you hold the
+swipe and turns solid when letting go will settle. This needs the pet to be
+paired with T3 Code and connected; otherwise a swipe to the right only dismisses the card.
 
 ![Pip's nine rows](../assets/animations.png)
 

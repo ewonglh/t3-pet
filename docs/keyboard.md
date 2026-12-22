@@ -35,7 +35,7 @@ While the keys are live, the deck's edge chips (the arrows and n / total on the 
 | `prev` | Up | newer card to the front (stops at the newest) |
 | `next` | Down | older card to the front (stops at the oldest) |
 | `open` | Enter | open the front card's thread, like clicking it |
-| `settle` | Delete | dismiss the front card, like its x (local only until #54) |
+| `settle` | Delete | dismiss the front card, like its x (local only) |
 
 Up and Down **stop at the ends**; they do not wrap. The arrows and n / total already show when you are at an end (the arrow fades), and stopping matches the click and scroll behaviour, so the keys, the buttons and the wheel all end the same way.
 
@@ -59,5 +59,5 @@ The menu is a different model, and simpler: opening it is a click on the overlay
 ## Not done here
 
 - Rebinding, conflict detection and the Settings > Keyboard pane: #17. The defaults and the lookup they will edit are already in `src/shared/keymap.js`.
-- Settling the thread in T3 Code (not only hiding the card): #54. The settle key dismisses the card locally for now, like the x.
+- Settling the thread in T3 Code from the keyboard. The settle key dismisses the card locally, like the x; only a swipe to the right settles (#252).
 - The gaze code (`src/renderer/pet.js`, `src/shared/gaze.js`) is untouched by the card keys. The pill's layout changed in #61 (the arrows moved out to chips on the deck's edge), but its buttons and their hit areas did not.

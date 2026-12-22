@@ -136,6 +136,21 @@ impl Pet {
     }
 }
 
+/// True when a manifest path is absolute on any platform, not just this one. A pet folder must
+/// never point outside itself, and a manifest written on one OS is read on another, so
+/// `Path::is_absolute` alone is not enough: it misses `C:/x` on Unix and `/x` on Windows.
+fn is_absolute_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    let drive_prefixed = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'/' || bytes[2] == b'\\');
+    Path::new(path).is_absolute()
+        || path.starts_with('/')
+        || path.starts_with('\\')
+        || drive_prefixed
+}
+
 fn validate(manifest: &PetManifest) -> Result<(), PetError> {
     let invalid = |field: &'static str, reason: &str| PetError::Invalid {
         field,
@@ -153,14 +168,14 @@ fn validate(manifest: &PetManifest) -> Result<(), PetError> {
     if manifest.spritesheet_path.trim().is_empty() {
         return Err(invalid("spritesheetPath", "must not be empty"));
     }
-    if Path::new(&manifest.spritesheet_path).is_absolute() {
+    if is_absolute_path(&manifest.spritesheet_path) {
         return Err(invalid(
             "spritesheetPath",
             "must be relative to the pet folder",
         ));
     }
     if let Some(gaze) = &manifest.gaze_path
-        && Path::new(gaze).is_absolute()
+        && is_absolute_path(gaze)
     {
         return Err(invalid("gazePath", "must be relative to the pet folder"));
     }
@@ -317,6 +332,40 @@ mod tests {
         write_manifest(
             &dir,
             r#"{"id":"pip","displayName":"Pip","spritesheetPath":"C:/elsewhere/spritesheet.png"}"#,
+        );
+        assert!(matches!(
+            Pet::load(&dir).unwrap_err(),
+            PetError::Invalid {
+                field: "spritesheetPath",
+                ..
+            }
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_unix_absolute_spritesheet_path_is_rejected() {
+        let dir = temp_dir("absolute-unix");
+        write_manifest(
+            &dir,
+            r#"{"id":"pip","displayName":"Pip","spritesheetPath":"/etc/passwd"}"#,
+        );
+        assert!(matches!(
+            Pet::load(&dir).unwrap_err(),
+            PetError::Invalid {
+                field: "spritesheetPath",
+                ..
+            }
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_backslash_drive_spritesheet_path_is_rejected() {
+        let dir = temp_dir("absolute-backslash");
+        write_manifest(
+            &dir,
+            r#"{"id":"pip","displayName":"Pip","spritesheetPath":"C:\\x"}"#,
         );
         assert!(matches!(
             Pet::load(&dir).unwrap_err(),

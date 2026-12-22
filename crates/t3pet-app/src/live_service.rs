@@ -97,10 +97,26 @@ impl LiveService {
         match &self.simulation {
             // Only the thread id is echoed back; no run is touched and nothing is sent.
             Some(simulation) => {
-                simulation.answer(CommandKind::Stop, thread_id);
+                simulation.answer(CommandKind::Stop, thread_id, None);
                 Ok(())
             }
             None => self.source.interrupt(thread_id, run_id),
+        }
+    }
+
+    /// Settles a thread (`thread.settle`), with the same refusal. `expected_latest_run_id` is the
+    /// card's run, so T3 Code can refuse when the thread has moved on.
+    pub fn settle(
+        &self,
+        thread_id: &str,
+        expected_latest_run_id: Option<&str>,
+    ) -> Result<(), LiveError> {
+        match &self.simulation {
+            Some(simulation) => {
+                simulation.answer(CommandKind::Settle, thread_id, expected_latest_run_id);
+                Ok(())
+            }
+            None => self.source.settle(thread_id, expected_latest_run_id),
         }
     }
 
@@ -116,7 +132,7 @@ impl LiveService {
             // Nothing leaves this process: the text, its mode and the run id are not stored, sent
             // or logged. The card just needs the answer to clear its busy state.
             Some(simulation) => {
-                simulation.answer(CommandKind::Send, thread_id);
+                simulation.answer(CommandKind::Send, thread_id, None);
                 Ok(())
             }
             None => self
@@ -222,10 +238,11 @@ impl SimulatedCommands {
         }
     }
 
-    fn answer(&self, kind: CommandKind, thread_id: &str) {
+    fn answer(&self, kind: CommandKind, thread_id: &str, run_id: Option<&str>) {
         let outcome = CommandOutcome {
             kind,
             thread_id: thread_id.to_owned(),
+            run_id: run_id.map(str::to_owned),
             ok: true,
             error: None,
         };
@@ -319,6 +336,7 @@ mod tests {
         // A live command is refused by the source rather than answered by a fake. The source
         // never constructs a socket without a token, so this checks the refusal path only.
         assert!(service.interrupt("thread", "run").is_err());
+        assert!(service.settle("thread", Some("run")).is_err());
         assert_eq!(service.view().status, ConnectionStatus::NotPaired);
     }
 }

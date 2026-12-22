@@ -8,7 +8,8 @@
 //! ```
 //!
 //! `T3PET_SCENE` picks the scene and `T3PET_THEME` picks `dark` (default) or `light`. Overlay
-//! scenes: `idle`, `working`, `waiting`, `expanded-stack`, `live-stop`, `reply-bar`, `live-reply`,
+//! scenes: `idle`, `working`, `waiting`, `expanded-stack`, `swipe-settle`,
+//! `swipe-settle-armed`, `settle-refused`, `live-stop`, `reply-bar`, `live-reply`,
 //! `context-menu`. Settings scenes: `settings-general`, `settings-pets`, `settings-browse`
 //! (gallery), `settings-browse-list`, `settings-cards`, `settings-connection`, `settings-keyboard`,
 //! `settings-about`. `scripts/snap-scenes.ps1` renders every scene in both themes.
@@ -24,11 +25,14 @@
 // console window behind it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod appearance;
 mod backend;
+mod cipher;
 mod live_service;
 mod pet;
 mod preview;
 mod settings_window;
+mod tray;
 mod update;
 
 #[cfg(test)]
@@ -49,8 +53,7 @@ use t3pet_core::cards::{CAP, CardStore};
 use t3pet_core::pet_model::list_pets;
 use t3pet_core::settings::{self, ResolvedTheme};
 use t3pet_platform::{
-    DpapiCipher, SingleInstance, TrayHandle, clear_overlay_taskbar, cursor_pos, monitors,
-    set_app_user_model_id, system_uses_dark_theme, tray_icon_from_png,
+    SingleInstance, clear_overlay_taskbar, cursor_pos, monitors, set_app_user_model_id,
 };
 use t3pet_status::{HttpExchanger, LiveConfig, PairingStore, default_state_db, pair_with};
 use t3pet_ui::overlay::{self, OverlayEvent, OverlayViewState, compute_overlay_box};
@@ -255,6 +258,23 @@ fn windowed() {
     run_windowed(mode);
 }
 
+/// The Rune display handle naming a platform monitor: a `CGDirectDisplayID` on macOS, a RandR
+/// CRTC id on Linux X11, and an `HMONITOR` everywhere else.
+pub(crate) fn native_display_id(id: isize) -> NativeDisplayId {
+    #[cfg(target_os = "macos")]
+    {
+        NativeDisplayId::MacOS(id as u32)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        NativeDisplayId::X11Crtc(id as u32)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        NativeDisplayId::Windows(id)
+    }
+}
+
 fn run_windowed(mode: preview::Mode) {
     if let Some(profile) = mode.profile() {
         // One line naming the accepted profile, so a failed Windows check can be read off the
@@ -262,6 +282,7 @@ fn run_windowed(mode: preview::Mode) {
         eprintln!("t3-pet: preview profile accepted: {}", profile.describe());
     }
     set_app_user_model_id(mode.app_id());
+    appearance::start();
     rune::set_app_id(mode.app_id());
 
     let data_dir = mode.data_dir();
@@ -348,7 +369,7 @@ fn run_windowed(mode: preview::Mode) {
             // A test run's token wins and is never saved; do not read a stored pairing either.
             None
         } else {
-            PairingStore::in_dir(&data_dir, DpapiCipher, &base_url).load()
+            PairingStore::in_dir(&data_dir, crate::cipher::pairing_cipher(), &base_url).load()
         };
         LiveService::new(
             default_state_db(),
@@ -430,7 +451,7 @@ fn run_windowed(mode: preview::Mode) {
                     width: first_width,
                     height: first_height,
                 }),
-                display: DisplayTarget::Native(NativeDisplayId::Windows(monitor_id)),
+                display: DisplayTarget::Native(native_display_id(monitor_id)),
                 level: OverlayLevel::AboveOverlays,
                 input: OverlayInput::Regions,
                 // OnDemand lets the reply bar take the keys when it opens, and never merely on show.
@@ -468,7 +489,7 @@ fn run_windowed(mode: preview::Mode) {
     let init_backend = backend_tx.clone();
     let init_base_url = base_url.clone();
     let init_mode = mode.clone();
-    let system_dark = system_uses_dark_theme();
+    let system_dark = appearance::system_dark();
     // A preview never checks, downloads or installs, whatever the installed-path rule says: the
     // launcher copies the exe inside its own profile, and a path check alone would decide that
     // differently one day.
@@ -519,7 +540,7 @@ fn run_windowed(mode: preview::Mode) {
     // names: a preview can neither block nor wake the owner's real pet, and the real pet cannot
     // block a preview.
     let pet_it = overlay.clone();
-    let guard = SingleInstance::acquire_with(&mode.instance_names(), move || {
+    let guard = SingleInstance::acquire_with(&mode.instance_names(), &data_dir, move || {
         pet_it.update(|pet, _| pet.petit());
     });
     if guard.is_none() {
@@ -528,12 +549,11 @@ fn run_windowed(mode: preview::Mode) {
     }
 
     let (tray_tx, tray_rx) = mpsc::channel();
-    let tray = tray_icon_from_png(APP_ICON)
-        .and_then(|icon| TrayHandle::spawn(icon, initial_tray.clone(), tray_tx))
+    let tray = crate::tray::AppTray::spawn(APP_ICON, initial_tray.clone(), tray_tx)
         .map_err(|error| eprintln!("t3-pet: tray unavailable: {error}"))
         .ok();
 
-    let tray_relay = backend::spawn_tray_relay(tray_rx, backend_tx.clone());
+    backend::spawn_tray_relay(tray_rx, backend_tx.clone());
     let backend = backend::spawn_backend(
         overlay.clone(),
         tray,
@@ -579,7 +599,8 @@ fn run_windowed(mode: preview::Mode) {
     let _ = keys.join();
     let _ = cursor.join();
     let _ = backend.join();
-    let _ = tray_relay.join();
+    // The tray relay is not joined: it ends when Rune drops the tray callback, which on Linux may
+    // never happen, and waiting for it kept a quit pet running with the lock held.
     drop(guard);
     // A "Restart now" waits until the lock above is free, or the new copy would find this one
     // still running and exit as a second instance. A preview never restarts itself.
@@ -600,12 +621,36 @@ fn on_event(pet: &mut Pet, event: OverlayEvent) {
     pet.on_event(event);
 }
 
+/// Where settings and cards live: `%APPDATA%\t3-pet` on Windows.
+#[cfg(windows)]
 fn data_dir() -> PathBuf {
     let home = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))
         .unwrap_or_default();
     home.join("t3-pet")
+}
+
+/// Where settings and cards live: `~/Library/Application Support/t3-pet` on macOS.
+#[cfg(target_os = "macos")]
+fn data_dir() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    home.join("Library")
+        .join("Application Support")
+        .join("t3-pet")
+}
+
+/// Where settings and cards live: `$XDG_CONFIG_HOME/t3-pet`, or `~/.config/t3-pet`, elsewhere.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn data_dir() -> PathBuf {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .unwrap_or_default();
+    config.join("t3-pet")
 }
 
 /// The test container imports the pure helpers without starting a pet.
@@ -629,7 +674,10 @@ mod tests {
         assert_eq!(mode.settings_name(), "T3 Pet settings");
         let names = mode.instance_names();
         // Since #241 the names carry the user's SID, so only the prefix is fixed.
-        assert!(names.mutex.starts_with(r"Local\dev.t3.pet.single-instance"));
-        assert!(names.wake.starts_with(r"Local\dev.t3.pet.wake"));
+        // `Local\` is the Windows object namespace; the lock files elsewhere have no such part.
+        let namespace = if cfg!(windows) { r"Local\" } else { "" };
+        let prefix = format!("{namespace}dev.t3.pet.");
+        assert!(names.mutex.starts_with(&format!("{prefix}single-instance")));
+        assert!(names.wake.starts_with(&format!("{prefix}wake")));
     }
 }

@@ -1,3 +1,5 @@
+#![cfg(windows)]
+
 // The tray thread is the one part of the platform glue that cannot be checked by a pure test: it
 // owns a Win32 window and pumps its own messages, so this brings a real icon up, rebuilds it, and
 // checks the thread joins on drop. Needs a desktop, like the monitor test.

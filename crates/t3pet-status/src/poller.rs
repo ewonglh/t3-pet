@@ -49,6 +49,9 @@ pub struct CommandOutcome {
     pub kind: CommandKind,
     /// The thread the command was for, so the card that asked can clear its busy state.
     pub thread_id: String,
+    /// The run a settle was asked for. A thread can have two settles waiting, one per run, so the
+    /// thread alone does not say which card this answers. `None` for Stop and Send.
+    pub run_id: Option<String>,
     pub ok: bool,
     /// A short reason for the card when `ok` is false. Never the token or a message body.
     pub error: Option<String>,
@@ -63,9 +66,16 @@ impl CommandOutcome {
         Self {
             kind,
             thread_id: thread_id.into(),
+            run_id: None,
             ok: false,
             error: Some(error.into()),
         }
+    }
+
+    /// Names the run a settle was for.
+    pub fn for_run(mut self, run_id: Option<String>) -> Self {
+        self.run_id = run_id;
+        self
     }
 }
 

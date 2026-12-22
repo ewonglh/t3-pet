@@ -872,9 +872,12 @@ pub fn reply_bar_wanted(
     open && shown && can_command && followable(front)
 }
 
-/// A swipe's outcome from its final distance and velocity.
+/// A swipe's outcome from its direction, final distance and velocity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SwipeOutcome {
+    /// Settle the thread in T3 Code: a swipe to the right while the live socket can command (#252).
+    Settle,
+    /// Hide the card in the pet only.
     Dismiss,
     Snap,
 }
@@ -905,19 +908,67 @@ impl Default for Swipe {
     }
 }
 
-/// Past the distance, or a fast flick the same way it travelled and far enough, dismisses.
-pub fn swipe_outcome(swipe: &Swipe) -> SwipeOutcome {
+/// Past the distance, or a fast flick the same way it travelled and far enough, lets the card go:
+/// to the right it settles when `can_settle`, otherwise it is dismissed.
+pub fn swipe_outcome(swipe: &Swipe, can_settle: bool) -> SwipeOutcome {
     let x = swipe.x.abs();
-    if x >= swipe.distance {
-        return SwipeOutcome::Dismiss;
-    }
-    if x >= swipe.min_flick_travel
+    let far = x >= swipe.distance;
+    let flicked = x >= swipe.min_flick_travel
         && swipe.vx.abs() >= swipe.flick
-        && swipe.vx.signum() == swipe.x.signum()
-    {
-        return SwipeOutcome::Dismiss;
+        && swipe.vx.signum() == swipe.x.signum();
+    if !far && !flicked {
+        SwipeOutcome::Snap
+    } else if can_settle && swipe.x > 0.0 {
+        SwipeOutcome::Settle
+    } else {
+        SwipeOutcome::Dismiss
     }
-    SwipeOutcome::Snap
+}
+
+/// A pointer held still this long before the release was not a flick.
+const SWIPE_REST_MS: u64 = 80;
+
+/// Follows one drag's position and smoothed velocity. Times are in milliseconds.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SwipeTracker {
+    x: f32,
+    vx: f32,
+    at: u64,
+}
+
+impl SwipeTracker {
+    pub fn start(now: u64) -> Self {
+        Self {
+            at: now,
+            ..Self::default()
+        }
+    }
+
+    pub fn moved(&mut self, x: f32, now: u64) {
+        let dt = now.saturating_sub(self.at);
+        // Moves within one millisecond add up into the next one's distance.
+        if dt == 0 || x == self.x {
+            return;
+        }
+        let latest = (x - self.x) / dt as f32;
+        self.vx = self.vx * 0.4 + latest * 0.6;
+        self.x = x;
+        self.at = now;
+    }
+
+    /// The finished swipe, released at `x`.
+    pub fn released(mut self, x: f32, now: u64) -> Swipe {
+        if now.saturating_sub(self.at) > SWIPE_REST_MS {
+            self.vx = 0.0;
+        } else {
+            self.moved(x, now);
+        }
+        Swipe {
+            x,
+            vx: self.vx,
+            ..Swipe::default()
+        }
+    }
 }
 
 pub const WHEEL_LINE_PX: f32 = 40.0;
@@ -1538,13 +1589,58 @@ mod tests {
     }
 
     #[test]
-    fn swipe_distance_and_flick_decide_dismiss_or_snap() {
-        let swipe = |x: f32, vx: f32| {
-            swipe_outcome(&Swipe {
+    fn a_swipe_right_settles_only_while_the_socket_can_command() {
+        let swipe = |x: f32, vx: f32, can_settle: bool| {
+            let swipe = Swipe {
                 x,
                 vx,
                 ..Swipe::default()
-            })
+            };
+            swipe_outcome(&swipe, can_settle)
+        };
+        assert_eq!(swipe(96.0, 0.0, true), SwipeOutcome::Settle);
+        assert_eq!(swipe(60.0, 0.9, true), SwipeOutcome::Settle);
+        assert_eq!(swipe(95.0, 0.0, true), SwipeOutcome::Snap);
+        assert_eq!(swipe(60.0, -0.9, true), SwipeOutcome::Snap);
+        assert_eq!(swipe(-96.0, 0.0, true), SwipeOutcome::Dismiss);
+        assert_eq!(swipe(-60.0, -0.9, true), SwipeOutcome::Dismiss);
+        assert_eq!(swipe(96.0, 0.0, false), SwipeOutcome::Dismiss);
+        assert_eq!(swipe(60.0, 0.9, false), SwipeOutcome::Dismiss);
+    }
+
+    #[test]
+    fn a_tracked_swipe_flicks_when_thrown_and_not_after_a_rest() {
+        let mut thrown = SwipeTracker::start(1_000);
+        for step in 1..=4u64 {
+            thrown.moved(15.0 * step as f32, 1_000 + 16 * step);
+        }
+        let flick = thrown.released(60.0, 1_066);
+        assert!(flick.vx > SWIPE_FLICK_PX_PER_MS, "{flick:?}");
+        assert_eq!(swipe_outcome(&flick, true), SwipeOutcome::Settle);
+
+        let held = thrown.released(60.0, 1_300);
+        assert_eq!(held.vx, 0.0, "a pause ends the throw");
+        assert_eq!(swipe_outcome(&held, true), SwipeOutcome::Snap);
+
+        let mut slow = SwipeTracker::start(0);
+        for step in 1..=10u64 {
+            slow.moved(6.0 * step as f32, 30 * step);
+        }
+        assert_eq!(
+            swipe_outcome(&slow.released(60.0, 310), true),
+            SwipeOutcome::Snap
+        );
+    }
+
+    #[test]
+    fn swipe_distance_and_flick_decide_dismiss_or_snap() {
+        let swipe = |x: f32, vx: f32| {
+            let swipe = Swipe {
+                x,
+                vx,
+                ..Swipe::default()
+            };
+            swipe_outcome(&swipe, false)
         };
         assert_eq!(swipe(0.0, 0.0), SwipeOutcome::Snap);
         assert_eq!(swipe(40.0, 0.0), SwipeOutcome::Snap);
