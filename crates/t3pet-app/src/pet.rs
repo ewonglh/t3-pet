@@ -789,6 +789,7 @@ impl Pet {
                 CommandKind::Stop => "Stop simulated",
                 CommandKind::Send => "Reply simulated",
                 CommandKind::Settle => "Settle simulated",
+                CommandKind::Snooze => "Snooze simulated",
             };
             self.preview_note = Some(format!("{label}: nothing left this app"));
             self.send_tray();

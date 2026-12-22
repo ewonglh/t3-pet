@@ -28,7 +28,7 @@ use crate::queries::ActivityStatus;
 use super::frames::{
     CommandError, DispatchMode, Frame, PROTOCOL, RpcExit, SUBSCRIBE_SHELL, ack_frame,
     dispatch_request_frame, interrupt_command, message_dispatch_command, pong_frame, request_frame,
-    settle_command, subscribe_shell_input,
+    settle_command, snooze_command, subscribe_shell_input,
 };
 use super::shell::{ShellItem, ShellModel};
 
@@ -245,6 +245,10 @@ enum Command {
         thread_id: String,
         expected_latest_run_id: Option<String>,
     },
+    Snooze {
+        thread_id: String,
+        snoozed_until: String,
+    },
     Send {
         thread_id: String,
         text: String,
@@ -259,6 +263,7 @@ impl Command {
         match self {
             Self::Stop { thread_id, .. } => (CommandKind::Stop, thread_id),
             Self::Settle { thread_id, .. } => (CommandKind::Settle, thread_id),
+            Self::Snooze { thread_id, .. } => (CommandKind::Snooze, thread_id),
             Self::Send { thread_id, .. } => (CommandKind::Send, thread_id),
         }
     }
@@ -284,6 +289,14 @@ impl Command {
                     settle_command(&command_id, &thread_id, expected_latest_run_id.as_deref()),
                 ),
                 CommandKind::Settle,
+                thread_id,
+            )),
+            Self::Snooze {
+                thread_id,
+                snoozed_until,
+            } => Ok((
+                dispatch_request_frame(id, snooze_command(&command_id, &thread_id, &snoozed_until)),
+                CommandKind::Snooze,
                 thread_id,
             )),
             Self::Send {
@@ -457,6 +470,32 @@ impl LiveStatusSource {
             expected_latest_run_id: expected_latest_run_id
                 .filter(|run_id| !run_id.is_empty())
                 .map(str::to_owned),
+        })
+    }
+
+    /// Snoozes a thread (`thread.snooze`) until `snoozed_until`, an ISO timestamp, or
+    /// [`t3pet_core::INDEFINITE_SNOOZE_UNTIL`] for "until I wake it". Queued for the socket thread;
+    /// the answer arrives as [`StatusEvent::Command`]. Refused when the shell is not synchronised,
+    /// when there is no thread to snooze, or when the time is not a timestamp.
+    pub fn snooze(&self, thread_id: &str, snoozed_until: &str) -> Result<(), LiveError> {
+        if !self.is_ready() {
+            return Err(LiveError::not_connected());
+        }
+        if thread_id.is_empty() {
+            return Err(LiveError::new(
+                ErrorKind::Protocol,
+                "nothing to snooze on that thread",
+            ));
+        }
+        if t3pet_core::snooze::parse_iso_ms(snoozed_until).is_none() {
+            return Err(LiveError::new(
+                ErrorKind::Protocol,
+                "that is not a time to snooze until",
+            ));
+        }
+        self.send_command(Command::Snooze {
+            thread_id: thread_id.to_owned(),
+            snoozed_until: snoozed_until.to_owned(),
         })
     }
 
@@ -1362,6 +1401,10 @@ mod tests {
                 .expect_err("an unpaired source cannot settle a thread");
             assert_eq!(settle_refusal, stop_refusal, "the refusal matches stop");
         }
+        let snooze_refusal = source
+            .snooze("th-1", t3pet_core::INDEFINITE_SNOOZE_UNTIL)
+            .expect_err("an unpaired source cannot snooze a thread");
+        assert_eq!(snooze_refusal, stop_refusal, "the refusal matches stop");
         assert!(fake.sent().is_empty(), "nothing reached the transport");
         source.stop();
     }
@@ -1840,6 +1883,74 @@ mod tests {
             "{:?}",
             reported[0].error
         );
+        source.stop();
+    }
+
+    #[test]
+    fn a_snooze_is_sent_with_its_end_and_both_answers_are_reported_as_a_snooze() {
+        let fake = Arc::new(Fake::default());
+        let mut source = ready("a-token", &fake);
+        for (nth, until, ok) in [
+            (0, "2026-12-23T01:00:00.000Z", true),
+            (1, t3pet_core::INDEFINITE_SNOOZE_UNTIL, false),
+        ] {
+            source.snooze("th-1", until).expect("queued while live");
+            let snoozes = |sent: &[Frame]| -> Vec<(String, serde_json::Value)> {
+                sent.iter()
+                    .filter_map(|frame| match frame {
+                        Frame::Request {
+                            id, tag, payload, ..
+                        } if tag == DISPATCH_COMMAND
+                            && payload["type"] == json!("thread.snooze") =>
+                        {
+                            Some((id.clone(), payload.clone()))
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            };
+            let sent = fake.wait_for(|sent| snoozes(sent).len() > nth);
+            let (id, payload) = snoozes(&sent)[nth].clone();
+            assert_eq!(payload["threadId"], "th-1");
+            assert_eq!(payload["snoozedUntil"], until);
+            assert_eq!(
+                payload["commandId"].as_str().map(str::len),
+                Some(36),
+                "a UUID command id: {payload}"
+            );
+            assert_eq!(payload.as_object().map(|object| object.len()), Some(4));
+            let exit = if ok {
+                json!({ "_tag": "Success", "value": { "sequence": 4 } })
+            } else {
+                json!({ "_tag": "Failure", "cause": [{ "_tag": "ForbiddenError" }] })
+            };
+            fake.push_frame(json!({ "_tag": "Exit", "requestId": id, "exit": exit }));
+            let events = collect_until(&source, |events| !outcomes(events).is_empty());
+            let reported = outcomes(&events);
+            assert_eq!(reported.len(), 1, "one answer per command");
+            assert_eq!(reported[0].kind, CommandKind::Snooze);
+            assert_eq!(reported[0].thread_id, "th-1");
+            assert_eq!(reported[0].ok, ok);
+        }
+        source.stop();
+    }
+
+    #[test]
+    fn a_snooze_without_a_thread_or_a_real_time_is_refused_and_never_sent() {
+        let fake = Arc::new(Fake::default());
+        let mut source = ready("a-token", &fake);
+        for (thread, until) in [
+            ("", t3pet_core::INDEFINITE_SNOOZE_UNTIL),
+            ("th-1", ""),
+            ("th-1", "tomorrow"),
+        ] {
+            let refusal = source.snooze(thread, until).expect_err("refused");
+            assert_eq!(refusal.kind, ErrorKind::Protocol, "{thread:?} {until:?}");
+        }
+        assert!(!fake.sent().iter().any(|frame| matches!(
+            frame,
+            Frame::Request { tag, .. } if tag == DISPATCH_COMMAND
+        )));
         source.stop();
     }
 
