@@ -11,7 +11,7 @@ The previews are unsigned test builds. They do not update themselves.
 
 **macOS** (Apple silicon, macOS 11 or later): unzip the download, then unzip `t3pet-app-macos.zip` inside it, and open the app. macOS will refuse the first time, because the app is not notarised. Go to System Settings, Privacy & Security, and choose Open Anyway.
 
-**Linux** (x86_64, an X11 session or XWayland): use one of the three files.
+**Linux** (x86_64, Ubuntu 24.04, Debian 13 or newer, an X11 session or XWayland): use one of the three files.
 - `.deb`: `sudo apt install ./t3-pet_*.deb`, then run `t3pet-app`.
 - AppImage: `chmod +x t3-pet-*.AppImage`, then run it. Without FUSE, add `--appimage-extract-and-run`.
 - Tarball: extract it and run `./t3pet-app`.

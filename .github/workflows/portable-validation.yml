@@ -35,7 +35,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Not ubuntu-latest: a binary needs at least the glibc it was built with, so building on the
+        # newest Ubuntu made packages that could not start on Ubuntu 24.04 or Debian 13.
+        os: [ubuntu-24.04, macos-latest]
     env:
       # rust-toolchain.toml pins a Windows-only channel; the runners use stable here instead.
       RUSTUP_TOOLCHAIN: stable
@@ -84,6 +86,16 @@ jobs:
           dpkg-deb -c dist/t3-pet_*.deb | grep -q 'usr/bin/t3pet-app'
           dpkg-deb -c dist/t3-pet_*.deb | grep -q 'usr/share/applications/t3-pet.desktop'
           dpkg-deb -c dist/t3-pet_*.deb | grep -q 'apps/t3-pet.png'
+      - name: Install the Linux preview .deb on Debian 13
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" debian:trixie-slim sh -ec '
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends /dist/t3-pet_*.deb
+            ldd /usr/bin/t3pet-app > /tmp/ldd 2>&1 || true
+            cat /tmp/ldd
+            ! grep -q "not found" /tmp/ldd
+          '
       - name: Download appimagetool
         if: runner.os == 'Linux'
         run: |

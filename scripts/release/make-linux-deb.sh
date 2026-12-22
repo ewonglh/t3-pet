@@ -85,6 +85,13 @@ mkdir -p \
   "$stage_dir/usr/share/applications" \
   "$stage_dir/usr/share/doc/t3-pet"
 
+# The newest glibc the binary asks for: apt then refuses the package on an older system, instead of
+# installing an app that cannot start.
+glibc="$(grep -aoE 'GLIBC_2\.[0-9]+' "$binary" | sed 's/^GLIBC_//' | sort -Vu | tail -n 1 || true)"
+[ -n "$glibc" ] || fail "could not read the glibc version $binary needs"
+
+# winit opens the X11 libraries at run time, so ldd does not list them. The pet cannot draw without
+# Vulkan or EGL.
 cat > "$stage_dir/DEBIAN/control" <<CONTROL
 Package: t3-pet
 Version: ${version}
@@ -92,7 +99,8 @@ Architecture: ${deb_arch}
 Maintainer: ewonglh <alternativeley@gmail.com>
 Section: utils
 Priority: optional
-Depends: libc6, libgcc-s1, libxkbcommon0, libssl3 | libssl3t64, zlib1g, libzstd1
+Depends: libc6 (>= ${glibc}), libgcc-s1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxrandr2, libssl3 | libssl3t64, zlib1g, libzstd1, libvulkan1 | libegl1
+Recommends: mesa-vulkan-drivers | libgl1-mesa-dri
 Description: T3 Pet desktop overlay (X11 preview)
  Unsigned preview build of the T3 Pet overlay for X11 desktops; installs the binary, a desktop entry and hicolor icons.
 CONTROL
