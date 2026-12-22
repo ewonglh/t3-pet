@@ -150,7 +150,8 @@ pub fn spawn_backend(
                                 CommandKind::Settle,
                                 thread_id,
                                 error.message,
-                            );
+                            )
+                            .for_run(Some(run_id));
                             let pet = overlay.clone();
                             pet.update(move |pet, _| pet.on_status(StatusEvent::Command(outcome)));
                         }

@@ -97,7 +97,7 @@ impl LiveService {
         match &self.simulation {
             // Only the thread id is echoed back; no run is touched and nothing is sent.
             Some(simulation) => {
-                simulation.answer(CommandKind::Stop, thread_id);
+                simulation.answer(CommandKind::Stop, thread_id, None);
                 Ok(())
             }
             None => self.source.interrupt(thread_id, run_id),
@@ -113,7 +113,7 @@ impl LiveService {
     ) -> Result<(), LiveError> {
         match &self.simulation {
             Some(simulation) => {
-                simulation.answer(CommandKind::Settle, thread_id);
+                simulation.answer(CommandKind::Settle, thread_id, expected_latest_run_id);
                 Ok(())
             }
             None => self.source.settle(thread_id, expected_latest_run_id),
@@ -132,7 +132,7 @@ impl LiveService {
             // Nothing leaves this process: the text, its mode and the run id are not stored, sent
             // or logged. The card just needs the answer to clear its busy state.
             Some(simulation) => {
-                simulation.answer(CommandKind::Send, thread_id);
+                simulation.answer(CommandKind::Send, thread_id, None);
                 Ok(())
             }
             None => self
@@ -238,10 +238,11 @@ impl SimulatedCommands {
         }
     }
 
-    fn answer(&self, kind: CommandKind, thread_id: &str) {
+    fn answer(&self, kind: CommandKind, thread_id: &str, run_id: Option<&str>) {
         let outcome = CommandOutcome {
             kind,
             thread_id: thread_id.to_owned(),
+            run_id: run_id.map(str::to_owned),
             ok: true,
             error: None,
         };

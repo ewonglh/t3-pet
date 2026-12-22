@@ -1293,7 +1293,6 @@ impl Pet {
         };
         self.settling.push(Settling {
             run_id: run_id.to_owned(),
-            thread_id: thread_id.clone(),
             since: now_ms(),
         });
         let _ = self.backend.send(BackendIn::Settle {
@@ -1310,7 +1309,7 @@ impl Pet {
         let Some(at) = self
             .settling
             .iter()
-            .position(|s| s.thread_id == outcome.thread_id)
+            .position(|s| Some(&s.run_id) == outcome.run_id.as_ref())
         else {
             return;
         };
@@ -1770,7 +1769,6 @@ struct CardSwipe {
 /// A card waiting for T3 Code's answer to its settle.
 struct Settling {
     run_id: String,
-    thread_id: String,
     since: u64,
 }
 
@@ -2226,6 +2224,7 @@ mod tests {
         pet.on_command(CommandOutcome {
             kind: CommandKind::Send,
             thread_id: "thread-1".to_owned(),
+            run_id: None,
             ok: true,
             error: None,
         });
@@ -2278,10 +2277,11 @@ mod tests {
         pet.vs.cards.iter().map(|card| card.id.clone()).collect()
     }
 
-    fn settle_answer(thread: &str, error: Option<&str>) -> StatusEvent {
+    fn settle_answer(run: &str, error: Option<&str>) -> StatusEvent {
         StatusEvent::Command(CommandOutcome {
             kind: CommandKind::Settle,
-            thread_id: thread.to_owned(),
+            thread_id: run.replace("run", "thread"),
+            run_id: Some(run.to_owned()),
             ok: error.is_none(),
             error: error.map(str::to_owned),
         })
@@ -2300,7 +2300,7 @@ mod tests {
         assert_eq!(pet.vs.unread, 1);
         assert!(pet.cards.get("run-2").is_some(), "but not dismissed yet");
 
-        pet.on_status(settle_answer("thread-2", None));
+        pet.on_status(settle_answer("run-2", None));
         assert!(pet.cards.get("run-2").is_none());
         assert!(pet.settling.is_empty());
         assert!(pet.vs.settle_error.is_none());
@@ -2311,7 +2311,7 @@ mod tests {
         let (mut pet, _rx) = pet_with_cards(true);
         pet.vs.stop_busy = true;
         swipe(&mut pet, 120.0);
-        pet.on_status(settle_answer("thread-2", Some("T3 Code refused it")));
+        pet.on_status(settle_answer("run-2", Some("T3 Code refused it")));
         assert_eq!(shown(&pet), ["run-2", "run-1"]);
         assert_eq!(pet.front, 0);
         assert_eq!(
@@ -2323,6 +2323,39 @@ mod tests {
         );
         assert!(!pet.vs.reply.open, "no message bar for a settle");
         assert!(pet.vs.stop_busy, "another card's Stop still waits");
+    }
+
+    #[test]
+    fn two_settles_on_one_thread_each_take_their_own_answer() {
+        let (mut pet, rx) = pet_with_cards(true);
+        swipe(&mut pet, 120.0);
+        // The thread finishes another run before T3 Code answers, and that card is swiped too.
+        pet.cards.add(&cards::CompletedRun::new(
+            "run-3",
+            "thread-2",
+            "Card 3",
+            cards::RunOutcome::Completed,
+            3_000,
+            "",
+        ));
+        pet.refresh_cards();
+        pet.front = 0;
+        swipe(&mut pet, 120.0);
+        assert_eq!(settles(&rx).len(), 2);
+
+        // The newer settle is answered first; the older one never is.
+        let mut newer = settle_answer("run-3", None);
+        if let StatusEvent::Command(outcome) = &mut newer {
+            outcome.thread_id = "thread-2".to_owned();
+        }
+        pet.on_status(newer);
+        assert!(pet.cards.get("run-3").is_none(), "settled for good");
+        assert_eq!(pet.settling.len(), 1);
+        assert_eq!(pet.settling[0].run_id, "run-2");
+
+        let since = pet.settling[0].since;
+        pet.expire_settling(since + SETTLE_GIVE_UP_MS);
+        assert_eq!(shown(&pet), ["run-1"], "neither card comes back");
     }
 
     #[test]

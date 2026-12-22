@@ -263,6 +263,17 @@ impl Command {
         }
     }
 
+    /// The run a settle is for, so its answer finds the right card.
+    fn settle_run(&self) -> Option<String> {
+        match self {
+            Self::Settle {
+                expected_latest_run_id,
+                ..
+            } => expected_latest_run_id.clone(),
+            Self::Stop { .. } | Self::Send { .. } => None,
+        }
+    }
+
     /// The frame to send and what to report when it is answered.
     fn into_request(self, id: &str) -> Result<(Frame, CommandKind, String), CommandError> {
         let command_id = new_uuid();
@@ -319,6 +330,7 @@ fn new_uuid() -> String {
 struct Pending {
     kind: CommandKind,
     thread_id: String,
+    run_id: Option<String>,
     sent_at: Instant,
 }
 
@@ -786,6 +798,7 @@ impl Worker {
         while let Ok(command) = self.commands.try_recv() {
             let id = self.next_id.to_string();
             self.next_id += 1;
+            let run_id = command.settle_run();
             let (frame, kind, thread_id) = match command.into_request(&id) {
                 Ok(request) => request,
                 Err(error) => {
@@ -805,18 +818,16 @@ impl Worker {
                 Pending {
                     kind,
                     thread_id,
+                    run_id,
                     sent_at: Instant::now(),
                 },
             );
             if let Err(reason) = connection.send(&frame.encode()) {
                 if let Some(pending) = self.pending.remove(&id) {
-                    let _ = self
-                        .events
-                        .send(StatusEvent::Command(CommandOutcome::refused(
-                            pending.kind,
-                            pending.thread_id,
-                            reason.clone(),
-                        )));
+                    let _ = self.events.send(StatusEvent::Command(
+                        CommandOutcome::refused(pending.kind, pending.thread_id, reason.clone())
+                            .for_run(pending.run_id),
+                    ));
                 }
                 return Some(LiveError::new(ErrorKind::Network, reason));
             }
@@ -837,13 +848,14 @@ impl Worker {
             .collect();
         for id in expired {
             if let Some(pending) = self.pending.remove(&id) {
-                let _ = self
-                    .events
-                    .send(StatusEvent::Command(CommandOutcome::refused(
+                let _ = self.events.send(StatusEvent::Command(
+                    CommandOutcome::refused(
                         pending.kind,
                         pending.thread_id,
                         "T3 Code did not answer in time",
-                    )));
+                    )
+                    .for_run(pending.run_id),
+                ));
             }
         }
     }
@@ -851,23 +863,19 @@ impl Worker {
     /// Reports every request still waiting as unanswered, before a reconnect.
     fn fail_pending(&mut self, reason: &str) {
         for (_, pending) in self.pending.drain() {
-            let _ = self
-                .events
-                .send(StatusEvent::Command(CommandOutcome::refused(
-                    pending.kind,
-                    pending.thread_id,
-                    reason,
-                )));
+            let _ = self.events.send(StatusEvent::Command(
+                CommandOutcome::refused(pending.kind, pending.thread_id, reason)
+                    .for_run(pending.run_id),
+            ));
         }
         // A command queued just as the socket went is never sent: say so rather than leave the
         // card busy until a reconnect.
         while let Ok(command) = self.commands.try_recv() {
+            let run_id = command.settle_run();
             let (kind, thread_id) = command.parts();
-            let _ = self
-                .events
-                .send(StatusEvent::Command(CommandOutcome::refused(
-                    kind, thread_id, reason,
-                )));
+            let _ = self.events.send(StatusEvent::Command(
+                CommandOutcome::refused(kind, thread_id, reason).for_run(run_id),
+            ));
         }
     }
 
@@ -884,10 +892,12 @@ impl Worker {
                     None => "T3 Code refused it".to_owned(),
                 },
             )
+            .for_run(pending.run_id)
         } else {
             CommandOutcome {
                 kind: pending.kind,
                 thread_id: pending.thread_id,
+                run_id: pending.run_id,
                 ok: true,
                 error: None,
             }
@@ -969,13 +979,14 @@ impl Worker {
                 if let Some(id) = request_id.as_deref()
                     && let Some(pending) = self.pending.remove(id)
                 {
-                    let _ = self
-                        .events
-                        .send(StatusEvent::Command(CommandOutcome::refused(
+                    let _ = self.events.send(StatusEvent::Command(
+                        CommandOutcome::refused(
                             pending.kind,
                             pending.thread_id,
                             "the server reported a defect",
-                        )));
+                        )
+                        .for_run(pending.run_id),
+                    ));
                     return None;
                 }
                 Some(LiveError::new(
@@ -1754,6 +1765,7 @@ mod tests {
         assert_eq!(reported.len(), 1, "one answer per command");
         assert!(reported[0].ok);
         assert_eq!(reported[0].kind, CommandKind::Settle);
+        assert_eq!(reported[0].run_id.as_deref(), Some("r1"));
         assert_eq!(reported[0].thread_id, "th-1");
         assert_eq!(reported[0].error, None);
         assert!(
@@ -1831,6 +1843,7 @@ mod tests {
         assert_eq!(reported.len(), 1);
         assert!(!reported[0].ok, "a server error is not a successful settle");
         assert_eq!(reported[0].kind, CommandKind::Settle);
+        assert_eq!(reported[0].run_id.as_deref(), Some("r1"));
         assert_eq!(reported[0].thread_id, "th-1");
         assert!(
             reported[0]
