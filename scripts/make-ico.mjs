@@ -1,20 +1,13 @@
-// Builds the app icon and tray icon source from Pip's spritesheet (the built-in pet), so there is
-// no separate icon file to keep in step. Writes build/icon.ico in sizes Windows uses for the exe,
-// taskbar and shortcuts, cropped to the painted area of Pip's first idle frame like the tray icon
-// (src/main/icon.js): a square around it with a small, even margin, so Pip fills the icon (#110).
-// Reads the sheet with a small PNG decoder, so there are no dependencies.
+// Builds build/icon.ico from the dedicated Pip face artwork, in the same sizes as the native
+// build. The committed PNG is exported from assets/icons/pip.svg; no sprite crop or dependency
+// is needed. This command remains available for the legacy Electron packager.
 // Usage: node scripts/make-ico.mjs — or `npm run icon`.
-import { createRequire } from 'node:module';
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
 
-const require = createRequire(import.meta.url);
-const { FRAME_W, FRAME_H } = require('../src/shared/sheet-grid.js');
-const ICON = require('../src/shared/icon-crop.js');
-
 const SIZES = [16, 24, 32, 48, 64, 128, 256];
 
-// ---- decode the sheet: 8-bit RGBA, not interlaced (what Petdex sheets are) ----------------
+// ---- decode the exported icon: 8-bit RGBA, not interlaced ----------------
 function decodePng(buf) {
   if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error('not a PNG');
   let w = 0, h = 0; const idat = [];
@@ -22,7 +15,7 @@ function decodePng(buf) {
     const len = buf.readUInt32BE(p), type = buf.toString('ascii', p + 4, p + 8), data = buf.subarray(p + 8, p + 8 + len);
     if (type === 'IHDR') {
       w = data.readUInt32BE(0); h = data.readUInt32BE(4);
-      if (data[8] !== 8 || data[9] !== 6 || data[12] !== 0) throw new Error('the sheet must be 8-bit RGBA and not interlaced');
+      if (data[8] !== 8 || data[9] !== 6 || data[12] !== 0) throw new Error('the icon must be 8-bit RGBA and not interlaced');
     } else if (type === 'IDAT') idat.push(data);
     p += 12 + len;
   }
@@ -62,15 +55,11 @@ function resize(square, size) {
   return out;
 }
 
-// The first idle frame, cropped: the tray icon and the exe icon show the same pose. Frame 0 is at
-// the sheet's top-left, so the frame's pixels are the sheet's at the same x and y; the buffer
-// keeps the full sheet and indexes with its stride. The crop comes from src/shared/icon-crop.js,
-// the same rules as the tray icon: a square around the painted pixels with a 5% margin a side.
-// Reading the frame with the frame's own width as the stride finds nothing painted, falls back to
-// the whole frame, and that is what made Pip tiny (#110).
-const sheet = decodePng(readFileSync(new URL('../assets/pets/pip/spritesheet.png', import.meta.url)));
-const square = ICON.iconSquare(ICON.paintedBox(sheet.rgba, sheet.w, FRAME_W, FRAME_H), FRAME_W, FRAME_H);
-const sized = SIZES.map((s) => ({ s, px: resize({ ...square, rgba: sheet.rgba, w: sheet.w }, s) }));
+// Preserve the source canvas and its deliberately drawn margin at every size.
+const source = decodePng(readFileSync(new URL('../assets/icons/pip.png', import.meta.url)));
+if (source.w !== source.h || source.w < 256) throw new Error('the icon must be square and at least 256 px');
+const square = { x: 0, y: 0, size: source.w, rgba: source.rgba, w: source.w };
+const sized = SIZES.map((s) => ({ s, px: resize(square, s) }));
 
 // ICO container: PNG-encoded entries (Vista and later), one per size.
 const { deflateSync } = await import('node:zlib');
