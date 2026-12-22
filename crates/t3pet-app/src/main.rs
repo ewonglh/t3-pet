@@ -552,7 +552,7 @@ fn run_windowed(mode: preview::Mode) {
         .map_err(|error| eprintln!("t3-pet: tray unavailable: {error}"))
         .ok();
 
-    let tray_relay = backend::spawn_tray_relay(tray_rx, backend_tx.clone());
+    backend::spawn_tray_relay(tray_rx, backend_tx.clone());
     let backend = backend::spawn_backend(
         overlay.clone(),
         tray,
@@ -598,7 +598,8 @@ fn run_windowed(mode: preview::Mode) {
     let _ = keys.join();
     let _ = cursor.join();
     let _ = backend.join();
-    let _ = tray_relay.join();
+    // The tray relay is not joined: it ends when Rune drops the tray callback, which on Linux may
+    // never happen, and waiting for it kept a quit pet running with the lock held.
     drop(guard);
     // A "Restart now" waits until the lock above is free, or the new copy would find this one
     // still running and exit as a second instance. A preview never restarts itself.
@@ -672,7 +673,10 @@ mod tests {
         assert_eq!(mode.settings_name(), "T3 Pet settings");
         let names = mode.instance_names();
         // Since #241 the names carry the user's SID, so only the prefix is fixed.
-        assert!(names.mutex.starts_with(r"Local\dev.t3.pet.single-instance"));
-        assert!(names.wake.starts_with(r"Local\dev.t3.pet.wake"));
+        // `Local\` is the Windows object namespace; the lock files elsewhere have no such part.
+        let namespace = if cfg!(windows) { r"Local\" } else { "" };
+        let prefix = format!("{namespace}dev.t3.pet.");
+        assert!(names.mutex.starts_with(&format!("{prefix}single-instance")));
+        assert!(names.wake.starts_with(&format!("{prefix}wake")));
     }
 }

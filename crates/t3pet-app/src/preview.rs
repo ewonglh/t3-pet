@@ -213,7 +213,7 @@ impl Profile {
     }
 
     /// Whether `path` is inside the preview root. Both sides go through the same normalisation,
-    /// so separators and case do not matter.
+    /// so spelling differences the platform ignores do not matter.
     pub fn is_inside(&self, path: &Path) -> bool {
         let (Some(root), Some(child)) = (clean_parts(&self.root), clean_parts(path)) else {
             return false;
@@ -524,8 +524,9 @@ fn real_ancestor(
     Err(Refusal::new(format!("{name} does not exist")))
 }
 
-/// Lower-cased path components, refusing anything with `..` in it rather than normalising it
+/// Comparable path components, refusing anything with `..` in it rather than normalising it
 /// away: a launcher has no reason to write one, and a real folder that does is not trusted.
+/// Case is folded on Windows and macOS only: on Linux two spellings are two different folders.
 fn clean_parts(path: &Path) -> Option<Vec<String>> {
     let path = plain(path);
     if !path.is_absolute() {
@@ -542,7 +543,14 @@ fn clean_parts(path: &Path) -> Option<Vec<String>> {
                     .to_lowercase(),
             ),
             Component::RootDir | Component::CurDir => {}
-            Component::Normal(name) => parts.push(name.to_string_lossy().to_lowercase()),
+            Component::Normal(name) => {
+                let name = name.to_string_lossy();
+                parts.push(if cfg!(any(windows, target_os = "macos")) {
+                    name.to_lowercase()
+                } else {
+                    name.into_owned()
+                });
+            }
             Component::ParentDir => return None,
         }
     }
@@ -649,7 +657,20 @@ mod tests {
     use super::*;
     use t3pet_petdex::catalogue;
 
+    #[cfg(windows)]
     const ROOT: &str = r"C:\Temp\t3pet-native-preview-abc123";
+    #[cfg(not(windows))]
+    const ROOT: &str = "/Temp/t3pet-native-preview-abc123";
+
+    /// A fixture path written the Windows way, as this host spells it: elsewhere the drive is
+    /// dropped and the separators are turned, so one set of fixtures is absolute on every OS.
+    fn native(path: &str) -> PathBuf {
+        if cfg!(windows) {
+            PathBuf::from(path)
+        } else {
+            PathBuf::from(path.strip_prefix("C:").unwrap_or(path).replace('\\', "/"))
+        }
+    }
 
     /// A filesystem answer set: which paths exist, and what each resolves to.
     struct MapFs {
@@ -665,7 +686,12 @@ mod tests {
     }
 
     fn real(path: &str) -> String {
-        format!(r"\\?\{path}")
+        let path = native(path).display().to_string();
+        if cfg!(windows) {
+            format!(r"\\?\{path}")
+        } else {
+            path
+        }
     }
 
     impl MapFs {
@@ -724,7 +750,7 @@ mod tests {
     }
 
     fn facts_at(root: &str) -> Facts {
-        let at = |leaf: &str| PathBuf::from(format!(r"{root}\{leaf}"));
+        let at = |leaf: &str| native(&format!(r"{root}\{leaf}"));
         Facts {
             vars: Vars {
                 root: Some(PathBuf::from(root)),
@@ -796,11 +822,11 @@ mod tests {
     fn a_prepared_profile_is_accepted() {
         let profile = expect_preview(&facts_at(ROOT), &MapFs::prepared(ROOT));
         assert_eq!(profile.root, PathBuf::from(ROOT));
-        assert_eq!(profile.pets, PathBuf::from(format!(r"{ROOT}\pets")));
+        assert_eq!(profile.pets, native(&format!(r"{ROOT}\pets")));
         assert_eq!(profile.pet_roots.len(), 2);
         assert_eq!(
             profile.state_db,
-            PathBuf::from(format!(r"{ROOT}\home\.t3\userdata\statev2.sqlite"))
+            native(&format!(r"{ROOT}\home\.t3\userdata\statev2.sqlite"))
         );
     }
 
@@ -845,36 +871,39 @@ mod tests {
     #[test]
     fn a_relative_or_unprepared_root_is_refused() {
         let mut relative = facts_at(ROOT);
-        relative.vars.root = Some(PathBuf::from(r"Temp\t3pet-native-preview-abc"));
+        relative.vars.root = Some(native(r"Temp\t3pet-native-preview-abc"));
         // Its leaf is right, so the shape check is what refuses it.
         assert!(expect_refusal(&relative, &MapFs::prepared(ROOT)).contains("absolute"));
 
         let mut wrong_leaf = facts_at(ROOT);
-        wrong_leaf.vars.root = Some(PathBuf::from(r"C:\Temp\AppData"));
+        wrong_leaf.vars.root = Some(native(r"C:\Temp\AppData"));
         assert!(expect_refusal(&wrong_leaf, &MapFs::prepared(ROOT)).contains(ROOT_PREFIX));
 
         // A root that was never prepared has no marker, so it fails closed before any other path
         // is even looked at.
         let mut absent = facts_at(ROOT);
-        absent.vars.root = Some(PathBuf::from(r"C:\Temp\t3pet-native-preview-absent"));
+        absent.vars.root = Some(native(r"C:\Temp\t3pet-native-preview-absent"));
         assert!(expect_refusal(&absent, &MapFs::prepared(ROOT)).contains(MARKER_FILE));
     }
 
     #[test]
     fn a_path_that_steps_out_of_the_root_is_refused() {
         let mut facts = facts_at(ROOT);
-        facts.vars.appdata = Some(PathBuf::from(format!(
+        facts.vars.appdata = Some(native(&format!(
             r"{ROOT}\..\..\Users\owner\AppData\Roaming"
         )));
-        assert!(expect_refusal(&facts, &MapFs::prepared(ROOT)).contains("plain path"));
+        assert!(
+            expect_refusal_for(&facts, &MapFs::prepared(ROOT), Platform::Windows)
+                .contains("plain path")
+        );
 
         let mut facts = facts_at(ROOT);
-        facts.vars.home = Some(PathBuf::from(r"C:\Users\owner"));
+        facts.vars.home = Some(native(r"C:\Users\owner"));
         facts.vars.user_profile = facts.vars.home.clone();
         assert!(expect_refusal(&facts, &MapFs::prepared(ROOT)).contains("outside"));
 
         let mut facts = facts_at(ROOT);
-        facts.vars.state_db = Some(PathBuf::from(r"C:\Users\owner\.t3\userdata\statev2.sqlite"));
+        facts.vars.state_db = Some(native(r"C:\Users\owner\.t3\userdata\statev2.sqlite"));
         assert!(expect_refusal(&facts, &MapFs::prepared(ROOT)).contains("outside"));
     }
 
@@ -893,11 +922,11 @@ mod tests {
     #[test]
     fn an_effective_home_or_pet_folder_outside_the_root_is_refused() {
         let mut facts = facts_at(ROOT);
-        facts.effective_home = Some(PathBuf::from(r"C:\Users\owner"));
+        facts.effective_home = Some(native(r"C:\Users\owner"));
         assert!(expect_refusal(&facts, &MapFs::prepared(ROOT)).contains("effective home"));
 
         let mut facts = facts_at(ROOT);
-        facts.effective_pet_roots = vec![PathBuf::from(r"C:\Users\owner\.codex\pets")];
+        facts.effective_pet_roots = vec![native(r"C:\Users\owner\.codex\pets")];
         assert!(expect_refusal(&facts, &MapFs::prepared(ROOT)).contains("pet folder"));
 
         let mut facts = facts_at(ROOT);
@@ -910,7 +939,7 @@ mod tests {
         let mut facts = facts_at(ROOT);
         // The Codex root exists for `pet_roots()` but has no folder on disk: that is normal,
         // because Pip is compiled in.
-        facts.effective_pet_roots = vec![PathBuf::from(format!(r"{ROOT}\pets\absent"))];
+        facts.effective_pet_roots = vec![native(&format!(r"{ROOT}\pets\absent"))];
         let profile = expect_preview(&facts, &MapFs::prepared(ROOT));
         assert_eq!(profile.pet_roots, facts.effective_pet_roots);
     }
@@ -929,13 +958,16 @@ mod tests {
         for clear in clears {
             let mut facts = facts_at(ROOT);
             clear(&mut facts.vars);
-            expect_refusal(&facts, &MapFs::prepared(ROOT));
+            expect_refusal_for(&facts, &MapFs::prepared(ROOT), Platform::Windows);
         }
 
         // HOME and USERPROFILE must agree, because `home_dir` reads whichever it finds.
         let mut facts = facts_at(ROOT);
-        facts.vars.user_profile = Some(PathBuf::from(format!(r"{ROOT}\appdata")));
-        assert!(expect_refusal(&facts, &MapFs::prepared(ROOT)).contains("same folder"));
+        facts.vars.user_profile = Some(native(&format!(r"{ROOT}\appdata")));
+        assert!(
+            expect_refusal_for(&facts, &MapFs::prepared(ROOT), Platform::Windows)
+                .contains("same folder")
+        );
     }
 
     #[test]
@@ -962,11 +994,9 @@ mod tests {
         }
 
         let escapes: [fn(&mut Vars); 3] = [
-            |vars: &mut Vars| vars.user_profile = Some(PathBuf::from(r"C:\Users\owner")),
-            |vars: &mut Vars| vars.appdata = Some(PathBuf::from(r"C:\Users\owner\AppData\Roaming")),
-            |vars: &mut Vars| {
-                vars.local_appdata = Some(PathBuf::from(r"C:\Users\owner\AppData\Local"))
-            },
+            |vars: &mut Vars| vars.user_profile = Some(native(r"C:\Users\owner")),
+            |vars: &mut Vars| vars.appdata = Some(native(r"C:\Users\owner\AppData\Roaming")),
+            |vars: &mut Vars| vars.local_appdata = Some(native(r"C:\Users\owner\AppData\Local")),
         ];
         for escape in escapes {
             let mut bad = facts_at(ROOT);
@@ -998,10 +1028,9 @@ mod tests {
 
             // Windows variables outside the root are ignored where they are never read.
             let mut with_windows_vars = unix_facts(ROOT);
-            with_windows_vars.vars.user_profile = Some(PathBuf::from(r"C:\Users\owner"));
-            with_windows_vars.vars.appdata = Some(PathBuf::from(r"C:\Users\owner\AppData\Roaming"));
-            with_windows_vars.vars.local_appdata =
-                Some(PathBuf::from(r"C:\Users\owner\AppData\Local"));
+            with_windows_vars.vars.user_profile = Some(native(r"C:\Users\owner"));
+            with_windows_vars.vars.appdata = Some(native(r"C:\Users\owner\AppData\Roaming"));
+            with_windows_vars.vars.local_appdata = Some(native(r"C:\Users\owner\AppData\Local"));
             expect_preview_for(&with_windows_vars, &fs, platform);
         }
     }
@@ -1017,7 +1046,7 @@ mod tests {
         ];
         for (platform, data_leaf) in cases {
             let mut outside = unix_facts(ROOT);
-            outside.vars.home = Some(PathBuf::from(r"C:\Users\owner"));
+            outside.vars.home = Some(native(r"C:\Users\owner"));
             assert!(
                 expect_refusal_for(&outside, &MapFs::prepared(ROOT), platform).contains("outside")
             );
@@ -1053,7 +1082,12 @@ mod tests {
         assert_eq!(mode.app_id(), APP_ID);
         assert_ne!(mode.app_id(), "dev.t3.pet");
         let names = mode.instance_names();
-        assert!(names.mutex.starts_with(r"Local\dev.t3.pet.preview."));
+        let namespace = if cfg!(windows) { r"Local\" } else { "" };
+        assert!(
+            names
+                .mutex
+                .starts_with(&format!("{namespace}dev.t3.pet.preview."))
+        );
         assert_ne!(names.mutex, InstanceNames::production().mutex);
         assert_ne!(names.wake, InstanceNames::production().wake);
         assert!(mode.data_dir().starts_with(ROOT));
@@ -1071,15 +1105,30 @@ mod tests {
     #[test]
     fn containment_matches_a_prefix_and_nothing_else() {
         let profile = expect_preview(&facts_at(ROOT), &MapFs::prepared(ROOT));
-        assert!(profile.is_inside(Path::new(&format!(r"{ROOT}\pets"))));
-        assert!(profile.is_inside(Path::new(&format!(r"{ROOT}\pets\pip"))));
+        assert!(profile.is_inside(&native(&format!(r"{ROOT}\pets"))));
+        assert!(profile.is_inside(&native(&format!(r"{ROOT}\pets\pip"))));
         assert!(
             !profile.is_inside(Path::new(ROOT)),
             "the root itself is not a pet"
         );
-        assert!(!profile.is_inside(Path::new(r"C:\Users\owner")));
-        assert!(!profile.is_inside(Path::new(&format!(r"{ROOT}-sibling\pets"))));
+        assert!(!profile.is_inside(&native(r"C:\Users\owner")));
+        assert!(!profile.is_inside(&native(&format!(r"{ROOT}-sibling\pets"))));
         assert!(!profile.is_inside(Path::new(r"pets")));
+    }
+
+    /// Windows and macOS treat another spelling as the same folder. Linux does not, so there it
+    /// is a different folder and must be refused.
+    #[test]
+    fn another_spelling_of_the_root_follows_the_platform() {
+        let mut facts = facts_at(ROOT);
+        facts.vars.home = Some(PathBuf::from(ROOT.to_uppercase()).join("home"));
+        facts.vars.user_profile = facts.vars.home.clone();
+        let fs = MapFs::prepared(ROOT);
+        if cfg!(any(windows, target_os = "macos")) {
+            expect_preview(&facts, &fs);
+        } else {
+            assert!(expect_refusal(&facts, &fs).contains("outside"));
+        }
     }
 
     /// The real filesystem: a root this test prepares is accepted, and one without a marker is
@@ -1094,7 +1143,7 @@ mod tests {
             .unwrap_or(0);
         let root =
             std::env::temp_dir().join(format!("{ROOT_PREFIX}test-{}-{nanos}", std::process::id()));
-        let at = |leaf: &str| root.join(leaf);
+        let at = |leaf: &str| root.join(native(leaf));
         for dir in [
             at("home"),
             at("appdata"),

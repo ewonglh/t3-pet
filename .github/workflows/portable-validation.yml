@@ -1,7 +1,7 @@
 name: Portable validation
 
 # Checks that the shared crates compile and pass tests on macOS and Linux. Windows stays covered
-# by native-validation.yml. The app crate is checked too, so the macOS and Linux builds keep compiling.
+# by native-validation.yml. The app crate is tested too, so the macOS and Linux builds keep working.
 # On macOS the release app is also assembled into an ad-hoc signed .app bundle and zipped; on Linux
 # the release binary is packaged into an unsigned preview tarball, .deb and AppImage (no artifact upload).
 on:
@@ -58,8 +58,8 @@ jobs:
         run: cargo test --locked -p t3pet-core -p t3pet-status -p t3pet-petdex -p t3pet-ui
       - name: Test the platform crate
         run: cargo test --locked -p t3pet-platform
-      - name: Check the app crate
-        run: cargo check --locked -p t3pet-app
+      - name: Test the app crate
+        run: cargo test --locked -p t3pet-app
       - name: Build the Linux release binary
         if: runner.os == 'Linux'
         run: cargo build --locked --release -p t3pet-app
