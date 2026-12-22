@@ -115,9 +115,7 @@ fn with_x11<T>(mut request: impl FnMut(&X11) -> Result<T, ReplyError>) -> Option
         if cached.is_none() {
             *cached = open_x11();
         }
-        let Some(x11) = cached.as_ref() else {
-            return None;
-        };
+        let x11 = cached.as_ref()?;
         match request(x11) {
             Ok(answer) => return Some(answer),
             Err(ReplyError::ConnectionError(_)) if attempt == 0 => *cached = None,
@@ -546,7 +544,7 @@ fn monitor_list(raw: &[RawMonitor], work_area: Option<PixelRect>) -> Vec<Monitor
 /// per desktop. A desktop past the published entries falls back to the first one; a value that
 /// is not a whole number of entries, or whose size is empty, has no work area.
 fn work_area_from_property(value: &[u8], desktop: u32) -> Option<PixelRect> {
-    if value.len() < 16 || value.len() % 16 != 0 {
+    if value.len() < 16 || !value.len().is_multiple_of(16) {
         return None;
     }
     let entries = value.len() / 16;
